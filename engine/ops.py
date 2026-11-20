@@ -10,13 +10,13 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import expression as ex
 
-TYPES = ("string", "integer", "decimal", "float", "boolean", "date")
+TYPES = ("string", "integer", "decimal", "float", "boolean", "date", "timestamp")
 
 
 class SpecError(Exception):
@@ -68,6 +68,8 @@ def cast_value(text, typ):
             raise ValueError("not a boolean")
         if typ == "date":
             return date.fromisoformat(t)
+        if typ == "timestamp":
+            return datetime.fromisoformat(t)
     except (ValueError, InvalidOperation):
         raise ValueError(f"cannot convert {text!r} to {typ}")
     raise ValueError(f"unknown type {typ}")
@@ -87,6 +89,13 @@ def _coerce(value, typ):
         return float(ex.FUNCTIONS["TO_DECIMAL"][3](value))
     if typ == "date":
         return ex.FUNCTIONS["TO_DATE"][3](value)
+    if typ == "timestamp":
+        if isinstance(value, datetime):
+            return value
+        try:
+            return datetime.fromisoformat(ex.to_text(value).strip())
+        except ValueError:
+            raise ex.EvalError(f"cannot convert {value!r} to timestamp")
     if typ == "boolean":
         if isinstance(value, bool):
             return value
@@ -100,6 +109,7 @@ def _coerce(value, typ):
 class Op:
     kind = ""
     max_inputs = 1  # sources use 0
+    is_target = False
 
     def __init__(self, node_id, config, ctx):
         self.id, self.config, self.ctx = node_id, config or {}, ctx
@@ -255,6 +265,7 @@ class ExpressionOp(Op):
 
 class CsvTarget(Op):
     kind = "csv_target"
+    is_target = True
 
     def out_fields(self, in_fields):
         cfg = self.config

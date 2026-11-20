@@ -2,29 +2,38 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
-## Status: milestone M1 (foundation) in progress
+## Status: M1 foundation verified; M2a connections in progress
 
 | Part | State |
 |---|---|
-| `engine/` expression language, spec validator, CSV source/filter/expression/CSV target, reject accounting, atomic targets | Built; 20 unit tests |
-| `backend/` health and dev run through Docker | Verified on your machine (health OK, sample run OK) |
-| `db/migrations` 001 foundation (organisations, client workspaces, users, roles, projects, folders, audit, row-level security), 002 sessions | Built; SQL checks pass on PostgreSQL 16 |
-| `db/migrations/003_app_role.sql` non-superuser app role, organisation isolation, `my_memberships()` | Written; run the DB checks to verify |
-| `backend/app/security.py` scrypt password hashing, hashed session tokens | Built; 5 unit tests |
-| Auth and assets API (register, login, logout, workspaces, projects, folders, audit) | Written; verify with `tests/api_smoke.py` |
-| React shell, connections, PostgreSQL connector | Next |
+| `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 43 unit tests (PostgreSQL operators tested against a simulated database) |
+| `db/migrations` 001 to 003 foundation, sessions, app role | **Verified** on PostgreSQL 16 (13 SQL checks) |
+| Auth, workspaces, projects, folders, audit API | **Verified** (31 API checks, including cross-tenant attempts) |
+| `db/migrations/004_connections.sql`, connections API (create, list, delete, test, browse, preview) | Written; verify with the steps below |
+| PostgreSQL source and target running against a real database | Written; verify with `tests/api_smoke_pg.py` |
+| React shell | Next |
 
-## Verify M1 (Docker running)
+## Verify M2a (Docker running)
 
     docker compose up -d postgres
-    ./db/run_db_tests.sh          # expect PASS 1 ... 13 and ALL FOUNDATION CHECKS DONE
-    ./db/migrate.sh               # applies migrations to the real database, sets the app role password
+    ./db/run_db_tests.sh            # expect PASS 1 ... 14e and ALL FOUNDATION CHECKS DONE
+    ./db/migrate.sh                 # applies migration 004 to the real database
+    ./db/setup_demo.sh              # demo database with a source and a target table
     docker compose up -d --build backend
-    python3 tests/api_smoke.py    # expect ALL API CHECKS PASSED
+    python3 tests/api_smoke.py      # M1 checks, still expected to pass
+    python3 tests/api_smoke_pg.py   # expect ALL PG CHECKS PASSED
 
-The app connects as the non-superuser role `dfx_app`; the `dataflowx` superuser is used only for
-migrations and tests. Self-registration is on only because compose sets DATAFLOWX_ALLOW_REGISTRATION=true
-for development. `/api/v1/dev/run` now requires login.
+Run `./db/setup_demo.sh` again before repeating `api_smoke_pg.py`; it resets the demo data.
+
+## Connections and secrets
+
+A connection stores host, port, database and user, plus a secret REFERENCE such as
+`env:DFX_SECRET_DEMO_PG`. The password itself is an environment variable of the process that
+connects (see `docker-compose.yml`). Only variables starting with `DFX_SECRET_` can be referenced.
+Set `DATAFLOWX_ALLOWED_DB_HOSTS=host1,host2` on any shared server to limit where connections may point.
+Mappings refer to connections by name: `{"type": "pg_source", "config": {"connection": "demo_pg", "object": "public.customers_src"}}`.
+Target strategies: `append`, `truncate_load` (needs `confirm_truncate: true`), `upsert` (needs `keys`).
+A database target is loaded in one transaction: any database error fails the run and rolls it back.
 
 ## Run the engine (no Docker needed; Python 3.12)
 

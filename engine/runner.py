@@ -25,11 +25,11 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def run_spec(spec, params=None, data_root=".", batch_size=1000):
+def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None):
     started, t0 = _now(), time.time()
     result = {"run_id": str(uuid.uuid4()), "started_at": started, "phase": "validation"}
     try:
-        plan = build_plan(spec, data_root, params)
+        plan = build_plan(spec, data_root, params, connections)
     except SpecError as exc:
         result.update(status="failed", validation_errors=exc.messages, finished_at=_now(),
                       duration_ms=int((time.time() - t0) * 1000))

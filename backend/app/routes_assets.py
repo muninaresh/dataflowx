@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from engine.runner import run_spec
 
 from .deps import Ctx, audit, current_ctx, require, tenant_tx
+from .routes_connections import make_resolver
 
 router = APIRouter(prefix="/api/v1")
 DATA_ROOT = os.environ.get("DATAFLOWX_DATA_ROOT", "/data")
@@ -32,6 +33,7 @@ class FolderIn(BaseModel):
 class RunRequest(BaseModel):
     spec: dict
     params: dict = Field(default_factory=dict)
+    workspace_id: uuid.UUID | None = None  # needed when the mapping uses named connections
 
 
 @router.get("/workspaces")
@@ -132,7 +134,7 @@ def dev_run(req: RunRequest, ctx: Ctx = Depends(current_ctx)):
     """DEVELOPMENT ONLY. Runs a spec against files under DATAFLOWX_DATA_ROOT, which is shared by
     all organisations until per-workspace storage exists. Requires login and run.execute."""
     require(ctx, "run.execute")
-    result = run_spec(req.spec, req.params, DATA_ROOT)
+    result = run_spec(req.spec, req.params, DATA_ROOT, connections=make_resolver(ctx, req.workspace_id))
     with tenant_tx(ctx) as conn:
         audit(conn, ctx.org_id, ctx.user_id, "run.dev", "run", None,
               {"status": result.get("status"), "run_id": result.get("run_id")})

@@ -9,7 +9,7 @@ Design rules (see design document, sections 7.6 and 9.4):
   * Unsupported functions and wrong argument counts are rejected at validation time.
 """
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 
@@ -219,6 +219,8 @@ def _category(v):
         return "number"
     if isinstance(v, str):
         return "str"
+    if isinstance(v, datetime):  # must come before date: datetime is a subclass of date
+        return "timestamp"
     if isinstance(v, date):
         return "date"
     return "other"
@@ -254,7 +256,10 @@ def _arith(op, a, b):
 def _compare(op, a, b):
     if _category(a) != _category(b):
         raise EvalError(f"Cannot compare {a!r} with {b!r}")
-    return {"=": a == b, "<>": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+    try:
+        return {"=": a == b, "<>": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+    except TypeError as exc:  # e.g. timestamp with and without time zone
+        raise EvalError(f"Cannot compare {a!r} with {b!r}: {exc}")
 
 
 def evaluate(node, row, params=None):
@@ -328,6 +333,8 @@ def to_text(v):
         return "true" if v else "false"
     if isinstance(v, Decimal):
         return format(v, "f")
+    if isinstance(v, datetime):
+        return v.isoformat(sep=" ")
     if isinstance(v, date):
         return v.isoformat()
     return str(v)
@@ -378,6 +385,8 @@ def _to_dec(x):
 
 
 def _to_date(x):
+    if isinstance(x, datetime):
+        return x.date()
     if isinstance(x, date):
         return x
     try:

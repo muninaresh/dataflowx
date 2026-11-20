@@ -2,7 +2,10 @@
 import re
 from dataclasses import dataclass, field
 
-from .ops import OPS, SpecError, TYPES, cast_value, CsvSource, CsvTarget
+from .ops import OPS, SpecError, TYPES, cast_value
+from .pg_ops import PG_OPS
+
+ALL_OPS = {**OPS, **PG_OPS}
 
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -51,7 +54,7 @@ def _resolve_params(spec, overrides, errors):
     return values
 
 
-def build_plan(spec, data_root, overrides=None):
+def build_plan(spec, data_root, overrides=None, connections=None):
     """Validate a spec and return a Plan, or raise SpecError listing every problem."""
     errors = []
     if not isinstance(spec, dict):
@@ -68,7 +71,7 @@ def build_plan(spec, data_root, overrides=None):
     settings = spec.get("settings", {})
     if settings.get("error_policy", "reject") not in ("reject", "fail"):
         errors.append("settings.error_policy must be 'reject' or 'fail'")
-    ctx = {"data_root": data_root, "params": params}
+    ctx = {"data_root": data_root, "params": params, "connections": connections}
 
     ops = {}
     for n in nodes:
@@ -79,10 +82,10 @@ def build_plan(spec, data_root, overrides=None):
         if nid in ops:
             errors.append(f"duplicate node id {nid!r}")
             continue
-        if ntype not in OPS:
-            errors.append(f"[{nid}] unknown node type {ntype!r}; available: {sorted(OPS)}")
+        if ntype not in ALL_OPS:
+            errors.append(f"[{nid}] unknown node type {ntype!r}; available: {sorted(ALL_OPS)}")
             continue
-        ops[nid] = OPS[ntype](nid, n.get("config"), ctx)
+        ops[nid] = ALL_OPS[ntype](nid, n.get("config"), ctx)
 
     parents = {nid: [] for nid in ops}
     children = {nid: [] for nid in ops}
@@ -101,7 +104,7 @@ def build_plan(spec, data_root, overrides=None):
             errors.append(f"[{nid}] {op.kind} accepts {op.max_inputs} input(s), found {len(parents[nid])}")
         if op.max_inputs == 1 and len(parents[nid]) == 0:
             errors.append(f"[{nid}] has no input connected")
-        if op.kind != CsvTarget.kind and not children[nid]:
+        if not op.is_target and not children[nid]:
             errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
 
     # topological order (Kahn); a leftover node means a cycle
@@ -118,8 +121,8 @@ def build_plan(spec, data_root, overrides=None):
     if len(order) != len(ops):
         errors.append("the mapping contains a cycle")
 
-    sources = [n for n in ops if isinstance(ops[n], CsvSource)]
-    targets = [n for n in ops if isinstance(ops[n], CsvTarget)]
+    sources = [n for n in ops if ops[n].max_inputs == 0]
+    targets = [n for n in ops if ops[n].is_target]
     if not sources:
         errors.append("the mapping needs at least one source")
     if not targets:
