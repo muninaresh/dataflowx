@@ -2,15 +2,29 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
-## Status: milestone M0 + first engine slice
+## Status: milestone M1 (foundation) in progress
 
 | Part | State |
 |---|---|
-| `engine/` expression language, spec validator, CSV source/filter/expression/CSV target, runner with reject accounting and atomic targets | Built and tested (20 unit tests) |
-| `backend/` FastAPI health + dev run endpoint | Written, **not yet run** |
-| `docker-compose.yml` PostgreSQL + backend | Written, **not yet run** |
-| `db/migrations/001_foundation.sql` organisations, client workspaces, users, roles, projects, folders, audit; tenant isolation by row-level security | Built; 13 SQL checks pass on PostgreSQL 16 |
-| Login API, React shell, connections | Next |
+| `engine/` expression language, spec validator, CSV source/filter/expression/CSV target, reject accounting, atomic targets | Built; 20 unit tests |
+| `backend/` health and dev run through Docker | Verified on your machine (health OK, sample run OK) |
+| `db/migrations` 001 foundation (organisations, client workspaces, users, roles, projects, folders, audit, row-level security), 002 sessions | Built; SQL checks pass on PostgreSQL 16 |
+| `db/migrations/003_app_role.sql` non-superuser app role, organisation isolation, `my_memberships()` | Written; run the DB checks to verify |
+| `backend/app/security.py` scrypt password hashing, hashed session tokens | Built; 5 unit tests |
+| Auth and assets API (register, login, logout, workspaces, projects, folders, audit) | Written; verify with `tests/api_smoke.py` |
+| React shell, connections, PostgreSQL connector | Next |
+
+## Verify M1 (Docker running)
+
+    docker compose up -d postgres
+    ./db/run_db_tests.sh          # expect PASS 1 ... 13 and ALL FOUNDATION CHECKS DONE
+    ./db/migrate.sh               # applies migrations to the real database, sets the app role password
+    docker compose up -d --build backend
+    python3 tests/api_smoke.py    # expect ALL API CHECKS PASSED
+
+The app connects as the non-superuser role `dfx_app`; the `dataflowx` superuser is used only for
+migrations and tests. Self-registration is on only because compose sets DATAFLOWX_ALLOW_REGISTRATION=true
+for development. `/api/v1/dev/run` now requires login.
 
 ## Run the engine (no Docker needed; Python 3.12)
 
