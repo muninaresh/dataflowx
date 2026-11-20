@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dataflowx
+      POSTGRES_PASSWORD: dev_password_change_me
+      POSTGRES_DB: dataflowx
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    environment:
+      DATAFLOWX_DATA_ROOT: /data
+    volumes: ["./samples:/data"]
+    ports: ["8000:8000"]
+    depends_on: [postgres]
+volumes:
+  pgdata:

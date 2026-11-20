@@ -1,0 +1,157 @@
+"""Pipeline specification: structural validation, graph checks and field propagation."""
+import re
+from dataclasses import dataclass, field
+
+from .ops import OPS, SpecError, TYPES, cast_value, CsvSource, CsvTarget
+
+_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+@dataclass
+class Plan:
+    ops: dict
+    order: list
+    parents: dict
+    children: dict
+    fields: dict
+    params: dict
+    settings: dict
+    sources: list = field(default_factory=list)
+    targets: list = field(default_factory=list)
+
+
+def _node_of(endpoint):
+    return str(endpoint).split(".", 1)[0]
+
+
+def _resolve_params(spec, overrides, errors):
+    declared, values = {}, {}
+    for p in spec.get("parameters", []):
+        name, typ = p.get("name"), p.get("type", "string")
+        if not name or typ not in TYPES:
+            errors.append(f"parameter {name!r}: needs a name and a type from {TYPES}")
+            continue
+        declared[name] = typ
+        if "default" in p:
+            try:
+                values[name] = cast_value(str(p["default"]), typ)
+            except ValueError as exc:
+                errors.append(f"parameter {name}: default {exc}")
+    for name, raw in (overrides or {}).items():
+        if name not in declared:
+            errors.append(f"parameter override {name!r} is not declared in the mapping")
+            continue
+        try:
+            values[name] = cast_value(str(raw), declared[name])
+        except ValueError as exc:
+            errors.append(f"parameter {name}: {exc}")
+    for name in declared:
+        if name not in values:
+            errors.append(f"parameter {name} has no default and no value was supplied")
+    return values
+
+
+def build_plan(spec, data_root, overrides=None):
+    """Validate a spec and return a Plan, or raise SpecError listing every problem."""
+    errors = []
+    if not isinstance(spec, dict):
+        raise SpecError("Specification must be a JSON object")
+    if spec.get("spec_version") != "1.0":
+        errors.append("spec_version must be '1.0'")
+    nodes, edges = spec.get("nodes"), spec.get("edges")
+    if not isinstance(nodes, list) or not nodes:
+        raise SpecError(errors + ["nodes must be a non-empty list"])
+    if not isinstance(edges, list):
+        raise SpecError(errors + ["edges must be a list"])
+
+    params = _resolve_params(spec, overrides, errors)
+    settings = spec.get("settings", {})
+    if settings.get("error_policy", "reject") not in ("reject", "fail"):
+        errors.append("settings.error_policy must be 'reject' or 'fail'")
+    ctx = {"data_root": data_root, "params": params}
+
+    ops = {}
+    for n in nodes:
+        nid, ntype = n.get("id"), n.get("type")
+        if not nid or not _ID.match(str(nid)):
+            errors.append(f"node id {nid!r} is missing or invalid (letters, digits, underscore)")
+            continue
+        if nid in ops:
+            errors.append(f"duplicate node id {nid!r}")
+            continue
+        if ntype not in OPS:
+            errors.append(f"[{nid}] unknown node type {ntype!r}; available: {sorted(OPS)}")
+            continue
+        ops[nid] = OPS[ntype](nid, n.get("config"), ctx)
+
+    parents = {nid: [] for nid in ops}
+    children = {nid: [] for nid in ops}
+    for e in edges:
+        a, b = _node_of(e.get("from")), _node_of(e.get("to"))
+        if a not in ops or b not in ops:
+            errors.append(f"edge {e.get('from')!r} -> {e.get('to')!r} refers to an unknown node")
+        elif a == b:
+            errors.append(f"edge connects node {a!r} to itself")
+        else:
+            children[a].append(b)
+            parents[b].append(a)
+
+    for nid, op in ops.items():
+        if len(parents[nid]) > op.max_inputs:
+            errors.append(f"[{nid}] {op.kind} accepts {op.max_inputs} input(s), found {len(parents[nid])}")
+        if op.max_inputs == 1 and len(parents[nid]) == 0:
+            errors.append(f"[{nid}] has no input connected")
+        if op.kind != CsvTarget.kind and not children[nid]:
+            errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
+
+    # topological order (Kahn); a leftover node means a cycle
+    indeg = {nid: len(set(parents[nid])) for nid in ops}
+    queue = [nid for nid, d in indeg.items() if d == 0]
+    order = []
+    while queue:
+        cur = queue.pop(0)
+        order.append(cur)
+        for c in set(children[cur]):
+            indeg[c] -= 1
+            if indeg[c] == 0:
+                queue.append(c)
+    if len(order) != len(ops):
+        errors.append("the mapping contains a cycle")
+
+    sources = [n for n in ops if isinstance(ops[n], CsvSource)]
+    targets = [n for n in ops if isinstance(ops[n], CsvTarget)]
+    if not sources:
+        errors.append("the mapping needs at least one source")
+    if not targets:
+        errors.append("the mapping needs at least one target")
+
+    # field propagation: the validator is the source of truth for field metadata
+    fields = {}
+    if len(order) == len(ops):
+        for nid in order:
+            in_fields = None
+            if parents[nid]:
+                pf = fields.get(parents[nid][0])
+                if pf is None:
+                    fields[nid] = None
+                    continue
+                in_fields = pf
+            elif ops[nid].max_inputs >= 1:
+                fields[nid] = None  # unconnected input: already reported above
+                continue
+            try:
+                fields[nid] = ops[nid].out_fields(in_fields)
+            except SpecError as exc:
+                errors.extend(exc.messages)
+                fields[nid] = None
+
+    if settings.get("rejects_path"):
+        try:
+            from .ops import resolve_path
+            resolve_path(data_root, settings["rejects_path"])
+        except SpecError as exc:
+            errors.extend(exc.messages)
+
+    if errors:
+        raise SpecError(errors)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets)
