@@ -9,7 +9,8 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 | `engine/` expression language, spec validator, CSV source/filter/expression/CSV target, runner with reject accounting and atomic targets | Built and tested (20 unit tests) |
 | `backend/` FastAPI health + dev run endpoint | Written, **not yet run** |
 | `docker-compose.yml` PostgreSQL + backend | Written, **not yet run** |
-| Frontend, login, projects, connections | Next |
+| `db/migrations/001_foundation.sql` organisations, client workspaces, users, roles, projects, folders, audit; tenant isolation by row-level security | Built; 13 SQL checks pass on PostgreSQL 16 |
+| Login API, React shell, connections | Next |
 
 ## Run the engine (no Docker needed; Python 3.12)
 
@@ -28,3 +29,11 @@ Output appears in `samples/out/` (target file and rejected rows).
 4. Install Docker Desktop for Windows; Settings > Resources > WSL integration > enable Ubuntu.
 5. Keep the project inside Linux (`~/dataflowx`), not under /mnt/c (much faster).
 6. Unzip here, then `docker compose up --build` and open http://localhost:8000/api/v1/health
+
+
+## Database checks (needs Docker)
+
+    docker compose up -d postgres
+    ./db/run_db_tests.sh
+
+Expect PASS lines 1 to 10b and ALL FOUNDATION CHECKS DONE.
