@@ -1,12 +1,5 @@
--- Run as superuser on an empty database after 001. Each check prints PASS or aborts.
+-- Run as superuser on an empty database after all migrations (the app role comes from 003). Each check prints PASS or aborts.
 \set ON_ERROR_STOP on
-CREATE ROLE dfx_app LOGIN NOSUPERUSER;
-GRANT USAGE ON SCHEMA public TO dfx_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON organizations, users, memberships, workspaces, projects, folders TO dfx_app;
-GRANT SELECT, INSERT ON audit_events TO dfx_app;
-GRANT USAGE ON SEQUENCE audit_events_id_seq TO dfx_app;
-GRANT SELECT ON roles, role_permissions TO dfx_app;
-
 INSERT INTO organizations (id,name,slug) VALUES
  ('aaaaaaaa-0000-0000-0000-000000000001','Acme Consulting','acme'),
  ('bbbbbbbb-0000-0000-0000-000000000002','Beta Retail','beta');
@@ -15,7 +8,8 @@ INSERT INTO users (id,email,display_name) VALUES
  ('22222222-0000-0000-0000-000000000002','bob@beta.test','Bob');
 INSERT INTO memberships (organization_id,user_id,role_id) VALUES
  ('aaaaaaaa-0000-0000-0000-000000000001','11111111-0000-0000-0000-000000000001','org_admin'),
- ('bbbbbbbb-0000-0000-0000-000000000002','22222222-0000-0000-0000-000000000002','org_admin');
+ ('bbbbbbbb-0000-0000-0000-000000000002','22222222-0000-0000-0000-000000000002','org_admin'),
+ ('bbbbbbbb-0000-0000-0000-000000000002','11111111-0000-0000-0000-000000000001','viewer');
 
 INSERT INTO workspaces (id,organization_id,name) VALUES
  ('c0000000-0000-0000-0000-0000000000c1','aaaaaaaa-0000-0000-0000-000000000001','Client: Shop A'),
@@ -142,4 +136,37 @@ DO $$ BEGIN
   BEGIN INSERT INTO users (email,display_name) VALUES ('alice@acme.test','dup'); RAISE EXCEPTION 'FAIL 10b';
   EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 10b duplicate email rejected'; END;
 END $$;
+
+-- 11. organisations are tenant data too
+SET ROLE dfx_app;
+SELECT count(*) = 0 AS ok FROM organizations \gset
+\if :ok \echo PASS 11a no context: no organisations visible \else \echo FAIL 11a \quit \endif
+BEGIN;
+SET LOCAL app.organization_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+SELECT count(*) = 1 AND min(slug) = 'acme' AS ok FROM organizations \gset
+\if :ok \echo PASS 11b only the own organisation is visible \else \echo FAIL 11b \quit \endif
+ROLLBACK;
+
+-- 12. memberships: direct reads blocked without context; the narrow function lists one user's organisations
+SELECT count(*) = 0 AS ok FROM memberships \gset
+\if :ok \echo PASS 12a memberships invisible without context \else \echo FAIL 12a \quit \endif
+SELECT count(*) = 2 AND bool_or(role_id = 'viewer') AND bool_or(role_id = 'org_admin') AS ok
+  FROM my_memberships('11111111-0000-0000-0000-000000000001') \gset
+\if :ok \echo PASS 12b my_memberships lists both organisations with roles \else \echo FAIL 12b \quit \endif
+SELECT count(*) = 0 AS ok FROM my_memberships('99999999-0000-0000-0000-000000000009') \gset
+\if :ok \echo PASS 12c unknown user has no memberships \else \echo FAIL 12c \quit \endif
+
+-- 13. sessions can be created and revoked but not deleted
+DO $$ BEGIN
+  INSERT INTO sessions (user_id, token_hash, expires_at)
+    VALUES ('11111111-0000-0000-0000-000000000001', repeat('a', 64), now() + interval '1 hour');
+  UPDATE sessions SET revoked_at = now() WHERE token_hash = repeat('a', 64);
+  BEGIN
+    DELETE FROM sessions;
+    RAISE EXCEPTION 'FAIL 13 session delete allowed';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS 13 sessions can be created and revoked, not deleted';
+  END;
+END $$;
+RESET ROLE;
 \echo ALL FOUNDATION CHECKS DONE
