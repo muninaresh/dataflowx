@@ -169,4 +169,38 @@ DO $$ BEGIN
   END;
 END $$;
 RESET ROLE;
+
+-- 14. connections: tenant isolation and the secret-reference rule
+INSERT INTO connections (id, organization_id, workspace_id, name, type, config, secret_ref, created_by) VALUES
+ ('d0000000-0000-0000-0000-0000000000d1','aaaaaaaa-0000-0000-0000-000000000001','c0000000-0000-0000-0000-0000000000c1',
+  'demo_pg','postgres','{"host":"x"}','env:DFX_SECRET_DEMO','11111111-0000-0000-0000-000000000001');
+SET ROLE dfx_app;
+BEGIN;
+SET LOCAL app.organization_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+SELECT count(*) = 0 AS ok FROM connections \gset
+\if :ok \echo PASS 14a other organisation cannot see the connection \else \echo FAIL 14a \quit \endif
+ROLLBACK;
+BEGIN;
+SET LOCAL app.organization_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+SELECT count(*) = 1 AS ok FROM connections \gset
+\if :ok \echo PASS 14b owner organisation sees its connection \else \echo FAIL 14b \quit \endif
+ROLLBACK;
+RESET ROLE;
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO connections (organization_id, workspace_id, name, type, config, secret_ref, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','c0000000-0000-0000-0000-0000000000c1','bad1','postgres','{}','hunter2','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 14c raw password accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS 14c raw password in secret_ref rejected'; END;
+  BEGIN
+    INSERT INTO connections (organization_id, workspace_id, name, type, config, secret_ref, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','c0000000-0000-0000-0000-0000000000c1','bad2','postgres','{}','env:DATABASE_URL','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 14d platform variable accepted';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS 14d reference outside DFX_SECRET_ prefix rejected'; END;
+  BEGIN
+    INSERT INTO connections (organization_id, workspace_id, name, type, config, secret_ref, created_by)
+    VALUES ('bbbbbbbb-0000-0000-0000-000000000002','c0000000-0000-0000-0000-0000000000c1','bad3','postgres','{}',NULL,'11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 14e cross-organisation workspace accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 14e workspace of another organisation rejected'; END;
+END $$;
 \echo ALL FOUNDATION CHECKS DONE

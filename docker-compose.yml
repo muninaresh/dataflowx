@@ -5,7 +5,7 @@ services:
       POSTGRES_USER: dataflowx          # superuser: used only for migrations and tests
       POSTGRES_PASSWORD: dev_password_change_me
       POSTGRES_DB: dataflowx
-    ports: ["127.0.0.1:5433:5432"]      # reachable from this machine only
+    ports: ["127.0.0.1:5432:5432"]      # reachable from this machine only
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dataflowx -d dataflowx"]
@@ -19,6 +19,7 @@ services:
       # the app connects as the NON-superuser role dfx_app (created by migration 003)
       DATABASE_URL: postgresql://dfx_app:${DFX_APP_PASSWORD:-dfx_app_dev_password}@postgres:5432/dataflowx
       DATAFLOWX_ALLOW_REGISTRATION: "true"   # development only
+      DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
     volumes: ["./samples:/data"]
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
