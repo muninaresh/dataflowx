@@ -15,12 +15,23 @@ const errorList = (errors, onNode) => h("ul", { class: "errors" }, errors.map((e
   return h("li", { class: m && onNode ? "clickable" : "", on: m && onNode ? { click: () => onNode(m[1]) } : {} }, e);
 }));
 
+const rank = (n) => (/_source$/.test(n.type) ? 0 : /_target$/.test(n.type) ? 2 : 1);
+
+/** Nodes in flow order. The database stores JSON keys alphabetically, so the engine also records node_order. */
+export function orderedNodes(result) {
+  const order = result.node_order || [];
+  return Object.entries(result.nodes || {}).sort((a, b) => {
+    const ia = order.indexOf(a[0]), ib = order.indexOf(b[0]);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    return rank(a[1]) - rank(b[1]) || a[0].localeCompare(b[0]);
+  });
+}
+
 /** A run result object (from the engine). */
-export function runResult(result, onNode) {
+export function runResult(result, onNode, showStatus = true) {
   const box = h("div", { class: "result" });
   if (!result) return box;
-  const head = h("p", {}, badge(result.status), " ", result.duration_ms !== undefined ? `${result.duration_ms} ms` : "");
-  box.appendChild(head);
+  box.appendChild(h("p", {}, showStatus ? badge(result.status) : null, showStatus ? " " : null, result.duration_ms !== undefined ? `${result.duration_ms} ms` : ""));
   if (result.validation_errors) {
     box.appendChild(h("p", { class: "bad" }, "The mapping was not run because it is not valid:"));
     box.appendChild(errorList(result.validation_errors, onNode));
@@ -29,7 +40,7 @@ export function runResult(result, onNode) {
   if (result.nodes) {
     box.appendChild(h("h4", {}, "Rows per node"));
     box.appendChild(table(["Node", "In", "Out", "Rejected", "Filtered", "Written", "Balanced"],
-      Object.entries(result.nodes).map(([id, n]) => [id, n.rows_in, n.rows_out, n.rejected, n.filtered, n.written, n.balanced ? "✓" : "✗"])));
+      orderedNodes(result).map(([id, n]) => [id, n.rows_in, n.rows_out, n.rejected, n.filtered, n.written, n.balanced ? "✓" : "✗"])));
   }
   if (result.targets && Object.keys(result.targets).length) {
     box.appendChild(h("h4", {}, "Targets"));
@@ -59,7 +70,7 @@ export function renderResults(validation, run, onNode) {
 
 export function executionDetail(ex) {
   return h("div", {},
-    h("p", {}, badge(ex.status), ` revision ${ex.revision}`, ex.version ? `, version ${ex.version}` : ", draft", ` · started ${fmtTime(ex.started_at)}`),
+    h("p", {}, badge(ex.status), ` revision ${ex.revision}`, ex.version ? `, version ${ex.version}` : ", draft", ex.session_name ? ` · session ${ex.session_name}` : "", ` · started ${fmtTime(ex.started_at)}`),
     ex.params && Object.keys(ex.params).length ? h("p", { class: "help" }, `Parameters: ${JSON.stringify(ex.params)}`) : null,
-    runResult(ex.result));
+    runResult(ex.result, undefined, false));
 }

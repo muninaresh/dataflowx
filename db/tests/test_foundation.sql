@@ -269,4 +269,49 @@ DO $$ BEGIN
     RAISE EXCEPTION 'FAIL 16d duplicate name at project top level accepted';
   EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 16d duplicate name at the project top level rejected'; END;
 END $$;
+
+-- 17. sessions (mapping_tasks): same project, existing version, tenant isolation, history survives deletion
+INSERT INTO mapping_tasks (id, organization_id, project_id, name, mapping_id, version_label, params, created_by) VALUES
+ ('b1000000-0000-0000-0000-0000000000b1','aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','nightly run',
+  'e0000000-0000-0000-0000-0000000000e1','v1','{"p_status":"ACTIVE"}','11111111-0000-0000-0000-000000000001');
+SET ROLE dfx_app;
+BEGIN;
+SET LOCAL app.organization_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+SELECT count(*) = 0 AS ok FROM mapping_tasks \gset
+\if :ok \echo PASS 17a other organisation cannot see the session \else \echo FAIL 17a \quit \endif
+ROLLBACK;
+BEGIN;
+SET LOCAL app.organization_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+SELECT count(*) = 1 AS ok FROM mapping_tasks \gset
+\if :ok \echo PASS 17b owner organisation sees its session \else \echo FAIL 17b \quit \endif
+ROLLBACK;
+RESET ROLE;
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO mapping_tasks (organization_id, project_id, name, mapping_id, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a2','wrong project','e0000000-0000-0000-0000-0000000000e1','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 17c mapping of another project accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 17c a session cannot use a mapping from another project'; END;
+  BEGIN
+    INSERT INTO mapping_tasks (organization_id, project_id, name, mapping_id, version_label, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','no such version','e0000000-0000-0000-0000-0000000000e1','v404','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 17d unknown version accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 17d a pinned version must exist for that mapping'; END;
+  BEGIN
+    INSERT INTO mapping_tasks (organization_id, project_id, name, mapping_id, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','nightly run','e0000000-0000-0000-0000-0000000000e1','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 17e duplicate session name accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 17e duplicate session name rejected'; END;
+  BEGIN
+    INSERT INTO mapping_tasks (organization_id, project_id, name, mapping_id, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','unpinned','e0000000-0000-0000-0000-0000000000e1','11111111-0000-0000-0000-000000000001');
+    RAISE NOTICE 'PASS 17f a session without a pinned version is allowed (runs the latest published)';
+  END;
+END $$;
+INSERT INTO executions (id, organization_id, mapping_id, revision_id, version_id, task_id, status, started_by) VALUES
+ ('b2000000-0000-0000-0000-0000000000b2','aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1','e1000000-0000-0000-0000-000000000002',
+  'e2000000-0000-0000-0000-000000000001','b1000000-0000-0000-0000-0000000000b1','succeeded','11111111-0000-0000-0000-000000000001');
+DELETE FROM mapping_tasks WHERE id = 'b1000000-0000-0000-0000-0000000000b1';
+SELECT count(*) = 1 AS ok FROM executions WHERE id = 'b2000000-0000-0000-0000-0000000000b2' AND task_id IS NULL \gset
+\if :ok \echo PASS 17g deleting a session keeps the run history \else \echo FAIL 17g \quit \endif
 \echo ALL FOUNDATION CHECKS DONE

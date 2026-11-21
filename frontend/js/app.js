@@ -1,7 +1,7 @@
 // Router, page shell and global error display.
 import { h, mount, showBanner } from "./ui.js";
 import { api, session } from "./api.js";
-import { loginPage, explorePage, projectArea, connectionsPage, runsPage } from "./pages.js";
+import { loginPage, explorePage, projectArea, connectionsPage, runsPage, sessionPage } from "./pages.js";
 import { designerPage } from "./designer.js";
 
 const ROUTES = [
@@ -11,6 +11,7 @@ const ROUTES = [
   [/^#\/runs(?:\/([A-Za-z0-9-]+))?$/, runsPage],
   [/^#\/project\/([A-Za-z0-9-]+)(?:\/([a-z]+))?(?:\/([A-Za-z0-9-]+))?$/, projectArea],
   [/^#\/mapping\/([A-Za-z0-9-]+)$/, designerPage],
+  [/^#\/session\/([A-Za-z0-9-]+)$/, sessionPage],
 ];
 
 let cleanup = null;

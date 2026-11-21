@@ -6,6 +6,7 @@ Rules (design document 7.9, 9.1):
   * a normal run executes the latest PUBLISHED version; running the draft is explicit
   * every run records the exact revision it executed
 """
+import copy
 import json
 import os
 import uuid
@@ -226,12 +227,22 @@ def run_mapping(mapping_id: uuid.UUID, body: RunIn | None = None, ctx: Ctx = Dep
                 raise HTTPException(404 if body.version else 409,
                                     f"version {body.version!r} not found" if body.version else "this mapping has no published version yet: publish one, or run with draft=true")
             rev, version_id, label = row, row["version_id"], row["label"]
-        ex = conn.execute("INSERT INTO executions (organization_id, mapping_id, revision_id, version_id, status, params, started_by) "
-                          "VALUES (%s,%s,%s,%s,'running',%s,%s) RETURNING id, started_at",
-                          (ctx.org_id, mapping_id, rev["id"], version_id, Jsonb(body.params), ctx.user_id)).fetchone()
-    # The run happens outside any open database transaction.
+    return execute_run(ctx, m["workspace_id"], mapping_id, rev, version_id, label, body.params)
+
+
+def execute_run(ctx: Ctx, workspace_id, mapping_id, rev, version_id, label, params, task_id=None, settings_override=None):
+    """Record a run, execute the engine OUTSIDE any open database transaction, record the outcome.
+    Shared by 'run a mapping' and 'run a session'. settings_override (from a session) changes error handling for this run only."""
+    spec = rev["spec"]
+    if settings_override:
+        spec = copy.deepcopy(spec)
+        spec["settings"] = {**(spec.get("settings") or {}), **settings_override}
+    with tenant_tx(ctx) as conn:
+        ex = conn.execute("INSERT INTO executions (organization_id, mapping_id, revision_id, version_id, task_id, status, params, started_by) "
+                          "VALUES (%s,%s,%s,%s,%s,'running',%s,%s) RETURNING id, started_at",
+                          (ctx.org_id, mapping_id, rev["id"], version_id, task_id, Jsonb(params), ctx.user_id)).fetchone()
     try:
-        result = run_spec(rev["spec"], body.params, DATA_ROOT, connections=make_resolver(ctx, m["workspace_id"]))
+        result = run_spec(spec, params, DATA_ROOT, connections=make_resolver(ctx, workspace_id))
     except Exception as exc:  # the engine should not raise, but a run must always end in a recorded state
         result = {"status": "failed", "phase": "execution", "error": f"{type(exc).__name__}: {exc}"}
     status = result.get("status") if result.get("status") in STATUSES else "failed"
@@ -239,16 +250,21 @@ def run_mapping(mapping_id: uuid.UUID, body: RunIn | None = None, ctx: Ctx = Dep
         conn.execute("UPDATE executions SET status = %s, result = %s, finished_at = now() WHERE id = %s AND organization_id = %s",
                      (status, Jsonb(result, dumps=lambda o: json.dumps(o, default=str)), ex["id"], ctx.org_id))
         audit(conn, ctx.org_id, ctx.user_id, "mapping.run", "execution", ex["id"],
-              {"mapping_id": str(mapping_id), "revision": rev["revision"], "version": label, "status": status})
-    return {"execution_id": ex["id"], "status": status, "revision": rev["revision"], "version": label, "result": result}
+              {"mapping_id": str(mapping_id), "revision": rev["revision"], "version": label, "status": status,
+               **({"session_id": str(task_id)} if task_id else {})})
+    return {"execution_id": ex["id"], "status": status, "revision": rev["revision"], "version": label,
+            "session_id": task_id, "result": result}
 
 
 @router.get("/executions")
 def list_executions(mapping_id: uuid.UUID | None = Query(default=None), project_id: uuid.UUID | None = Query(default=None),
-                    limit: int = Query(default=50, ge=1, le=200), ctx: Ctx = Depends(current_ctx)):
+                    session_id: uuid.UUID | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200),
+                    ctx: Ctx = Depends(current_ctx)):
     require(ctx, "run.view")
-    sql = ("SELECT e.id, e.mapping_id, m.name AS mapping_name, r.revision, v.label AS version, e.status, e.started_by, e.started_at, e.finished_at "
+    sql = ("SELECT e.id, e.mapping_id, m.name AS mapping_name, e.task_id AS session_id, t.name AS session_name, r.revision, v.label AS version, "
+           "e.status, e.started_by, e.started_at, e.finished_at "
            "FROM executions e JOIN mappings m ON m.id = e.mapping_id AND m.organization_id = e.organization_id "
+           "LEFT JOIN mapping_tasks t ON t.id = e.task_id AND t.organization_id = e.organization_id "
            "JOIN mapping_revisions r ON r.id = e.revision_id AND r.organization_id = e.organization_id "
            "LEFT JOIN mapping_versions v ON v.id = e.version_id AND v.organization_id = e.organization_id "
            "WHERE e.organization_id = %s")
@@ -259,6 +275,9 @@ def list_executions(mapping_id: uuid.UUID | None = Query(default=None), project_
     if project_id:
         sql += " AND m.project_id = %s"
         args.append(project_id)
+    if session_id:
+        sql += " AND e.task_id = %s"
+        args.append(session_id)
     with tenant_tx(ctx) as conn:
         return conn.execute(sql + " ORDER BY e.started_at DESC LIMIT %s", args + [limit]).fetchall()
 
@@ -267,8 +286,10 @@ def list_executions(mapping_id: uuid.UUID | None = Query(default=None), project_
 def get_execution(execution_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     require(ctx, "run.view")
     with tenant_tx(ctx) as conn:
-        row = conn.execute("SELECT e.id, e.mapping_id, r.revision, v.label AS version, e.status, e.params, e.result, e.started_by, e.started_at, e.finished_at "
+        row = conn.execute("SELECT e.id, e.mapping_id, e.task_id AS session_id, t.name AS session_name, r.revision, v.label AS version, e.status, e.params, e.result, "
+                           "e.started_by, e.started_at, e.finished_at "
                            "FROM executions e JOIN mapping_revisions r ON r.id = e.revision_id AND r.organization_id = e.organization_id "
+                           "LEFT JOIN mapping_tasks t ON t.id = e.task_id AND t.organization_id = e.organization_id "
                            "LEFT JOIN mapping_versions v ON v.id = e.version_id AND v.organization_id = e.organization_id "
                            "WHERE e.id = %s AND e.organization_id = %s", (execution_id, ctx.org_id)).fetchone()
     if not row:

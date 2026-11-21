@@ -6,9 +6,9 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_assets, routes_auth, routes_connections, routes_mappings
+from . import routes_assets, routes_auth, routes_connections, routes_mappings, routes_sessions
 
-app = FastAPI(title="DataFlowX Control Plane", version="0.5.0")
+app = FastAPI(title="DataFlowX Control Plane", version="0.6.0")
 
 _API_PREFIXES = ("/api", "/docs", "/redoc", "/openapi.json")
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -31,6 +31,7 @@ app.include_router(routes_auth.router)
 app.include_router(routes_assets.router)
 app.include_router(routes_connections.router)
 app.include_router(routes_mappings.router)
+app.include_router(routes_sessions.router)
 
 
 @app.get("/api/v1/health")

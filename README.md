@@ -9,7 +9,8 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 | `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 45 Python tests |
 | Migrations 001 to 004, auth, projects, connections API, PostgreSQL operators on a real database | **Verified** on your machine |
 | `005_mappings.sql` and the mappings API (revisions, validate, publish, run, history) | Written; verify with `tests/api_smoke_mappings.py` |
-| `006_mapping_folders.sql`: mappings inside folders; project mapping counts; project-level run history | Written; verify with the steps below |
+| `006_mapping_folders.sql`: mappings inside folders; project mapping counts; project-level run history | Verified in a real browser (Explore, project areas, folders) |
+| `007_sessions.sql` and the sessions API: pinned version, parameter values, error overrides, run, history | Written; verify with `tests/api_smoke_sessions.py` |
 | Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
@@ -21,7 +22,8 @@ How it is organised (like IICS Explore):
 - After login you land on **Explore**: the projects of your organisation. **New** (top right) creates a project.
 - Click a project. Its **left panel** has Mappings, Sessions, Workflows, Connections and Run history. Each area is a list with its own **New** button.
 - **Mappings** shows folders and mappings. New offers *New mapping* and *New folder*; click a folder to go inside it.
-- **Sessions** and **Workflows** are listed but not built yet (Sessions come next).
+- **Sessions** run a published mapping with their own parameter values, a pinned version (or always the latest) and error-handling overrides. Open one to edit it, run it and see its history. Sessions live in the same folders as mappings.
+- **Workflows** are listed but not built yet.
 - **Connections** belong to the workspace and are shared by all its projects. They are also in the Explore left panel.
 - Open a mapping to get the canvas designer: Save, Validate, Run draft, Publish, Run published.
 
@@ -34,11 +36,12 @@ database `dfx_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DE
 ## Verify the latest update (Docker running)
 
     docker compose up -d postgres
-    ./db/run_db_tests.sh                    # expect PASS up to 16d and ALL FOUNDATION CHECKS DONE
-    ./db/migrate.sh                         # applies migration 006
+    ./db/run_db_tests.sh                    # expect PASS up to 17g and ALL FOUNDATION CHECKS DONE
+    ./db/migrate.sh                         # applies migration 007
     docker compose up -d --build backend
-    python3 tests/api_smoke_explore.py      # expect ALL EXPLORE CHECKS PASSED
-    python3 tests/api_smoke_mappings.py     # earlier checks still pass
+    python3 tests/api_smoke_sessions.py     # expect ALL SESSION CHECKS PASSED
+    python3 tests/api_smoke_explore.py      # earlier checks still pass
+    python3 tests/api_smoke_mappings.py
     python3 tests/api_smoke.py
 
 ## Run all tests

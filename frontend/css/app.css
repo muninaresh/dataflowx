@@ -79,3 +79,4 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .newpanel .row { gap: 8px; }
 .menu { position: relative; } .menu .items { position: absolute; right: 0; top: calc(100% + 4px); min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.12); z-index: 20; display: flex; flex-direction: column; padding: 4px; }
 .menuitem { font: inherit; text-align: left; background: none; border: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; } .menuitem:hover { background: #eef2f8; }
+.newpanel.wide { max-width: 760px; } .newpanel h3 { font-size: 15px; }

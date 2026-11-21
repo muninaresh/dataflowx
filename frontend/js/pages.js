@@ -2,7 +2,7 @@
 import { h, mount, toast, fmtTime } from "./ui.js";
 import { get, post, del, api, session, ApiError } from "./api.js";
 import { field, textInput, selectInput } from "./forms.js";
-import { badge, executionDetail } from "./results.js";
+import { badge, executionDetail, runResult } from "./results.js";
 import { TEMPLATES } from "./templates.js";
 
 const go = (hash) => { window.location.hash = hash; };
@@ -40,7 +40,7 @@ const projectNav = (project, active) => [
   { header: project.name },
   { key: "back", label: "← All projects", href: "#/explore" },
   { key: "mappings", label: "Mappings", href: `#/project/${project.id}/mappings`, active: active === "mappings" },
-  { key: "sessions", label: "Sessions", href: `#/project/${project.id}/sessions`, active: active === "sessions", soon: true },
+  { key: "sessions", label: "Sessions", href: `#/project/${project.id}/sessions`, active: active === "sessions" },
   { key: "workflows", label: "Workflows", href: `#/project/${project.id}/workflows`, active: active === "workflows", soon: true },
   { key: "connections", label: "Connections", href: `#/project/${project.id}/connections`, active: active === "connections" },
   { key: "runs", label: "Run history", href: `#/project/${project.id}/runs`, active: active === "runs" },
@@ -123,62 +123,96 @@ export async function projectArea(root, [projectId, area = "mappings", sub]) {
   const { current } = await currentWorkspace();
   const project = (await get(`/projects?workspace_id=${current.id}`)).find((p) => p.id === projectId);
   if (!project) { mount(root, h("div", { class: "content" }, h("p", {}, "Project not found in this workspace."), h("a", { href: "#/explore" }, "← All projects"))); return; }
-  const builders = { mappings: mappingsArea, sessions: soonArea, workflows: soonArea, connections: connectionsArea, runs: runsArea };
+  const builders = { mappings: (a) => folderArea({ ...a, kind: "mappings" }), sessions: (a) => folderArea({ ...a, kind: "sessions" }), workflows: soonArea, connections: connectionsArea, runs: runsArea };
   const key = builders[area] ? area : "mappings";
   const part = await builders[key]({ project, workspace: current, sub, area: key });
   mount(root, workArea({ nav: projectNav(project, key), crumbs: part.crumbs, title: part.title, actions: part.actions, body: part.body }));
 }
 
-async function mappingsArea({ project, sub }) {
-  const [folders, mappings] = await Promise.all([get(`/projects/${project.id}/folders`), get(`/projects/${project.id}/mappings`)]);
+// Folders are shared by all asset types of a project; each area shows its own kind of asset.
+const KINDS = {
+  mappings: {
+    title: "Mappings", list: (project) => get(`/projects/${project.id}/mappings`),
+    headers: ["Type", "Name", "Revision", "Published", "Updated"],
+    folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at)],
+    row: (m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version || "—", fmtTime(m.updated_at)],
+    empty: "No mappings or folders yet. Use New to create one.", newKey: "mapping", newLabel: "New mapping",
+  },
+  sessions: {
+    title: "Sessions", list: (project) => get(`/projects/${project.id}/sessions`),
+    headers: ["Type", "Name", "Mapping", "Version", "Last run", ""],
+    folderRow: (f, link) => ["Folder", link, "", "", "", ""],
+    row: (t) => ["Session", h("a", { href: `#/session/${t.id}`, "data-session": t.id }, t.name), t.mapping_name, t.version_label || "latest published",
+      t.last_status ? [badge(t.last_status), " ", fmtTime(t.last_run_at)] : "—",
+      h("button", { class: "btn small", type: "button", "data-action": "run-session", "data-session": t.id, on: { click: guarded(async () => {
+        const r = await post(`/sessions/${t.id}/run`);
+        toast(`${t.name}: ${r.status}`, r.status === "failed" ? "error" : "ok"); reload();
+      }) } }, "Run")],
+    empty: "No sessions yet. A session runs a published mapping with its own parameter values. Use New to create one.", newKey: "session", newLabel: "New session",
+  },
+};
+
+async function folderArea({ project, sub, kind }) {
+  const cfg = KINDS[kind];
+  const [folders, items, mappings] = await Promise.all([
+    get(`/projects/${project.id}/folders`), cfg.list(project), kind === "sessions" ? get(`/projects/${project.id}/mappings`) : Promise.resolve([])]);
   const folder = folders.find((f) => f.id === sub) || null;
   const here = folder ? folder.id : null;
   const chain = [];
   for (let f = folder; f; f = folders.find((x) => x.id === f.parent_id)) chain.unshift(f);
-  const crumbs = [h("a", { href: `#/project/${project.id}/mappings` }, project.name), ...chain.flatMap((f) => [" / ", h("a", { href: `#/project/${project.id}/mappings/${f.id}` }, f.name)])];
-  const subfolders = folders.filter((f) => (f.parent_id || null) === here);
-  const items = mappings.filter((m) => (m.folder_id || null) === here);
+  const crumbs = [h("a", { href: `#/project/${project.id}/${kind}` }, project.name), ...chain.flatMap((f) => [" / ", h("a", { href: `#/project/${project.id}/${kind}/${f.id}` }, f.name)])];
   const panel = h("div", {});
-  const mform = { name: "", template: "blank" }, fform = { name: "" };
-  const newMapping = () => mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New mapping"),
-    h("div", { class: "form" },
-      field("Name", textInput("", (v) => { mform.name = v; }, { placeholder: "e.g. Load active customers" })),
-      field("Start from", selectInput("blank", Object.entries(TEMPLATES).map(([k, t]) => [k, t.label]), (v) => { mform.template = v; })),
-      h("div", { class: "row" },
-        h("button", { class: "btn primary", type: "button", "data-action": "create-mapping", on: { click: guarded(async () => {
-          const m = await post(`/projects/${project.id}/mappings`, { name: mform.name, folder_id: here, spec: TEMPLATES[mform.template].spec });
-          go(`#/mapping/${m.id}`);
-        }) } }, "Create mapping"),
-        h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")))));
-  const newFolder = () => mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New folder"),
-    h("div", { class: "form" },
-      field("Name", textInput("", (v) => { fform.name = v; }, { placeholder: "e.g. Daily loads" })),
-      h("div", { class: "row" },
-        h("button", { class: "btn primary", type: "button", "data-action": "create-folder", on: { click: guarded(async () => {
-          await post(`/projects/${project.id}/folders`, { name: fform.name, parent_id: here });
-          reload();
-        }) } }, "Create folder"),
-        h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")))));
+  const close = () => mount(panel);
+  const cancel = h("button", { class: "btn", type: "button", on: { click: close } }, "Cancel");
+  const newFolder = () => {
+    const f = { name: "" };
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New folder"), h("div", { class: "form" },
+      field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "e.g. Daily loads" })),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", "data-action": "create-folder", on: { click: guarded(async () => {
+        await post(`/projects/${project.id}/folders`, { name: f.name, parent_id: here }); reload();
+      }) } }, "Create folder"), cancel))));
+  };
+  const newMapping = () => {
+    const f = { name: "", template: "blank" };
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New mapping"), h("div", { class: "form" },
+      field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "e.g. Load active customers" })),
+      field("Start from", selectInput("blank", Object.entries(TEMPLATES).map(([k, t]) => [k, t.label]), (v) => { f.template = v; })),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", "data-action": "create-mapping", on: { click: guarded(async () => {
+        const m = await post(`/projects/${project.id}/mappings`, { name: f.name, folder_id: here, spec: TEMPLATES[f.template].spec });
+        go(`#/mapping/${m.id}`);
+      }) } }, "Create mapping"), cancel))));
+  };
+  const newSession = () => {
+    const f = { name: "", mapping_id: mappings[0] ? mappings[0].id : "" };
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New session"),
+      mappings.length ? h("div", { class: "form" },
+        field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "e.g. Nightly customer load" })),
+        field("Mapping to run", selectInput(f.mapping_id, mappings.map((m) => [m.id, m.latest_version ? `${m.name} (published ${m.latest_version})` : `${m.name} (not published yet)`]), (v) => { f.mapping_id = v; }),
+          "A session can only run a mapping once it has a published version."),
+        h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", "data-action": "create-session", on: { click: guarded(async () => {
+          const t = await post(`/projects/${project.id}/sessions`, { name: f.name, mapping_id: f.mapping_id, folder_id: here });
+          go(`#/session/${t.id}`);
+        }) } }, "Create session"), cancel))
+        : h("div", {}, h("p", {}, "This project has no mappings yet. Create a mapping first."), cancel)));
+  };
+  const menu = [{ key: cfg.newKey, label: cfg.newLabel, onClick: kind === "mappings" ? newMapping : newSession }, { key: "folder", label: "New folder", onClick: newFolder }];
   const rows = [
-    ...subfolders.map((f) => ["Folder", h("a", { href: `#/project/${project.id}/mappings/${f.id}`, "data-folder": f.id }, f.name), "", "", fmtTime(f.created_at)]),
-    ...items.map((m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version || "—", fmtTime(m.updated_at)]),
+    ...folders.filter((f) => (f.parent_id || null) === here).map((f) => cfg.folderRow(f, h("a", { href: `#/project/${project.id}/${kind}/${f.id}`, "data-folder": f.id }, f.name))),
+    ...items.filter((i) => (i.folder_id || null) === here).map(cfg.row),
   ];
   return {
-    crumbs, title: folder ? folder.name : "Mappings",
-    actions: [newMenu([{ key: "mapping", label: "New mapping", onClick: newMapping }, { key: "folder", label: "New folder", onClick: newFolder }])],
-    body: [panel, rows.length ? table(["Type", "Name", "Revision", "Published", "Updated"], rows)
-      : h("p", { class: "help" }, folder ? "This folder is empty." : "No mappings or folders yet. Use New to create one.")],
+    crumbs, title: folder ? folder.name : cfg.title, actions: [newMenu(menu)],
+    body: [panel, rows.length ? table(cfg.headers, rows) : h("p", { class: "help" }, folder ? "This folder is empty." : cfg.empty)],
   };
 }
 
-function soonArea({ project, area }) {
-  const text = area === "sessions"
-    ? "A session runs a mapping with its own parameter values, schedule and retry rules, so one mapping can serve development, test and production. Sessions are the next thing to be built."
-    : "A workflow chains sessions together with success and failure branches, waits and notifications. Workflows come after sessions.";
+function soonArea() {
   return {
-    title: area === "sessions" ? "Sessions" : "Workflows",
+    title: "Workflows",
     actions: [h("button", { class: "btn primary", type: "button", disabled: true, "data-action": "new-disabled", title: "Not built yet" }, "New ▾")],
-    body: h("div", { class: "newpanel" }, h("h3", {}, "Not built yet"), h("p", {}, text), h("p", { class: "help" }, "Until then, run mappings from the designer (Run draft or Run published).")),
+    body: h("div", { class: "newpanel" }, h("h3", {}, "Not built yet"),
+      h("p", {}, "A workflow chains sessions together with success and failure branches, waits and notifications. Workflows come after schedules for sessions."),
+      h("p", { class: "help" }, "Until then, run a session from the Sessions area, or a mapping from the designer.")),
   };
 }
 
@@ -240,7 +274,7 @@ async function runsArea({ project, sub }) {
 
 function runsTable(rows, hrefOf) {
   return rows.length
-    ? table(["Started", "Mapping", "Revision", "Version", "Status"], rows.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)), r.mapping_name, r.revision, r.version || "draft", badge(r.status)]))
+    ? table(["Started", "Mapping", "Session", "Revision", "Version", "Status"], rows.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)), r.mapping_name, r.session_name || "—", r.revision, r.version || "draft", badge(r.status)]))
     : h("p", { class: "help" }, "No runs yet. Run a mapping from the designer.");
 }
 
@@ -260,4 +294,62 @@ export async function runsPage(root, [executionId]) {
   }
   const rows = await get("/executions?limit=50");
   mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", body: runsTable(rows, (r) => `#/runs/${r.id}`) }));
+}
+
+// ---------- one session: settings, parameters, run, history ----------
+export async function sessionPage(root, [sessionId]) {
+  const t = await get(`/sessions/${sessionId}`);
+  const { current } = await currentWorkspace();
+  const project = (await get(`/projects?workspace_id=${current.id}`)).find((p) => p.id === t.project_id);
+  const listHref = `#/project/${t.project_id}/sessions${t.folder_id ? "/" + t.folder_id : ""}`;
+  const history = await get(`/executions?session_id=${sessionId}&limit=20`);
+  const st = { name: t.name, description: t.description || "", version: t.version_label || "", params: { ...(t.params || {}) },
+    error_policy: t.error_policy || "", max_errors: t.max_errors === null || t.max_errors === undefined ? "" : String(t.max_errors) };
+  const declared = t.declared_parameters || [];
+  const declaredNames = new Set(declared.map((p) => p.name));
+  const extra = Object.keys(st.params).filter((k) => !declaredNames.has(k));
+  const out = h("div", {});
+  const paramRow = (name, type, def, note) => h("label", { class: "field" },
+    h("span", { class: "flabel" }, `${name}${type ? ` (${type})` : ""}`),
+    textInput(st.params[name] === undefined ? "" : String(st.params[name]), (v) => { if (v === "") delete st.params[name]; else st.params[name] = v; },
+      { placeholder: def !== undefined && def !== null ? `default: ${def}` : "no default: a value is required", "data-param": name }),
+    note ? h("small", { class: "help" }, note) : null);
+  async function save() {
+    const max = st.max_errors.trim() === "" ? null : Number.parseInt(st.max_errors, 10);
+    if (max !== null && (!Number.isInteger(max) || max < 0)) throw new ApiError(422, "Stop-after must be a whole number, or empty for no limit");
+    await api("PUT", `/sessions/${sessionId}`, { name: st.name, description: st.description || null, version: st.version || null, params: st.params, error_policy: st.error_policy || null, max_errors: max });
+  }
+  const body = [
+    h("div", { class: "newpanel wide" }, h("div", { class: "form" },
+      field("Name", textInput(st.name, (v) => { st.name = v; })),
+      field("Description (optional)", textInput(st.description, (v) => { st.description = v; })),
+      field("Mapping", h("div", {}, h("a", { href: `#/mapping/${t.mapping_id}`, "data-role": "mapping-link" }, t.mapping_name), h("small", { class: "help" }, " opens in the designer"))),
+      field("Version to run", selectInput(st.version, [["", "Latest published"], ...t.versions.map((v) => [v.label, `Pinned to ${v.label}`])], (v) => { st.version = v; }),
+        t.versions.length ? "Pinning keeps this session on that version even after newer ones are published." : "The mapping has no published version yet, so this session cannot run. Publish one in the designer."),
+      h("h3", {}, "Parameter values"),
+      declared.length || extra.length
+        ? h("div", { class: "form" }, ...declared.map((p) => paramRow(p.name, p.type, p.default)), ...extra.map((n) => paramRow(n, "", undefined, "Not declared by the mapping: running will fail until you clear this.")),
+          h("small", { class: "help" }, `Declared in the ${t.parameters_source}. Empty values use the mapping's default.`))
+        : h("p", { class: "help" }, "This mapping declares no parameters."),
+      h("h3", {}, "Error handling"),
+      field("When a row has a problem", selectInput(st.error_policy, [["", "Use the mapping's setting"], ["reject", "Reject the row and continue"], ["fail", "Fail the whole run"]], (v) => { st.error_policy = v; })),
+      field("Stop after this many rejected rows", textInput(st.max_errors, (v) => { st.max_errors = v; }, { placeholder: "no limit" })),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", type: "button", "data-action": "save-session", on: { click: guarded(async () => { await save(); toast("Session saved", "ok"); reload(); }) } }, "Save"),
+        h("button", { class: "btn go", type: "button", "data-action": "run-now", on: { click: guarded(async () => {
+          await save();                                         // a run always uses what is saved
+          const r = await post(`/sessions/${sessionId}/run`);
+          mount(out, h("h3", {}, `Run finished: revision ${r.revision}, version ${r.version}`), runResult(r.result),
+            h("p", {}, h("a", { href: `#/project/${t.project_id}/runs/${r.execution_id}` }, "Open run detail")));
+          toast(`Run finished: ${r.status}`, r.status === "failed" ? "error" : "ok");
+        }) } }, "Save and run now"),
+        h("button", { class: "btn danger", type: "button", "data-action": "delete-session", on: { click: guarded(async () => {
+          if (window.confirm(`Delete session ${t.name}? Its run history is kept.`)) { await del(`/sessions/${sessionId}`); go(listHref); }
+        }) } }, "Delete")))),
+    out,
+    h("h3", {}, "Run history"),
+    history.length ? table(["Started", "Version", "Status"], history.map((r) => [h("a", { href: `#/project/${t.project_id}/runs/${r.id}`, "data-run": r.id }, fmtTime(r.started_at)), r.version || "draft", badge(r.status)]))
+      : h("p", { class: "help" }, "This session has not run yet."),
+  ];
+  mount(root, workArea({ nav: projectNav(project || { id: t.project_id, name: "Project" }, "sessions"), crumbs: [h("a", { href: listHref }, "← Sessions")], title: t.name, body }));
 }
