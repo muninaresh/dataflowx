@@ -36,6 +36,14 @@ function route(method, p, body) {
     { id: "m2", folder_id: "f1", name: "Nested mapping", latest_revision: 1, latest_version: null, updated_at: "2026-01-02T10:00:00" }];
   if (p === "/projects/p1/folders") return method === "POST" ? { id: "f9" } : [
     { id: "f1", parent_id: null, name: "Daily loads", created_at: "2026-01-01T09:00:00" }, { id: "f2", parent_id: "f1", name: "Archive", created_at: "2026-01-01T09:30:00" }];
+  if (p === "/projects/p1/sessions") return method === "POST" ? { id: "s9" } : [
+    { id: "s1", folder_id: null, name: "Nightly load", mapping_id: "m1", mapping_name: "Active customers", version_label: null, last_status: "succeeded", last_run_at: "2026-01-03T10:00:00", updated_at: "2026-01-03T10:00:00" },
+    { id: "s2", folder_id: "f1", name: "Nested session", mapping_id: "m1", mapping_name: "Active customers", version_label: "v1", last_status: null, last_run_at: null, updated_at: "2026-01-03T10:00:00" }];
+  if (p === "/sessions/s1" || p === "/sessions/s9") return method === "PUT" ? { id: "s1" } : method === "DELETE" ? undefined : {
+    id: p.split("/")[2], project_id: "p1", folder_id: null, name: "Nightly load", description: null, mapping_id: "m1", mapping_name: "Active customers", version_label: null,
+    params: { p_status: "ACTIVE", stale_one: "1" }, error_policy: null, max_errors: null, parameters_source: "published version", versions: [{ label: "v1" }],
+    declared_parameters: [{ name: "p_status", type: "string", default: "ACTIVE" }, { name: "p_min_balance", type: "decimal", default: "1000" }] };
+  if (p === "/sessions/s1/run") return { execution_id: "e1", status: "succeeded_with_warnings", revision: 2, version: "v1", session_id: "s1", result: runResult() };
   if (p === "/mappings/m1" || p === "/mappings/m9") return { id: p.split("/")[2], project_id: "p1", folder_id: null, workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
   if (p === "/mappings/m1/spec") return { revision: body && body.base_revision + 1 };
   if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
@@ -44,8 +52,8 @@ function route(method, p, body) {
   if (p.startsWith("/connections?")) return [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u" }, secret_ref: "env:DFX_SECRET_DEMO_PG" }];
   if (p === "/connections/c1/test") return { ok: true, database: "dfx_demo", current_user: "u", server_version: "PostgreSQL 16" };
   if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
-  if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00" }];
-  if (p === "/executions/e1") return { id: "e1", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", result: runResult() };
+  if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00" }];
+  if (p === "/executions/e1") return { id: "e1", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", result: runResult() };
   throw new Error(`fake API has no route for ${method} ${p}`);
 }
 const runResult = () => ({ status: "succeeded_with_warnings", duration_ms: 12, balanced: true, rejected_total: 2,
@@ -127,7 +135,8 @@ test("inside a project the left panel offers Mappings, Sessions, Workflows, Conn
   await until(() => text(root()).includes("Active customers"), "mappings listed");
   assert.deepEqual(navLabels(), ["back", "mappings", "sessions", "workflows", "connections", "runs"]);
   assert.ok(allByClass(root(), "side").find((a) => a.attrs["data-nav"] === "mappings").classList.contains("active"));
-  assert.match(text(find(root(), (e) => e.attrs["data-nav"] === "sessions")), /not built yet/);
+  assert.doesNotMatch(text(find(root(), (e) => e.attrs["data-nav"] === "sessions")), /not built yet/);
+  assert.match(text(find(root(), (e) => e.attrs["data-nav"] === "workflows")), /not built yet/);
   // top level shows the folder and the top-level mapping, not the mapping that lives inside the folder
   assert.ok(byAttr(root(), "data-folder", "f1"));
   assert.ok(byAttr(root(), "data-mapping", "m1"));
@@ -172,13 +181,10 @@ test("New folder creates it inside the folder you are in", async () => {
   assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === "/projects/p1/folders").body, { name: "Weekly", parent_id: "f1" });
 });
 
-test("Sessions and Workflows are honest placeholders with a disabled New button", async () => {
-  for (const area of ["sessions", "workflows"]) {
-    await setup(`#/project/p1/${area}`);
-    await until(() => text(root()).includes("Not built yet"), `${area} placeholder`);
-    const btn = byAttr(root(), "data-action", "new-disabled");
-    assert.ok(btn.hasAttribute("disabled"));
-  }
+test("Workflows is an honest placeholder with a disabled New button", async () => {
+  await setup("#/project/p1/workflows");
+  await until(() => text(root()).includes("Not built yet"), "workflows placeholder");
+  assert.ok(byAttr(root(), "data-action", "new-disabled").hasAttribute("disabled"));
 });
 
 test("connections: listed inside a project and at workspace level, New opens the form, Test and Preview work", async () => {
@@ -419,4 +425,111 @@ test("designer: the back link returns to the folder the mapping lives in", async
   dom.win.location.hash = "#/explore"; await flush();
   dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "designer");
   assert.equal(find(root(), (e) => e.tagName === "a" && e.classList.contains("back")).attrs.href, "#/project/p1/mappings/f1");
+});
+
+const selectWith = (fragment) => findAll(root(), (e) => e.tagName === "select" && text(e).includes(fragment))[0];
+const paramInput = (name) => find(root(), (e) => e.attrs["data-param"] === name);
+
+test("sessions: listed with mapping, version and last run; folders hold sessions too", async () => {
+  await setup("#/project/p1/sessions");
+  await until(() => byAttr(root(), "data-session", "s1"), "sessions listed");
+  const row = find(root(), (e) => e.tagName === "tr" && text(e).includes("Nightly load"));
+  assert.match(text(row), /Active customers/); assert.match(text(row), /latest published/); assert.match(text(row), /Succeeded/);
+  assert.ok(byAttr(root(), "data-folder", "f1"));
+  assert.equal(byAttr(root(), "data-session", "s2"), undefined);       // lives in the folder
+  assert.ok(allByClass(root(), "side").find((a) => a.attrs["data-nav"] === "sessions").classList.contains("active"));
+  click(find(root(), (e) => e.attrs["data-action"] === "run-session"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/sessions/s1/run"), "run from the list");
+  await until(() => /succeeded_with_warnings/.test(text(document.getElementById("toasts"))), "result toast");
+  // inside the folder
+  await setup("#/project/p1/sessions/f1");
+  await until(() => byAttr(root(), "data-session", "s2"), "folder contents");
+  assert.match(text(find(root(), (e) => e.tagName === "tr" && text(e).includes("Nested session"))), /v1/);
+  assert.equal(byAttr(root(), "data-session", "s1"), undefined);
+  assert.match(text(allByClass(root(), "crumbs")[0]), /Daily loads/);
+  assert.equal(allByClass(root(), "crumbs")[0].children[1].attrs.href, "#/project/p1/sessions/f1");
+  click(byAttr(root(), "data-action", "new"));
+  assert.ok(find(root(), (e) => e.attrs["data-new"] === "session") && find(root(), (e) => e.attrs["data-new"] === "folder"));
+});
+
+test("New session picks a mapping, then opens the session page", async () => {
+  await setup("#/project/p1/sessions");
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "session"));
+  assert.match(text(root()), /Mapping to run/);
+  assert.match(text(root()), /Active customers \(published v1\)/);
+  const name = findAll(allByClass(root(), "newpanel")[0], (e) => e.tagName === "input")[0]; name.value = "Weekly"; name.dispatch("input");
+  click(byAttr(root(), "data-action", "create-session"));
+  await until(() => dom.win.location.hash === "#/session/s9", "open session");
+  assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === "/projects/p1/sessions").body, { name: "Weekly", mapping_id: "m1", folder_id: null });
+});
+
+test("New session in a project without mappings says to create a mapping first", async () => {
+  await setup("#/explore");
+  await until(() => text(root()).includes("Customer Load"), "explore");
+  overrides["GET /projects/p1/mappings"] = [];
+  dom.win.location.hash = "#/project/p1/sessions";
+  await until(() => find(root(), (e) => e.attrs["data-nav"] === "sessions") && byAttr(root(), "data-action", "new"), "sessions area");
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "session"));
+  assert.match(text(root()), /no mappings yet/);
+  assert.equal(byAttr(root(), "data-action", "create-session"), undefined);
+});
+
+test("session page: shows settings, declared parameters and history; save sends what you changed", async () => {
+  await setup("#/session/s1");
+  await until(() => paramInput("p_status"), "session page");
+  assert.match(text(root()), /Nightly load/);
+  assert.equal(byAttr(root(), "data-role", "mapping-link").attrs.href, "#/mapping/m1");
+  assert.equal(paramInput("p_status").value, "ACTIVE");
+  assert.equal(paramInput("p_min_balance").attrs.placeholder, "default: 1000");
+  assert.match(text(root()), /Not declared by the mapping/);         // the stale parameter is flagged
+  assert.match(text(selectWith("Latest published")), /Pinned to v1/);
+  assert.ok(byAttr(root(), "data-run", "e1"));                        // history from the executions call
+  assert.ok(calls.some((c) => c.path.startsWith("/executions?session_id=s1")));
+
+  paramInput("p_status").value = "INACTIVE"; paramInput("p_status").dispatch("input");
+  paramInput("stale_one").value = ""; paramInput("stale_one").dispatch("input");      // clearing removes it
+  const v = selectWith("Latest published"); v.value = "v1"; v.dispatch("change");
+  const pol = selectWith("Fail the whole run"); pol.value = "fail"; pol.dispatch("change");
+  const max = find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "no limit"); max.value = "5"; max.dispatch("input");
+  click(byAttr(root(), "data-action", "save-session"));
+  await until(() => calls.some((c) => c.method === "PUT" && c.path === "/sessions/s1"), "saved");
+  assert.deepEqual(calls.find((c) => c.method === "PUT" && c.path === "/sessions/s1").body,
+    { name: "Nightly load", description: null, version: "v1", params: { p_status: "INACTIVE" }, error_policy: "fail", max_errors: 5 });
+});
+
+test("session page: Save and run now saves first, then runs, and shows the result with a link", async () => {
+  await setup("#/session/s1");
+  await until(() => paramInput("p_status"), "session page");
+  click(byAttr(root(), "data-action", "run-now"));
+  await until(() => text(root()).includes("Open run detail"), "run result shown");
+  const order = calls.filter((c) => c.path === "/sessions/s1" && c.method === "PUT" || c.path === "/sessions/s1/run").map((c) => c.method + " " + c.path);
+  assert.deepEqual(order, ["PUT /sessions/s1", "POST /sessions/s1/run"]);
+  assert.match(text(root()), /Rows per node/);
+  assert.equal(find(root(), (e) => e.tagName === "a" && text(e) === "Open run detail").attrs.href, "#/project/p1/runs/e1");
+});
+
+test("session page: an invalid stop-after value is refused before anything is sent", async () => {
+  await setup("#/session/s1");
+  await until(() => paramInput("p_status"), "session page");
+  const max = find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "no limit"); max.value = "lots"; max.dispatch("input");
+  click(byAttr(root(), "data-action", "save-session")); await flush(); await flush();
+  assert.equal(calls.some((c) => c.method === "PUT"), false);
+  assert.match(text(document.getElementById("toasts")), /whole number/);
+});
+
+test("session page: delete asks first, then returns to the sessions list", async () => {
+  await setup("#/session/s1");
+  await until(() => byAttr(root(), "data-action", "delete-session"), "delete button");
+  click(byAttr(root(), "data-action", "delete-session"));
+  await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/sessions/s1"), "deleted");
+  await until(() => dom.win.location.hash === "#/project/p1/sessions", "back to list");
+});
+
+test("run history shows which session started a run, and run detail names it", async () => {
+  await setup("#/runs");
+  await until(() => byAttr(root(), "data-run", "e1"), "runs");
+  assert.match(text(find(root(), (e) => e.tagName === "tr" && text(e).includes("Active customers"))), /Nightly load/);
+  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail");
+  assert.match(text(root()), /session Nightly load/);
 });
