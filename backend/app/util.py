@@ -19,3 +19,19 @@ def slugify(name: str) -> str:
     if len(s) < 2:
         s += "-org"
     return s
+
+
+MAX_SPEC_BYTES = 512 * 1024
+
+
+def check_spec_structure(spec) -> str | None:
+    """Minimal structural check done on every save. Returns an error message or None.
+    Full validation (fields, expressions, connections) is the engine's job (validate/publish)."""
+    import json
+    if not isinstance(spec, dict):
+        return "spec must be a JSON object"
+    if not isinstance(spec.get("nodes"), list) or not isinstance(spec.get("edges"), list):
+        return "spec needs 'nodes' and 'edges' lists"
+    if len(json.dumps(spec, default=str)) > MAX_SPEC_BYTES:
+        return f"spec is larger than {MAX_SPEC_BYTES // 1024} KB"
+    return None

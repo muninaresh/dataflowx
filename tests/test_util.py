@@ -14,3 +14,12 @@ class UtilTests(unittest.TestCase):
         self.assertEqual(slugify("Acme Consulting"), "acme-consulting")
 
 if __name__ == "__main__": unittest.main()
+
+
+class SpecStructureTests(unittest.TestCase):
+    def test_structure_checks(self):
+        from app.util import check_spec_structure
+        self.assertIsNone(check_spec_structure({"nodes": [], "edges": []}))
+        for bad in (None, [], "x", {}, {"nodes": []}, {"nodes": {}, "edges": []}, {"nodes": [], "edges": "no"}):
+            self.assertIsNotNone(check_spec_structure(bad), msg=str(bad))
+        self.assertIn("larger", check_spec_structure({"nodes": ["x" * 600000], "edges": []}))

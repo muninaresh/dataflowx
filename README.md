@@ -2,28 +2,31 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
-## Status: M1 foundation verified; M2a connections in progress
+## Status: M2a verified; M2b (saved mappings) written
 
 | Part | State |
 |---|---|
-| `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 43 unit tests (PostgreSQL operators tested against a simulated database) |
-| `db/migrations` 001 to 003 foundation, sessions, app role | **Verified** on PostgreSQL 16 (13 SQL checks) |
-| Auth, workspaces, projects, folders, audit API | **Verified** (31 API checks, including cross-tenant attempts) |
-| `db/migrations/004_connections.sql`, connections API (create, list, delete, test, browse, preview) | Written; verify with the steps below |
-| PostgreSQL source and target running against a real database | Written; verify with `tests/api_smoke_pg.py` |
-| React shell | Next |
+| `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 44 unit tests |
+| Migrations 001 to 004, auth, projects, connections API, PostgreSQL source/target on a real database | **Verified** on your machine (SQL checks, 31 API checks, PG checks) |
+| `005_mappings.sql` revisions, immutable published versions, run history | Written; verify with the steps below |
+| Mappings API: save revisions, validate, publish, run, history | Written; verify with `tests/api_smoke_mappings.py` |
+| Browser UI and canvas designer | Next |
 
-## Verify M2a (Docker running)
+## Verify M2b (Docker running)
 
     docker compose up -d postgres
-    ./db/run_db_tests.sh            # expect PASS 1 ... 14e and ALL FOUNDATION CHECKS DONE
-    ./db/migrate.sh                 # applies migration 004 to the real database
-    ./db/setup_demo.sh              # demo database with a source and a target table
+    ./db/run_db_tests.sh                    # expect PASS up to 15f and ALL FOUNDATION CHECKS DONE
+    ./db/migrate.sh                         # applies migration 005
     docker compose up -d --build backend
-    python3 tests/api_smoke.py      # M1 checks, still expected to pass
-    python3 tests/api_smoke_pg.py   # expect ALL PG CHECKS PASSED
+    python3 tests/api_smoke_mappings.py     # expect ALL MAPPING CHECKS PASSED
+    python3 tests/api_smoke.py              # earlier checks still pass
 
-Run `./db/setup_demo.sh` again before repeating `api_smoke_pg.py`; it resets the demo data.
+## Mappings in one paragraph
+
+Every save of a mapping is a new revision; nothing is overwritten. A mapping that validates can be
+published under a label ("v1"); a published version never changes. A normal run executes the latest
+published version; `draft: true` runs the newest revision instead. Each run is recorded with the
+exact revision that executed, its parameters and its full result (row counts per node, rejects).
 
 ## Connections and secrets
 

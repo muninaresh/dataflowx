@@ -203,4 +203,43 @@ DO $$ BEGIN
     RAISE EXCEPTION 'FAIL 14e cross-organisation workspace accepted';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 14e workspace of another organisation rejected'; END;
 END $$;
+
+-- 15. mappings: revisions and versions are immutable, tenant isolated, and cannot cross mappings
+INSERT INTO mappings (id, organization_id, project_id, name, created_by) VALUES
+ ('e0000000-0000-0000-0000-0000000000e1','aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','map one','11111111-0000-0000-0000-000000000001'),
+ ('e0000000-0000-0000-0000-0000000000e2','aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','map two','11111111-0000-0000-0000-000000000001');
+INSERT INTO mapping_revisions (id, organization_id, mapping_id, revision, spec, created_by) VALUES
+ ('e1000000-0000-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1',1,'{"nodes":[]}','11111111-0000-0000-0000-000000000001'),
+ ('e1000000-0000-0000-0000-000000000002','aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1',2,'{"nodes":[1]}','11111111-0000-0000-0000-000000000001'),
+ ('e1000000-0000-0000-0000-000000000003','aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e2',1,'{"nodes":[]}','11111111-0000-0000-0000-000000000001');
+INSERT INTO mapping_versions (id, organization_id, mapping_id, revision_id, label, published_by) VALUES
+ ('e2000000-0000-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1','e1000000-0000-0000-0000-000000000002','v1','11111111-0000-0000-0000-000000000001');
+SET ROLE dfx_app;
+BEGIN;
+SET LOCAL app.organization_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+SELECT (SELECT count(*) FROM mappings) + (SELECT count(*) FROM mapping_revisions) + (SELECT count(*) FROM mapping_versions) + (SELECT count(*) FROM executions) = 0 AS ok \gset
+\if :ok \echo PASS 15a other organisation sees no mappings, revisions, versions or executions \else \echo FAIL 15a \quit \endif
+ROLLBACK;
+BEGIN;
+SET LOCAL app.organization_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+SELECT (SELECT count(*) FROM mappings) = 2 AND (SELECT count(*) FROM mapping_revisions) = 3 AS ok \gset
+\if :ok \echo PASS 15b owner organisation sees its mappings and revisions \else \echo FAIL 15b \quit \endif
+ROLLBACK;
+RESET ROLE;
+DO $$ BEGIN
+  BEGIN UPDATE mapping_revisions SET note = 'tamper'; RAISE EXCEPTION 'FAIL 15c revision updated';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM LIKE 'FAIL%' THEN RAISE; END IF; RAISE NOTICE 'PASS 15c revisions cannot be changed (%)', SQLERRM; END;
+  BEGIN DELETE FROM mapping_versions; RAISE EXCEPTION 'FAIL 15d version deleted';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM LIKE 'FAIL%' THEN RAISE; END IF; RAISE NOTICE 'PASS 15d published versions cannot be deleted (%)', SQLERRM; END;
+  BEGIN
+    INSERT INTO mapping_versions (organization_id, mapping_id, revision_id, label, published_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1','e1000000-0000-0000-0000-000000000003','v9','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 15e version pointing at another mapping revision accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 15e a version cannot point at another mapping''s revision'; END;
+  BEGIN
+    INSERT INTO mapping_versions (organization_id, mapping_id, revision_id, label, published_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','e0000000-0000-0000-0000-0000000000e1','e1000000-0000-0000-0000-000000000001','v1','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 15f duplicate label accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 15f duplicate version label rejected'; END;
+END $$;
 \echo ALL FOUNDATION CHECKS DONE

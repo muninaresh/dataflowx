@@ -1,0 +1,268 @@
+"""Mappings: save (revisions), validate, publish (immutable versions), run, run history.
+
+Rules (design document 7.9, 9.1):
+  * every save is a new revision; nothing is overwritten
+  * only a mapping that validates can be published; a published version never changes
+  * a normal run executes the latest PUBLISHED version; running the draft is explicit
+  * every run records the exact revision it executed
+"""
+import json
+import os
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from engine.ops import SpecError
+from engine.runner import run_spec
+from engine.spec import build_plan
+
+from .deps import Ctx, audit, current_ctx, require, tenant_tx
+from .routes_assets import _project_or_404
+from .routes_connections import make_resolver
+from .util import check_spec_structure
+
+router = APIRouter(prefix="/api/v1")
+DATA_ROOT = os.environ.get("DATAFLOWX_DATA_ROOT", "/data")
+EMPTY_SPEC = {"spec_version": "1.0", "nodes": [], "edges": [], "layout": {}}
+STATUSES = {"succeeded", "succeeded_with_warnings", "failed"}
+
+
+class MappingIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    spec: dict | None = None
+
+
+class SpecIn(BaseModel):
+    spec: dict
+    note: str | None = Field(default=None, max_length=200)
+    base_revision: int | None = Field(default=None, ge=1)  # the revision you started from; protects against overwriting someone else's save
+
+
+class ValidateIn(BaseModel):
+    revision: int | None = Field(default=None, ge=1)
+
+
+class PublishIn(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,32}$")
+    revision: int | None = Field(default=None, ge=1)
+
+
+class RunIn(BaseModel):
+    version: str | None = Field(default=None, max_length=32)  # default: latest published
+    draft: bool = False                                        # run the latest revision instead
+    params: dict = Field(default_factory=dict)
+
+
+def _mapping(conn, ctx, mapping_id):
+    row = conn.execute(
+        "SELECT m.id, m.project_id, m.name, m.description, m.created_at, m.updated_at, p.workspace_id "
+        "FROM mappings m JOIN projects p ON p.id = m.project_id AND p.organization_id = m.organization_id "
+        "WHERE m.id = %s AND m.organization_id = %s", (mapping_id, ctx.org_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "mapping not found")
+    return row
+
+
+def _revision(conn, ctx, mapping_id, revision=None):
+    sql = ("SELECT id, revision, spec, note, created_at FROM mapping_revisions WHERE mapping_id = %s AND organization_id = %s")
+    args = [mapping_id, ctx.org_id]
+    if revision is not None:
+        sql += " AND revision = %s"
+        args.append(revision)
+    row = conn.execute(sql + " ORDER BY revision DESC LIMIT 1", args).fetchone()
+    if not row:
+        raise HTTPException(404, "revision not found")
+    return row
+
+
+def _versions(conn, ctx, mapping_id):
+    return conn.execute(
+        "SELECT v.id, v.label, r.revision, v.published_at FROM mapping_versions v "
+        "JOIN mapping_revisions r ON r.id = v.revision_id AND r.organization_id = v.organization_id "
+        "WHERE v.mapping_id = %s AND v.organization_id = %s ORDER BY v.published_at DESC", (mapping_id, ctx.org_id)).fetchall()
+
+
+def _validate(ctx, workspace_id, spec) -> dict:
+    """Run the engine's validation (checks fields, expressions, connections). Holds no database transaction open."""
+    try:
+        plan = build_plan(spec, DATA_ROOT, None, make_resolver(ctx, workspace_id))
+    except SpecError as exc:
+        return {"valid": False, "errors": exc.messages}
+    return {"valid": True, "errors": [], "fields": plan.fields}
+
+
+def _structure_or_422(spec):
+    problem = check_spec_structure(spec)
+    if problem:
+        raise HTTPException(422, problem)
+
+
+@router.post("/projects/{project_id}/mappings", status_code=201)
+def create_mapping(project_id: uuid.UUID, body: MappingIn, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")
+    spec = body.spec if body.spec is not None else EMPTY_SPEC
+    _structure_or_422(spec)
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        try:
+            m = conn.execute(
+                "INSERT INTO mappings (organization_id, project_id, name, description, created_by) VALUES (%s,%s,%s,%s,%s) "
+                "RETURNING id, project_id, name, description, created_at", (ctx.org_id, project_id, body.name.strip(), body.description, ctx.user_id)).fetchone()
+        except UniqueViolation:
+            raise HTTPException(409, "a mapping with this name already exists in the project")
+        conn.execute("INSERT INTO mapping_revisions (organization_id, mapping_id, revision, spec, note, created_by) VALUES (%s,%s,1,%s,%s,%s)",
+                     (ctx.org_id, m["id"], Jsonb(spec), "created", ctx.user_id))
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.create", "mapping", m["id"], {"name": m["name"]})
+    return {**m, "revision": 1}
+
+
+@router.get("/projects/{project_id}/mappings")
+def list_mappings(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        return conn.execute(
+            "SELECT m.id, m.name, m.description, m.updated_at, "
+            "(SELECT max(revision) FROM mapping_revisions r WHERE r.mapping_id = m.id AND r.organization_id = m.organization_id) AS latest_revision, "
+            "(SELECT v.label FROM mapping_versions v WHERE v.mapping_id = m.id AND v.organization_id = m.organization_id ORDER BY v.published_at DESC LIMIT 1) AS latest_version "
+            "FROM mappings m WHERE m.project_id = %s AND m.organization_id = %s ORDER BY m.name", (project_id, ctx.org_id)).fetchall()
+
+
+@router.get("/mappings/{mapping_id}")
+def get_mapping(mapping_id: uuid.UUID, revision: int | None = Query(default=None, ge=1), ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        rev = _revision(conn, ctx, mapping_id, revision)
+        return {"id": m["id"], "project_id": m["project_id"], "workspace_id": m["workspace_id"], "name": m["name"],
+                "description": m["description"], "revision": rev["revision"], "spec": rev["spec"], "note": rev["note"],
+                "revision_created_at": rev["created_at"], "versions": _versions(conn, ctx, mapping_id)}
+
+
+@router.put("/mappings/{mapping_id}/spec")
+def save_spec(mapping_id: uuid.UUID, body: SpecIn, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")
+    _structure_or_422(body.spec)
+    with tenant_tx(ctx) as conn:
+        _mapping(conn, ctx, mapping_id)
+        # serialise concurrent saves of the same mapping
+        conn.execute("SELECT 1 FROM mappings WHERE id = %s AND organization_id = %s FOR UPDATE", (mapping_id, ctx.org_id))
+        latest = _revision(conn, ctx, mapping_id)
+        if body.base_revision is not None and body.base_revision != latest["revision"]:
+            raise HTTPException(409, f"mapping changed: you started from revision {body.base_revision} but the latest is {latest['revision']}")
+        new = latest["revision"] + 1
+        conn.execute("INSERT INTO mapping_revisions (organization_id, mapping_id, revision, spec, note, created_by) VALUES (%s,%s,%s,%s,%s,%s)",
+                     (ctx.org_id, mapping_id, new, Jsonb(body.spec), body.note, ctx.user_id))
+        conn.execute("UPDATE mappings SET updated_at = now() WHERE id = %s AND organization_id = %s", (mapping_id, ctx.org_id))
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.save", "mapping", mapping_id, {"revision": new})
+    return {"revision": new}
+
+
+@router.get("/mappings/{mapping_id}/revisions")
+def list_revisions(mapping_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _mapping(conn, ctx, mapping_id)
+        return conn.execute("SELECT revision, note, created_by, created_at FROM mapping_revisions "
+                            "WHERE mapping_id = %s AND organization_id = %s ORDER BY revision DESC", (mapping_id, ctx.org_id)).fetchall()
+
+
+@router.post("/mappings/{mapping_id}/validate")
+def validate_mapping(mapping_id: uuid.UUID, body: ValidateIn | None = None, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        rev = _revision(conn, ctx, mapping_id, body.revision if body else None)
+    return {"revision": rev["revision"], **_validate(ctx, m["workspace_id"], rev["spec"])}
+
+
+@router.post("/mappings/{mapping_id}/publish", status_code=201)
+def publish_mapping(mapping_id: uuid.UUID, body: PublishIn, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        rev = _revision(conn, ctx, mapping_id, body.revision)
+    check = _validate(ctx, m["workspace_id"], rev["spec"])
+    if not check["valid"]:
+        raise HTTPException(422, {"message": "only a valid mapping can be published", "errors": check["errors"]})
+    with tenant_tx(ctx) as conn:
+        try:
+            v = conn.execute("INSERT INTO mapping_versions (organization_id, mapping_id, revision_id, label, published_by) VALUES (%s,%s,%s,%s,%s) "
+                             "RETURNING id, label, published_at", (ctx.org_id, mapping_id, rev["id"], body.label, ctx.user_id)).fetchone()
+        except UniqueViolation:
+            raise HTTPException(409, f"version label {body.label!r} already exists for this mapping")
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.publish", "mapping", mapping_id, {"label": body.label, "revision": rev["revision"]})
+    return {**v, "revision": rev["revision"]}
+
+
+@router.post("/mappings/{mapping_id}/run")
+def run_mapping(mapping_id: uuid.UUID, body: RunIn | None = None, ctx: Ctx = Depends(current_ctx)):
+    body = body or RunIn()
+    # Published versions: anyone allowed to run (run.execute). Unpublished drafts: designers (asset.write).
+    require(ctx, "asset.write" if body.draft else "run.execute")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        if body.draft:
+            rev, version_id, label = _revision(conn, ctx, mapping_id), None, None
+        else:
+            sql = ("SELECT v.id AS version_id, v.label, r.id, r.revision, r.spec FROM mapping_versions v "
+                   "JOIN mapping_revisions r ON r.id = v.revision_id AND r.organization_id = v.organization_id "
+                   "WHERE v.mapping_id = %s AND v.organization_id = %s")
+            args = [mapping_id, ctx.org_id]
+            if body.version:
+                sql += " AND v.label = %s"
+                args.append(body.version)
+            row = conn.execute(sql + " ORDER BY v.published_at DESC LIMIT 1", args).fetchone()
+            if not row:
+                raise HTTPException(404 if body.version else 409,
+                                    f"version {body.version!r} not found" if body.version else "this mapping has no published version yet: publish one, or run with draft=true")
+            rev, version_id, label = row, row["version_id"], row["label"]
+        ex = conn.execute("INSERT INTO executions (organization_id, mapping_id, revision_id, version_id, status, params, started_by) "
+                          "VALUES (%s,%s,%s,%s,'running',%s,%s) RETURNING id, started_at",
+                          (ctx.org_id, mapping_id, rev["id"], version_id, Jsonb(body.params), ctx.user_id)).fetchone()
+    # The run happens outside any open database transaction.
+    try:
+        result = run_spec(rev["spec"], body.params, DATA_ROOT, connections=make_resolver(ctx, m["workspace_id"]))
+    except Exception as exc:  # the engine should not raise, but a run must always end in a recorded state
+        result = {"status": "failed", "phase": "execution", "error": f"{type(exc).__name__}: {exc}"}
+    status = result.get("status") if result.get("status") in STATUSES else "failed"
+    with tenant_tx(ctx) as conn:
+        conn.execute("UPDATE executions SET status = %s, result = %s, finished_at = now() WHERE id = %s AND organization_id = %s",
+                     (status, Jsonb(result, dumps=lambda o: json.dumps(o, default=str)), ex["id"], ctx.org_id))
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.run", "execution", ex["id"],
+              {"mapping_id": str(mapping_id), "revision": rev["revision"], "version": label, "status": status})
+    return {"execution_id": ex["id"], "status": status, "revision": rev["revision"], "version": label, "result": result}
+
+
+@router.get("/executions")
+def list_executions(mapping_id: uuid.UUID | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200),
+                    ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "run.view")
+    sql = ("SELECT e.id, e.mapping_id, m.name AS mapping_name, r.revision, v.label AS version, e.status, e.started_by, e.started_at, e.finished_at "
+           "FROM executions e JOIN mappings m ON m.id = e.mapping_id AND m.organization_id = e.organization_id "
+           "JOIN mapping_revisions r ON r.id = e.revision_id AND r.organization_id = e.organization_id "
+           "LEFT JOIN mapping_versions v ON v.id = e.version_id AND v.organization_id = e.organization_id "
+           "WHERE e.organization_id = %s")
+    args = [ctx.org_id]
+    if mapping_id:
+        sql += " AND e.mapping_id = %s"
+        args.append(mapping_id)
+    with tenant_tx(ctx) as conn:
+        return conn.execute(sql + " ORDER BY e.started_at DESC LIMIT %s", args + [limit]).fetchall()
+
+
+@router.get("/executions/{execution_id}")
+def get_execution(execution_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "run.view")
+    with tenant_tx(ctx) as conn:
+        row = conn.execute("SELECT e.id, e.mapping_id, r.revision, v.label AS version, e.status, e.params, e.result, e.started_by, e.started_at, e.finished_at "
+                           "FROM executions e JOIN mapping_revisions r ON r.id = e.revision_id AND r.organization_id = e.organization_id "
+                           "LEFT JOIN mapping_versions v ON v.id = e.version_id AND v.organization_id = e.organization_id "
+                           "WHERE e.id = %s AND e.organization_id = %s", (execution_id, ctx.org_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "execution not found")
+    return row
