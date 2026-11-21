@@ -63,3 +63,19 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .fieldlist p { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-word; }
 .result h4 { margin: 14px 0 4px; }
+
+[hidden] { display: none !important; }
+.workarea { display: flex; min-height: calc(100vh - 48px); }
+.sidenav { width: 220px; flex: none; background: var(--panel); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+.sidehead { font-weight: 700; padding: 4px 10px 8px; word-break: break-word; }
+.side { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.side:hover { background: #eef2f8; } .side.active { background: #e3ecfa; color: var(--brand); font-weight: 600; }
+.soon { color: var(--muted); font-size: 11px; font-weight: 400; }
+.content { flex: 1; min-width: 0; padding: 18px 26px 60px; max-width: 1100px; }
+.pagehead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; } .pagehead h2 { margin: .2em 0; }
+.actions { display: flex; align-items: center; gap: 10px; } .actions select { width: auto; }
+.crumbs { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.newpanel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 8px 0 16px; max-width: 640px; } .newpanel h3 { margin-top: 0; }
+.newpanel .row { gap: 8px; }
+.menu { position: relative; } .menu .items { position: absolute; right: 0; top: calc(100% + 4px); min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.12); z-index: 20; display: flex; flex-direction: column; padding: 4px; }
+.menuitem { font: inherit; text-align: left; background: none; border: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; } .menuitem:hover { background: #eef2f8; }

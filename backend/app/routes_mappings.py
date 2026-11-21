@@ -31,6 +31,7 @@ STATUSES = {"succeeded", "succeeded_with_warnings", "failed"}
 
 
 class MappingIn(BaseModel):
+    folder_id: uuid.UUID | None = None  # None = top level of the project
     name: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=500)
     spec: dict | None = None
@@ -59,7 +60,7 @@ class RunIn(BaseModel):
 
 def _mapping(conn, ctx, mapping_id):
     row = conn.execute(
-        "SELECT m.id, m.project_id, m.name, m.description, m.created_at, m.updated_at, p.workspace_id "
+        "SELECT m.id, m.project_id, m.folder_id, m.name, m.description, m.created_at, m.updated_at, p.workspace_id "
         "FROM mappings m JOIN projects p ON p.id = m.project_id AND p.organization_id = m.organization_id "
         "WHERE m.id = %s AND m.organization_id = %s", (mapping_id, ctx.org_id)).fetchone()
     if not row:
@@ -108,12 +109,16 @@ def create_mapping(project_id: uuid.UUID, body: MappingIn, ctx: Ctx = Depends(cu
     _structure_or_422(spec)
     with tenant_tx(ctx) as conn:
         _project_or_404(conn, ctx, project_id)
+        if body.folder_id and not conn.execute("SELECT 1 FROM folders WHERE id = %s AND project_id = %s AND organization_id = %s",
+                                               (body.folder_id, project_id, ctx.org_id)).fetchone():
+            raise HTTPException(422, "folder not found in this project")
         try:
             m = conn.execute(
-                "INSERT INTO mappings (organization_id, project_id, name, description, created_by) VALUES (%s,%s,%s,%s,%s) "
-                "RETURNING id, project_id, name, description, created_at", (ctx.org_id, project_id, body.name.strip(), body.description, ctx.user_id)).fetchone()
+                "INSERT INTO mappings (organization_id, project_id, folder_id, name, description, created_by) VALUES (%s,%s,%s,%s,%s,%s) "
+                "RETURNING id, project_id, folder_id, name, description, created_at",
+                (ctx.org_id, project_id, body.folder_id, body.name.strip(), body.description, ctx.user_id)).fetchone()
         except UniqueViolation:
-            raise HTTPException(409, "a mapping with this name already exists in the project")
+            raise HTTPException(409, "a mapping with this name already exists in this folder")
         conn.execute("INSERT INTO mapping_revisions (organization_id, mapping_id, revision, spec, note, created_by) VALUES (%s,%s,1,%s,%s,%s)",
                      (ctx.org_id, m["id"], Jsonb(spec), "created", ctx.user_id))
         audit(conn, ctx.org_id, ctx.user_id, "mapping.create", "mapping", m["id"], {"name": m["name"]})
@@ -126,7 +131,7 @@ def list_mappings(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     with tenant_tx(ctx) as conn:
         _project_or_404(conn, ctx, project_id)
         return conn.execute(
-            "SELECT m.id, m.name, m.description, m.updated_at, "
+            "SELECT m.id, m.folder_id, m.name, m.description, m.updated_at, "
             "(SELECT max(revision) FROM mapping_revisions r WHERE r.mapping_id = m.id AND r.organization_id = m.organization_id) AS latest_revision, "
             "(SELECT v.label FROM mapping_versions v WHERE v.mapping_id = m.id AND v.organization_id = m.organization_id ORDER BY v.published_at DESC LIMIT 1) AS latest_version "
             "FROM mappings m WHERE m.project_id = %s AND m.organization_id = %s ORDER BY m.name", (project_id, ctx.org_id)).fetchall()
@@ -138,7 +143,7 @@ def get_mapping(mapping_id: uuid.UUID, revision: int | None = Query(default=None
     with tenant_tx(ctx) as conn:
         m = _mapping(conn, ctx, mapping_id)
         rev = _revision(conn, ctx, mapping_id, revision)
-        return {"id": m["id"], "project_id": m["project_id"], "workspace_id": m["workspace_id"], "name": m["name"],
+        return {"id": m["id"], "project_id": m["project_id"], "folder_id": m["folder_id"], "workspace_id": m["workspace_id"], "name": m["name"],
                 "description": m["description"], "revision": rev["revision"], "spec": rev["spec"], "note": rev["note"],
                 "revision_created_at": rev["created_at"], "versions": _versions(conn, ctx, mapping_id)}
 
@@ -239,8 +244,8 @@ def run_mapping(mapping_id: uuid.UUID, body: RunIn | None = None, ctx: Ctx = Dep
 
 
 @router.get("/executions")
-def list_executions(mapping_id: uuid.UUID | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200),
-                    ctx: Ctx = Depends(current_ctx)):
+def list_executions(mapping_id: uuid.UUID | None = Query(default=None), project_id: uuid.UUID | None = Query(default=None),
+                    limit: int = Query(default=50, ge=1, le=200), ctx: Ctx = Depends(current_ctx)):
     require(ctx, "run.view")
     sql = ("SELECT e.id, e.mapping_id, m.name AS mapping_name, r.revision, v.label AS version, e.status, e.started_by, e.started_at, e.finished_at "
            "FROM executions e JOIN mappings m ON m.id = e.mapping_id AND m.organization_id = e.organization_id "
@@ -251,6 +256,9 @@ def list_executions(mapping_id: uuid.UUID | None = Query(default=None), limit: i
     if mapping_id:
         sql += " AND e.mapping_id = %s"
         args.append(mapping_id)
+    if project_id:
+        sql += " AND m.project_id = %s"
+        args.append(project_id)
     with tenant_tx(ctx) as conn:
         return conn.execute(sql + " ORDER BY e.started_at DESC LIMIT %s", args + [limit]).fetchall()
 

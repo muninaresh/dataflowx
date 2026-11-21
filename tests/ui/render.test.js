@@ -29,9 +29,14 @@ function route(method, p, body) {
   if (p === "/auth/register") return { organization_id: "o1" };
   if (p === "/auth/logout") return undefined;
   if (p === "/workspaces") return [{ id: "w1", name: "Default" }];
-  if (p.startsWith("/projects?")) return [{ id: "p1", name: "Customer Load", description: "demo" }];
-  if (p === "/projects/p1/mappings") return method === "POST" ? { id: "m1", revision: 1 } : [{ id: "m1", name: "Active customers", latest_revision: 3, latest_version: "v1", updated_at: "2026-01-01T10:00:00" }];
-  if (p === "/mappings/m1") return { id: "m1", project_id: "p1", workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
+  if (p === "/projects" && method === "POST") return { id: "p2", name: body.name };
+  if (p.startsWith("/projects?")) return [{ id: "p1", name: "Customer Load", description: "demo project", mapping_count: 2, updated_at: "2026-01-01T10:00:00" }];
+  if (p === "/projects/p1/mappings") return method === "POST" ? { id: "m9", revision: 1 } : [
+    { id: "m1", folder_id: null, name: "Active customers", latest_revision: 3, latest_version: "v1", updated_at: "2026-01-01T10:00:00" },
+    { id: "m2", folder_id: "f1", name: "Nested mapping", latest_revision: 1, latest_version: null, updated_at: "2026-01-02T10:00:00" }];
+  if (p === "/projects/p1/folders") return method === "POST" ? { id: "f9" } : [
+    { id: "f1", parent_id: null, name: "Daily loads", created_at: "2026-01-01T09:00:00" }, { id: "f2", parent_id: "f1", name: "Archive", created_at: "2026-01-01T09:30:00" }];
+  if (p === "/mappings/m1" || p === "/mappings/m9") return { id: p.split("/")[2], project_id: "p1", folder_id: null, workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
   if (p === "/mappings/m1/spec") return { revision: body && body.base_revision + 1 };
   if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
   if (p === "/mappings/m1/publish") return { label: body.label, revision: 2 };
@@ -67,7 +72,7 @@ test("login page: log in stores the session and goes home", async () => {
   const inputs = findAll(root(), (e) => e.tagName === "input");
   inputs[0].value = "a@b.c"; inputs[0].dispatch("input"); inputs[1].value = "secret-password"; inputs[1].dispatch("input");
   click(byAttr(root(), "data-action", "submit"));
-  await until(() => dom.win.location.hash === "#/home", "navigate home");
+  await until(() => dom.win.location.hash === "#/explore", "navigate to explore");
   const login = calls.find((c) => c.path === "/auth/login");
   assert.deepEqual(login.body, { email: "a@b.c", password: "secret-password" });
   assert.equal(login.headers["X-Org-Id"], undefined);
@@ -88,32 +93,120 @@ test("register tab sends organisation details", async () => {
 });
 
 test("not logged in: any page redirects to login", async () => {
-  await setup("#/home", false);
+  await setup("#/explore", false);
   assert.equal(dom.win.location.hash, "#/login");
 });
 
-test("home, project, connections and run pages render their data", async () => {
-  await setup("#/home");
-  await until(() => text(root()).includes("Customer Load"), "home");
-  dom.win.location.hash = "#/project/p1"; await until(() => text(root()).includes("Active customers"), "project page");
-  assert.match(text(root()), /v1/);
-  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
-  click(byAttr(root(), "data-action", "test")); await until(() => text(root()).includes("connected to dfx_demo"), "test result");
-  click(byAttr(root(), "data-action", "preview")); await until(() => text(root()).includes("15000.50"), "preview rows");
-  assert.match(text(root()), /∅/);
-  dom.win.location.hash = "#/runs"; await until(() => text(root()).includes("Active customers"), "runs list");
-  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "run detail");
+const navLabels = () => allByClass(root(), "side").map((a) => a.attrs["data-nav"]);
+
+test("after login you land on Explore: projects with counts, a left panel and a New button", async () => {
+  await setup("#/explore");
+  await until(() => text(root()).includes("Customer Load"), "projects listed");
+  assert.deepEqual(navLabels(), ["projects", "connections", "runs"]);
+  assert.match(text(root()), /demo project/);
+  const row = find(root(), (e) => e.tagName === "tr" && text(e).includes("Customer Load"));
+  assert.match(text(row), /2/);                       // mapping count
+  assert.ok(byAttr(root(), "data-action", "new"));
+  assert.equal(byAttr(root(), "data-project", "p1").attrs.href, "#/project/p1/mappings");
 });
 
-test("creating a mapping posts the chosen template", async () => {
+test("New > New project asks for a name and opens the new project", async () => {
+  await setup("#/explore");
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new"));
+  click(find(root(), (e) => e.attrs["data-new"] === "project"));
+  assert.match(text(root()), /New project/);
+  const name = findAll(allByClass(root(), "newpanel")[0], (e) => e.tagName === "input")[0]; name.value = "Fresh project"; name.dispatch("input");
+  click(byAttr(root(), "data-action", "create-project"));
+  await until(() => dom.win.location.hash === "#/project/p2/mappings", "open the new project");
+  assert.equal(calls.find((c) => c.method === "POST" && c.path === "/projects").body.name, "Fresh project");
+});
+
+test("inside a project the left panel offers Mappings, Sessions, Workflows, Connections and Run history", async () => {
   await setup("#/project/p1");
-  await until(() => byAttr(root(), "data-action", "create-mapping"), "form");
+  await until(() => text(root()).includes("Active customers"), "mappings listed");
+  assert.deepEqual(navLabels(), ["back", "mappings", "sessions", "workflows", "connections", "runs"]);
+  assert.ok(allByClass(root(), "side").find((a) => a.attrs["data-nav"] === "mappings").classList.contains("active"));
+  assert.match(text(find(root(), (e) => e.attrs["data-nav"] === "sessions")), /not built yet/);
+  // top level shows the folder and the top-level mapping, not the mapping that lives inside the folder
+  assert.ok(byAttr(root(), "data-folder", "f1"));
+  assert.ok(byAttr(root(), "data-mapping", "m1"));
+  assert.equal(byAttr(root(), "data-mapping", "m2"), undefined);
+});
+
+test("opening a folder shows what is inside it, with a breadcrumb", async () => {
+  await setup("#/project/p1/mappings/f1");
+  await until(() => byAttr(root(), "data-mapping", "m2"), "folder contents");
+  assert.ok(byAttr(root(), "data-folder", "f2"));              // sub folder
+  assert.equal(byAttr(root(), "data-mapping", "m1"), undefined);
+  const crumbs = text(allByClass(root(), "crumbs")[0]);
+  assert.match(crumbs, /Customer Load/); assert.match(crumbs, /Daily loads/);
+  assert.match(text(root()), /Daily loads/);
+  // an empty folder says so
+  await setup("#/project/p1/mappings/f2");
+  await until(() => text(root()).includes("This folder is empty"), "empty folder message");
+});
+
+test("New mapping inside a folder posts the folder and the chosen template, then opens the designer", async () => {
+  await setup("#/project/p1/mappings/f1");
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new"));
+  assert.ok(find(root(), (e) => e.attrs["data-new"] === "mapping") && find(root(), (e) => e.attrs["data-new"] === "folder"));
+  click(find(root(), (e) => e.attrs["data-new"] === "mapping"));
   const name = findAll(root(), (e) => e.tagName === "input").pop(); name.value = "My map"; name.dispatch("input");
   const sel = findAll(root(), (e) => e.tagName === "select").pop(); sel.value = "csv_sample"; sel.dispatch("change");
   click(byAttr(root(), "data-action", "create-mapping"));
-  await until(() => dom.win.location.hash === "#/mapping/m1", "open designer");
+  await until(() => dom.win.location.hash === "#/mapping/m9", "open designer");
   const post = calls.find((c) => c.method === "POST" && c.path === "/projects/p1/mappings").body;
-  assert.equal(post.name, "My map"); assert.equal(post.spec.nodes.length, 4);
+  assert.equal(post.name, "My map"); assert.equal(post.folder_id, "f1"); assert.equal(post.spec.nodes.length, 4);
+});
+
+test("New folder creates it inside the folder you are in", async () => {
+  await setup("#/project/p1/mappings/f1");
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new"));
+  click(find(root(), (e) => e.attrs["data-new"] === "folder"));
+  const name = findAll(root(), (e) => e.tagName === "input").pop(); name.value = "Weekly"; name.dispatch("input");
+  click(byAttr(root(), "data-action", "create-folder"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/projects/p1/folders"), "folder created");
+  assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === "/projects/p1/folders").body, { name: "Weekly", parent_id: "f1" });
+});
+
+test("Sessions and Workflows are honest placeholders with a disabled New button", async () => {
+  for (const area of ["sessions", "workflows"]) {
+    await setup(`#/project/p1/${area}`);
+    await until(() => text(root()).includes("Not built yet"), `${area} placeholder`);
+    const btn = byAttr(root(), "data-action", "new-disabled");
+    assert.ok(btn.hasAttribute("disabled"));
+  }
+});
+
+test("connections: listed inside a project and at workspace level, New opens the form, Test and Preview work", async () => {
+  await setup("#/project/p1/connections");
+  await until(() => byAttr(root(), "data-action", "test"), "connections in project");
+  assert.match(text(root()), /shared by all its projects/);
+  assert.ok(allByClass(root(), "side").find((a) => a.attrs["data-nav"] === "connections").classList.contains("active"));
+  click(byAttr(root(), "data-action", "test")); await until(() => text(root()).includes("connected to dfx_demo"), "test result");
+  click(byAttr(root(), "data-action", "preview")); await until(() => text(root()).includes("15000.50"), "preview rows");
+  assert.match(text(root()), /∅/);
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "connection"));
+  assert.ok(byAttr(root(), "data-action", "create-connection"));
+  dom.win.location.hash = "#/connections"; await until(() => navLabels().join() === "projects,connections,runs" && byAttr(root(), "data-action", "test"), "workspace-level connections");
+});
+
+test("run history: project level is filtered to the project; workspace level lists all; details open", async () => {
+  await setup("#/project/p1/runs");
+  await until(() => byAttr(root(), "data-run", "e1"), "project runs");
+  assert.ok(calls.some((c) => c.path.startsWith("/executions?project_id=p1")));
+  assert.equal(byAttr(root(), "data-run", "e1").attrs.href, "#/project/p1/runs/e1");
+  dom.win.location.hash = "#/project/p1/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail in project");
+  dom.win.location.hash = "#/runs"; await until(() => byAttr(root(), "data-run", "e1") && !calls.slice(-1)[0].path.includes("project_id"), "all runs");
+  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "run detail");
+});
+
+test("the old #/home address leads to Explore", async () => {
+  await setup("#/home");
+  await until(() => dom.win.location.hash === "#/explore", "redirect");
 });
 
 async function openDesigner() {
@@ -264,7 +357,7 @@ test("designer: a stale save is reported, not hidden", async () => {
 test("designer: leaving the page removes its global listeners", async () => {
   await openDesigner();
   const before = dom.win.listeners.pointermove.length;
-  dom.win.location.hash = "#/home"; await until(() => text(root()).includes("Projects"), "home again");
+  dom.win.location.hash = "#/explore"; await until(() => text(root()).includes("Customer Load"), "explore again");
   assert.equal(dom.win.listeners.pointermove.length, before - 1);
   assert.equal((document.listeners.keydown || []).length, 0);
 });
@@ -275,19 +368,55 @@ test("text from the server is shown as text, never as markup", async () => {
   evil.nodes[0].id = '<img src=x onerror=alert(1)>';
   evil.edges[0].from = evil.nodes[0].id + ".out";
   evil.layout = {};
-  dom.win.location.hash = "#/home"; await flush();
+  dom.win.location.hash = "#/explore"; await flush();
   overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", workspace_id: "w1", name: "<script>alert(1)</script>", revision: 1, spec: evil, versions: [] };
   dom.win.location.hash = "#/mapping/m1";
   await until(() => nodes().length === 4, "nodes drawn");
   assert.equal(findAll(root(), (e) => e.tagName === "img" || e.tagName === "script").length, 0);
-  assert.match(text(root()), /<img src=x onerror=alert\(1\)>/);
+  assert.match(text(root()), /<img src=x onerror=…/);   // shown literally (clipped to fit the node box), never parsed as an element
   assert.match(text(root()), /<script>alert\(1\)<\/script>/);
 });
 
 test("logout clears the session and returns to login", async () => {
-  await setup("#/home");
+  await setup("#/explore");
   await until(() => byAttr(root(), "data-action", "logout"), "nav");
   click(byAttr(root(), "data-action", "logout"));
   await until(() => dom.win.location.hash === "#/login", "login");
   assert.equal(session.get(), null);
+});
+
+test("run detail lists nodes in flow order and shows the status only once", async () => {
+  await setup("#/runs/e1");
+  overrides["GET /executions/e1"] = { id: "e1", revision: 2, version: "v1", status: "succeeded_with_warnings", params: {}, started_at: "2026-01-01T10:00:00",
+    result: { status: "succeeded_with_warnings", duration_ms: 3, node_order: ["src_customers", "flt_active", "exp_derive", "tgt_customers"],
+      nodes: { exp_derive: { type: "expression", rows_in: 3, rows_out: 3, rejected: 0, filtered: 0, written: 0, balanced: true }, flt_active: { type: "filter", rows_in: 6, rows_out: 3, rejected: 0, filtered: 3, written: 0, balanced: true },
+        src_customers: { type: "csv_source", rows_in: 8, rows_out: 6, rejected: 2, filtered: 0, written: 0, balanced: true }, tgt_customers: { type: "csv_target", rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3, balanced: true } }, targets: {} } };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail");
+  const t = text(root());
+  assert.ok(t.indexOf("src_customers") < t.indexOf("flt_active") && t.indexOf("flt_active") < t.indexOf("exp_derive") && t.indexOf("exp_derive") < t.indexOf("tgt_customers"));
+  assert.equal(allByClass(root(), "badge").length, 1);
+  // older runs without node_order still read left to right: sources first, targets last
+  overrides["GET /executions/e1"].result.node_order = undefined;
+  dom.win.location.hash = "#/explore"; await flush(); dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail again");
+  const u = text(root());
+  assert.ok(u.indexOf("src_customers") < u.indexOf("exp_derive") && u.indexOf("exp_derive") < u.indexOf("tgt_customers"));
+});
+
+test("designer: Fit brings every node into view", async () => {
+  await openDesigner();
+  const g = find(root(), (e) => e.tagName === "g" && /^translate\(/.test(e.attrs.transform || "") && /scale\(/.test(e.attrs.transform || ""));
+  const m = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(g.attrs.transform);
+  const [tx, k] = [Number(m[1]), Number(m[3])];
+  const far = 800 + 190;                            // right edge of the last node in the sample's saved layout, in canvas units
+  assert.ok(tx + far * k <= 1000 - 20, `last node should fit inside the 1000px canvas, got right edge ${tx + far * k}`);
+  assert.ok(tx + 80 * k >= 0, `first node should start inside the canvas, got left edge ${tx + 80 * k}`);
+});
+
+test("designer: the back link returns to the folder the mapping lives in", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: "f1", workspace_id: "w1", name: "Nested", revision: 1, spec: sampleSpec, versions: [] };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "designer");
+  assert.equal(find(root(), (e) => e.tagName === "a" && e.classList.contains("back")).attrs.href, "#/project/p1/mappings/f1");
 });

@@ -5,7 +5,7 @@ export class El {
   get children() { return this.childNodes.filter((n) => n instanceof El); }
   get classList() { const me = this; const cls = () => (me.attrs.class || "").split(/\s+/).filter(Boolean);
     return { contains: (c) => cls().includes(c), add: (c) => me.setAttribute("class", [...new Set([...cls(), c])].join(" ")), remove: (c) => me.setAttribute("class", cls().filter((x) => x !== c).join(" ")) }; }
-  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } removeAttribute(k) { delete this.attrs[k]; }
+  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } removeAttribute(k) { delete this.attrs[k]; } hasAttribute(k) { return k in this.attrs; }
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
   removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; return c; }
   replaceChildren(...nodes) { this.childNodes.forEach((c) => { c.parentNode = null; }); this.childNodes = []; nodes.forEach((n) => this.appendChild(typeof n === "string" ? new TextNode(n) : n)); }

@@ -7,6 +7,7 @@ import { renderResults } from "./results.js";
 
 const W = 190, H = 62;
 
+const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + "…" : String(t));
 const closest = (el, cls) => {
   for (let e = el; e; e = e.parentNode) if (e.classList && e.classList.contains(cls)) return e;
   return null;
@@ -62,9 +63,9 @@ export async function designerPage(root, mappingId) {
       const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width: W, height: H, rx: 8 }),
         s("rect", { class: "stripe", width: 6, height: H, rx: 3, fill: info.color }),
-        s("text", { class: "t1", x: 16, y: 21 }, n.id),
+        s("text", { class: "t1", x: 16, y: 21 }, clip(n.id, 20)),
         s("text", { class: "t2", x: 16, y: 39 }, M.summary(n)),
-        s("text", { class: "t3", x: 16, y: 55 }, line3),
+        s("text", { class: "t3", x: 16, y: 55 }, clip(line3, 30)),
         bad ? s("title", {}, bad.join("\n")) : null);
       if (info.inputs > 0) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: H / 2, r: 7, "data-node": n.id }));
       if (info.outputs > 0) g.appendChild(s("circle", { class: "port port-out", cx: W, cy: H / 2, r: 7, "data-node": n.id }));
@@ -134,6 +135,17 @@ export async function designerPage(root, mappingId) {
     const k = Math.min(2, Math.max(0.3, view.k * f)), real = k / view.k;
     view.tx = mx - (mx - view.tx) * real; view.ty = my - (my - view.ty) * real; view.k = k; applyView();
   }
+  function fit() {
+    const r = svg.getBoundingClientRect();
+    if (!st.model.nodes.length || !r.width || !r.height) return;
+    const xs = st.model.nodes.map((n) => n.x), ys = st.model.nodes.map((n) => n.y);
+    const minx = Math.min(...xs), maxx = Math.max(...xs) + W, miny = Math.min(...ys), maxy = Math.max(...ys) + H;
+    const k = Math.max(0.3, Math.min(1, (r.width - 60) / (maxx - minx), (r.height - 60) / (maxy - miny)));
+    view.k = k;
+    view.tx = (r.width - (maxx - minx) * k) / 2 - minx * k;
+    view.ty = Math.max(20, (r.height - (maxy - miny) * k) / 2 - miny * k);
+    applyView();
+  }
   const onKey = (ev) => {
     if (ev.key !== "Delete" && ev.key !== "Backspace") return;
     const tag = (ev.target && ev.target.tagName || "").toLowerCase();
@@ -166,7 +178,7 @@ export async function designerPage(root, mappingId) {
   function renderToolbar() {
     const published = st.versions.length ? `published: ${st.versions.map((v) => v.label).join(", ")}` : "not published yet";
     mount(toolbar,
-      h("a", { class: "back", href: "#/project/" + data.project_id, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, "← Mappings"),
+      h("a", { class: "back", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, "← Mappings"),
       h("strong", { class: "mname" }, data.name),
       h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`),
       h("span", { class: "spacer" }),
@@ -275,9 +287,10 @@ export async function designerPage(root, mappingId) {
   const controls = h("div", { class: "zoomctl" },
     h("button", { class: "btn small", type: "button", "data-action": "zoom-in", on: { click: () => zoom(1.2) } }, "+"),
     h("button", { class: "btn small", type: "button", "data-action": "zoom-out", on: { click: () => zoom(1 / 1.2) } }, "−"),
+    h("button", { class: "btn small", type: "button", "data-action": "fit", on: { click: fit } }, "Fit"),
     h("button", { class: "btn small", type: "button", "data-action": "tidy", on: { click: () => { M.autoLayout(st.model, true); touch(); } } }, "Tidy layout"));
   mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, palette, h("div", { class: "canvas-wrap" }, svg, controls), panel)));
-  applyView(); renderToolbar(); renderCanvas(); renderPanel();
+  fit(); renderToolbar(); renderCanvas(); renderPanel();
 
   return {
     cleanup() {

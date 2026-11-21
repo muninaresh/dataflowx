@@ -242,4 +242,31 @@ DO $$ BEGIN
     RAISE EXCEPTION 'FAIL 15f duplicate label accepted';
   EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 15f duplicate version label rejected'; END;
 END $$;
+
+-- 16. mappings in folders: same project only, names unique per folder
+INSERT INTO projects (id, organization_id, workspace_id, name, owner_user_id) VALUES
+ ('a0000000-0000-0000-0000-0000000000a2','aaaaaaaa-0000-0000-0000-000000000001','c0000000-0000-0000-0000-0000000000c1','second project','11111111-0000-0000-0000-000000000001');
+INSERT INTO folders (id, organization_id, project_id, name, owner_user_id) VALUES
+ ('f1000000-0000-0000-0000-0000000000f1','aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','folder in first','11111111-0000-0000-0000-000000000001'),
+ ('f2000000-0000-0000-0000-0000000000f2','aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a2','folder in second','11111111-0000-0000-0000-000000000001');
+DO $$ BEGIN
+  INSERT INTO mappings (organization_id, project_id, folder_id, name, created_by)
+  VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','f1000000-0000-0000-0000-0000000000f1','map one','11111111-0000-0000-0000-000000000001');
+  RAISE NOTICE 'PASS 16a same name allowed in a folder and at the top level of the project';
+  BEGIN
+    INSERT INTO mappings (organization_id, project_id, folder_id, name, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','f2000000-0000-0000-0000-0000000000f2','bad','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 16b folder of another project accepted';
+  EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS 16b a mapping cannot use another project''s folder'; END;
+  BEGIN
+    INSERT INTO mappings (organization_id, project_id, folder_id, name, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','f1000000-0000-0000-0000-0000000000f1','map one','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 16c duplicate name in a folder accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 16c duplicate name in the same folder rejected'; END;
+  BEGIN
+    INSERT INTO mappings (organization_id, project_id, name, created_by)
+    VALUES ('aaaaaaaa-0000-0000-0000-000000000001','a0000000-0000-0000-0000-0000000000a1','map one','11111111-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL 16d duplicate name at project top level accepted';
+  EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'PASS 16d duplicate name at the project top level rejected'; END;
+END $$;
 \echo ALL FOUNDATION CHECKS DONE

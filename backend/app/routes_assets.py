@@ -61,12 +61,14 @@ def create_workspace(body: WorkspaceIn, ctx: Ctx = Depends(current_ctx)):
 def list_projects(workspace_id: uuid.UUID | None = Query(default=None), ctx: Ctx = Depends(current_ctx)):
     require(ctx, "asset.read")
     with tenant_tx(ctx) as conn:
-        sql = "SELECT id, workspace_id, name, description, owner_user_id, created_at FROM projects WHERE organization_id = %s"
+        sql = ("SELECT p.id, p.workspace_id, p.name, p.description, p.owner_user_id, p.created_at, p.updated_at, "
+               "(SELECT count(*) FROM mappings m WHERE m.project_id = p.id AND m.organization_id = p.organization_id) AS mapping_count "
+               "FROM projects p WHERE p.organization_id = %s")
         args = [ctx.org_id]
         if workspace_id:
-            sql += " AND workspace_id = %s"
+            sql += " AND p.workspace_id = %s"
             args.append(workspace_id)
-        return conn.execute(sql + " ORDER BY name", args).fetchall()
+        return conn.execute(sql + " ORDER BY p.name", args).fetchall()
 
 
 @router.post("/projects", status_code=201)

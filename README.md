@@ -9,36 +9,42 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 | `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 45 Python tests |
 | Migrations 001 to 004, auth, projects, connections API, PostgreSQL operators on a real database | **Verified** on your machine |
 | `005_mappings.sql` and the mappings API (revisions, validate, publish, run, history) | Written; verify with `tests/api_smoke_mappings.py` |
-| Browser UI: login, projects, mappings, canvas designer, connections, run history | Written; 33 automated tests run the page code against a simulated browser. **Not yet seen in a real browser.** |
+| `006_mapping_folders.sql`: mappings inside folders; project mapping counts; project-level run history | Written; verify with the steps below |
+| Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
 
-    docker compose up -d --build backend      # first time after this update (new backend files)
+    docker compose up -d --build backend      # after updates that touch backend files
     # then open  http://localhost:8000/   in your browser
 
-First visit: "Create organisation" tab, then Projects > create a project > create a mapping from
-"Sample: customers CSV ..." > Validate > Run draft. The target file appears in `samples/out/`.
-To use PostgreSQL: run `./db/setup_demo.sh`, add a connection on the Connections page
-(name `demo_pg`, host `postgres`, port 5432, database `dfx_demo`, user `dfx_demo_user`,
-password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
+How it is organised (like IICS Explore):
+- After login you land on **Explore**: the projects of your organisation. **New** (top right) creates a project.
+- Click a project. Its **left panel** has Mappings, Sessions, Workflows, Connections and Run history. Each area is a list with its own **New** button.
+- **Mappings** shows folders and mappings. New offers *New mapping* and *New folder*; click a folder to go inside it.
+- **Sessions** and **Workflows** are listed but not built yet (Sessions come next).
+- **Connections** belong to the workspace and are shared by all its projects. They are also in the Explore left panel.
+- Open a mapping to get the canvas designer: Save, Validate, Run draft, Publish, Run published.
 
-The UI is plain JavaScript in `frontend/` (no Node or npm needed to run it). Editing files there takes
-effect on browser refresh. If a page misbehaves, press F12, open the Console tab, and send me what it says;
-errors also show in a red bar at the top of the page.
+If a page misbehaves, press F12, open the Console tab, and send me what it says; errors also show in a red bar at the top of the page.
+The UI is plain JavaScript in `frontend/`; editing files there takes effect on browser refresh.
+
+To try PostgreSQL: run `./db/setup_demo.sh`, add a connection (Connections > New: name `demo_pg`, host `postgres`, port 5432,
+database `dfx_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
+
+## Verify the latest update (Docker running)
+
+    docker compose up -d postgres
+    ./db/run_db_tests.sh                    # expect PASS up to 16d and ALL FOUNDATION CHECKS DONE
+    ./db/migrate.sh                         # applies migration 006
+    docker compose up -d --build backend
+    python3 tests/api_smoke_explore.py      # expect ALL EXPLORE CHECKS PASSED
+    python3 tests/api_smoke_mappings.py     # earlier checks still pass
+    python3 tests/api_smoke.py
 
 ## Run all tests
 
     python3 -m unittest discover -s tests -t .      # Python: engine, security, utilities, canvas model against the engine
     node --test tests/ui/*.test.js                  # JavaScript: canvas model and page behaviour (needs Node 18+; optional)
-
-## Verify M2b (Docker running)
-
-    docker compose up -d postgres
-    ./db/run_db_tests.sh                    # expect PASS up to 15f and ALL FOUNDATION CHECKS DONE
-    ./db/migrate.sh                         # applies migration 005
-    docker compose up -d --build backend
-    python3 tests/api_smoke_mappings.py     # expect ALL MAPPING CHECKS PASSED
-    python3 tests/api_smoke.py              # earlier checks still pass
 
 ## Connections and secrets
 
