@@ -2,15 +2,34 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
-## Status: M2a verified; M2b (saved mappings) written
+## Status: M2b written; first browser UI written
 
 | Part | State |
 |---|---|
-| `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 44 unit tests |
-| Migrations 001 to 004, auth, projects, connections API, PostgreSQL source/target on a real database | **Verified** on your machine (SQL checks, 31 API checks, PG checks) |
-| `005_mappings.sql` revisions, immutable published versions, run history | Written; verify with the steps below |
-| Mappings API: save revisions, validate, publish, run, history | Written; verify with `tests/api_smoke_mappings.py` |
-| Browser UI and canvas designer | Next |
+| `engine/` expressions, validator, CSV and PostgreSQL source/target, reject accounting, atomic targets | Built; 45 Python tests |
+| Migrations 001 to 004, auth, projects, connections API, PostgreSQL operators on a real database | **Verified** on your machine |
+| `005_mappings.sql` and the mappings API (revisions, validate, publish, run, history) | Written; verify with `tests/api_smoke_mappings.py` |
+| Browser UI: login, projects, mappings, canvas designer, connections, run history | Written; 33 automated tests run the page code against a simulated browser. **Not yet seen in a real browser.** |
+
+## Open the web UI
+
+    docker compose up -d --build backend      # first time after this update (new backend files)
+    # then open  http://localhost:8000/   in your browser
+
+First visit: "Create organisation" tab, then Projects > create a project > create a mapping from
+"Sample: customers CSV ..." > Validate > Run draft. The target file appears in `samples/out/`.
+To use PostgreSQL: run `./db/setup_demo.sh`, add a connection on the Connections page
+(name `demo_pg`, host `postgres`, port 5432, database `dfx_demo`, user `dfx_demo_user`,
+password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
+
+The UI is plain JavaScript in `frontend/` (no Node or npm needed to run it). Editing files there takes
+effect on browser refresh. If a page misbehaves, press F12, open the Console tab, and send me what it says;
+errors also show in a red bar at the top of the page.
+
+## Run all tests
+
+    python3 -m unittest discover -s tests -t .      # Python: engine, security, utilities, canvas model against the engine
+    node --test tests/ui/*.test.js                  # JavaScript: canvas model and page behaviour (needs Node 18+; optional)
 
 ## Verify M2b (Docker running)
 
@@ -20,13 +39,6 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
     docker compose up -d --build backend
     python3 tests/api_smoke_mappings.py     # expect ALL MAPPING CHECKS PASSED
     python3 tests/api_smoke.py              # earlier checks still pass
-
-## Mappings in one paragraph
-
-Every save of a mapping is a new revision; nothing is overwritten. A mapping that validates can be
-published under a label ("v1"); a published version never changes. A normal run executes the latest
-published version; `draft: true` runs the newest revision instead. Each run is recorded with the
-exact revision that executed, its parameters and its full result (row counts per node, rejects).
 
 ## Connections and secrets
 

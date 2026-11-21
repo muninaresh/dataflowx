@@ -1,0 +1,291 @@
+// The mapping designer: palette, free canvas (pan, zoom, drag, link), properties, validate, save, publish, run.
+import { h, s, mount, toast } from "./ui.js";
+import { get, post, put, ApiError } from "./api.js";
+import * as M from "./model.js";
+import { nodeForm, mappingForm } from "./forms.js";
+import { renderResults } from "./results.js";
+
+const W = 190, H = 62;
+
+const closest = (el, cls) => {
+  for (let e = el; e; e = e.parentNode) if (e.classList && e.classList.contains(cls)) return e;
+  return null;
+};
+
+export async function designerPage(root, mappingId) {
+  const data = await get(`/mappings/${mappingId}`);
+  let connNames = [];
+  try { connNames = (await get(`/connections?workspace_id=${data.workspace_id}`)).map((c) => c.name); } catch { /* viewers may not list connections */ }
+
+  const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null };
+  const view = { tx: 20, ty: 20, k: 1 };
+
+  // ---------- canvas ----------
+  const svg = s("svg", { class: "canvas", tabindex: "0" });
+  const gView = s("g", {}), gEdges = s("g", {}), gNodes = s("g", {}), gTemp = s("g", {});
+  gView.appendChild(gEdges); gView.appendChild(gNodes); gView.appendChild(gTemp); svg.appendChild(gView);
+  let nodeEls = new Map(), edgeEls = [];
+
+  const applyView = () => gView.setAttribute("transform", `translate(${view.tx} ${view.ty}) scale(${view.k})`);
+  const toCanvas = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.tx) / view.k, y: (cy - r.top - view.ty) / view.k }; };
+  const portOut = (n) => ({ x: n.x + W, y: n.y + H / 2 });
+  const portIn = (n) => ({ x: n.x, y: n.y + H / 2 });
+  const curve = (a, b) => { const dx = Math.max(40, Math.abs(b.x - a.x) / 2); return `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`; };
+
+  function updateEdges() {
+    for (const e of edgeEls) {
+      const a = M.getNode(st.model, e.from), b = M.getNode(st.model, e.to);
+      if (!a || !b) continue;
+      const d = curve(portOut(a), portIn(b));
+      e.path.setAttribute("d", d); e.hit.setAttribute("d", d);
+    }
+  }
+
+  function renderCanvas() {
+    gEdges.replaceChildren(); gNodes.replaceChildren();
+    nodeEls = new Map(); edgeEls = [];
+    const errs = M.errorsByNode(st.validation && st.validation.errors);
+    const stats = st.run && st.run.result && st.run.result.nodes || {};
+    for (const e of st.model.edges) {
+      const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to;
+      const path = s("path", { class: `edge${sel ? " selected" : ""}` });
+      const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to });
+      gEdges.appendChild(path); gEdges.appendChild(hit);
+      edgeEls.push({ from: e.from, to: e.to, path, hit });
+    }
+    for (const n of st.model.nodes) {
+      const info = M.typeInfo(n.type);
+      const bad = errs[n.id];
+      const sel = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
+      const stat = stats[n.id];
+      const line3 = stat ? `in ${stat.rows_in} · out ${stat.rows_out}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}${stat.written ? ` · written ${stat.written}` : ""}` : info.label;
+      const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
+        s("rect", { class: "box", width: W, height: H, rx: 8 }),
+        s("rect", { class: "stripe", width: 6, height: H, rx: 3, fill: info.color }),
+        s("text", { class: "t1", x: 16, y: 21 }, n.id),
+        s("text", { class: "t2", x: 16, y: 39 }, M.summary(n)),
+        s("text", { class: "t3", x: 16, y: 55 }, line3),
+        bad ? s("title", {}, bad.join("\n")) : null);
+      if (info.inputs > 0) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: H / 2, r: 7, "data-node": n.id }));
+      if (info.outputs > 0) g.appendChild(s("circle", { class: "port port-out", cx: W, cy: H / 2, r: 7, "data-node": n.id }));
+      gNodes.appendChild(g);
+      nodeEls.set(n.id, g);
+    }
+    updateEdges();
+  }
+
+  function select(sel) { st.sel = sel; if (sel) st.tab = "node"; renderCanvas(); renderPanel(); }
+
+  svg.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    if (svg.focus) svg.focus();
+    const out = closest(ev.target, "port-out"), nodeG = closest(ev.target, "node"), hit = closest(ev.target, "edge-hit");
+    if (out) {
+      st.drag = { kind: "connect", from: out.getAttribute("data-node") };
+    } else if (nodeG) {
+      const id = nodeG.getAttribute("data-node"), n = M.getNode(st.model, id), p = toCanvas(ev.clientX, ev.clientY);
+      st.drag = { kind: "move", id, dx: p.x - n.x, dy: p.y - n.y, moved: false };
+      if (!(st.sel && st.sel.kind === "node" && st.sel.id === id)) select({ kind: "node", id });
+    } else if (hit) {
+      select({ kind: "edge", from: hit.getAttribute("data-from"), to: hit.getAttribute("data-to") });
+    } else {
+      st.drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, tx: view.tx, ty: view.ty };
+      if (st.sel) select(null);
+    }
+  });
+
+  const onMove = (ev) => {
+    const d = st.drag;
+    if (!d) return;
+    if (d.kind === "pan") { view.tx = d.tx + ev.clientX - d.sx; view.ty = d.ty + ev.clientY - d.sy; applyView(); }
+    else if (d.kind === "move") {
+      const n = M.getNode(st.model, d.id), p = toCanvas(ev.clientX, ev.clientY);
+      n.x = p.x - d.dx; n.y = p.y - d.dy; d.moved = true;
+      const g = nodeEls.get(d.id);
+      if (g) g.setAttribute("transform", `translate(${n.x} ${n.y})`);
+      updateEdges();
+    } else if (d.kind === "connect") {
+      const a = M.getNode(st.model, d.from), p = toCanvas(ev.clientX, ev.clientY);
+      gTemp.replaceChildren(s("path", { class: "edge temp", d: curve(portOut(a), p) }));
+    }
+  };
+  const onUp = (ev) => {
+    const d = st.drag;
+    st.drag = null;
+    if (!d) return;
+    if (d.kind === "move" && d.moved) touch();
+    if (d.kind === "connect") {
+      gTemp.replaceChildren();
+      const target = closest(document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null, "port-in");
+      if (target) {
+        const r = M.connect(st.model, d.from, target.getAttribute("data-node"));
+        if (r.ok) touch(); else toast(r.reason, "error");
+      }
+    }
+  };
+  const onWheel = (ev) => {
+    ev.preventDefault();
+    const r = svg.getBoundingClientRect(), f = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
+    zoom(f, ev.clientX - r.left, ev.clientY - r.top);
+  };
+  function zoom(f, mx, my) {
+    const r = svg.getBoundingClientRect();
+    if (mx === undefined) { mx = r.width / 2; my = r.height / 2; }
+    const k = Math.min(2, Math.max(0.3, view.k * f)), real = k / view.k;
+    view.tx = mx - (mx - view.tx) * real; view.ty = my - (my - view.ty) * real; view.k = k; applyView();
+  }
+  const onKey = (ev) => {
+    if (ev.key !== "Delete" && ev.key !== "Backspace") return;
+    const tag = (ev.target && ev.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || !st.sel) return;
+    ev.preventDefault();
+    deleteSelection();
+  };
+  const onBeforeUnload = (ev) => { if (st.dirty) { ev.preventDefault(); ev.returnValue = ""; } };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("beforeunload", onBeforeUnload);
+  svg.addEventListener("wheel", onWheel, { passive: false });
+
+  function deleteSelection() {
+    const sel = st.sel;
+    if (!sel) return;
+    if (sel.kind === "node") M.removeNode(st.model, sel.id); else M.removeEdge(st.model, sel.from, sel.to);
+    st.sel = null; touch(); renderPanel();
+  }
+
+  // ---------- toolbar and palette ----------
+  const toolbar = h("div", { class: "toolbar" });
+  const panel = h("aside", { class: "panel" });
+
+  function touch() { st.dirty = true; renderToolbar(); renderCanvas(); }
+
+  const btn = (label, action, handler, cls = "") => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: handler } }, label);
+
+  function renderToolbar() {
+    const published = st.versions.length ? `published: ${st.versions.map((v) => v.label).join(", ")}` : "not published yet";
+    mount(toolbar,
+      h("a", { class: "back", href: "#/project/" + data.project_id, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, "← Mappings"),
+      h("strong", { class: "mname" }, data.name),
+      h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`),
+      h("span", { class: "spacer" }),
+      btn("Save", "save", () => guard(save), st.dirty ? "primary" : ""),
+      btn("Validate", "validate", () => guard(validate)),
+      btn("Run draft", "run-draft", () => guard(() => run(true))),
+      btn("Publish…", "publish", () => guard(publish)),
+      btn("Run published", "run-published", () => guard(() => run(false)), "go"));
+  }
+
+  const palette = h("aside", { class: "palette" }, h("h3", {}, "Add to canvas"));
+  for (const group of ["Sources", "Transformations", "Targets"]) {
+    palette.appendChild(h("h4", {}, group));
+    for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group)) {
+      palette.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
+        h("span", { class: `dot t-${type}` }), info.label));
+    }
+  }
+  function addFromPalette(type) {
+    const r = svg.getBoundingClientRect();
+    const c = toCanvas(r.left + r.width / 2, r.top + r.height / 2);
+    const jitter = (st.model.nodes.length % 5) * 24;
+    const n = M.addNode(st.model, type, Math.round(c.x - W / 2 + jitter), Math.round(c.y - H / 2 + jitter));
+    st.dirty = true; renderToolbar(); select({ kind: "node", id: n.id });
+  }
+
+  // ---------- right panel ----------
+  function renderPanel() {
+    const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
+      h("button", { class: `tab${st.tab === k ? " active" : ""}`, type: "button", "data-tab": k, on: { click: () => { st.tab = k; renderPanel(); } } }, label)));
+    let body;
+    if (st.tab === "mapping") body = mappingForm(st.model, touch);
+    else if (st.tab === "results") body = renderResults(st.validation, st.run, (id) => { if (M.getNode(st.model, id)) select({ kind: "node", id }); });
+    else body = propertiesBody();
+    mount(panel, tabs, h("div", { class: "pbody" }, body));
+  }
+
+  function propertiesBody() {
+    const sel = st.sel;
+    if (!sel) return h("p", { class: "help" }, "Click a node to edit it. Drag from a node's right dot to another node's left dot to link them. Drag the background to pan, scroll to zoom. Delete removes the selection.");
+    if (sel.kind === "edge") {
+      return h("div", {}, h("p", {}, `Link: ${sel.from} → ${sel.to}`), h("button", { class: "btn", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete link"));
+    }
+    const node = M.getNode(st.model, sel.id);
+    if (!node) return h("p", {}, "That node no longer exists.");
+    const info = M.typeInfo(node.type);
+    const parent = M.upstreamOf(st.model, node.id);
+    const fields = st.validation && st.validation.fields || {};
+    const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
+    const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
+    idInput.addEventListener("change", (e) => {
+      const r = M.renameNode(st.model, node.id, e.target.value.trim());
+      if (!r.ok) { toast(r.reason, "error"); e.target.value = node.id; return; }
+      st.sel = { kind: "node", id: e.target.value.trim() }; touch(); renderPanel();
+    });
+    return h("div", {},
+      h("h3", {}, info.label),
+      h("label", { class: "field" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
+      mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
+      nodeForm(node, { touch, refreshPanel: renderPanel, connections: connNames, upstreamFields: parent && fields[parent] || [] }),
+      fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null,
+      h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node"));
+  }
+
+  // ---------- actions ----------
+  async function guard(fn) {
+    if (st.busy) return;
+    st.busy = true; renderToolbar();
+    try { await fn(); }
+    catch (e) {
+      if (e instanceof ApiError) {
+        toast(e.message, "error");
+        const d = e.data && e.data.detail;
+        if (d && typeof d === "object" && Array.isArray(d.errors)) { st.validation = { valid: false, errors: d.errors, revision: st.rev }; st.tab = "results"; renderCanvas(); renderPanel(); }
+      } else { toast(`Unexpected error: ${e.message}`, "error"); throw e; }
+    } finally { st.busy = false; renderToolbar(); }
+  }
+  async function save() {
+    const r = await put(`/mappings/${mappingId}/spec`, { spec: M.toSpec(st.model), note: "saved in designer", base_revision: st.rev });
+    st.rev = r.revision; st.dirty = false; renderToolbar();
+    toast(`Saved as revision ${r.revision}`, "ok");
+  }
+  async function ensureSaved() { if (st.dirty) await save(); }
+  async function validate() {
+    await ensureSaved();
+    st.validation = await post(`/mappings/${mappingId}/validate`);
+    st.tab = "results"; renderCanvas(); renderPanel();
+    toast(st.validation.valid ? "The mapping is valid" : `${st.validation.errors.length} problem(s) found`, st.validation.valid ? "ok" : "error");
+  }
+  async function publish() {
+    await ensureSaved();
+    const label = window.prompt("Version label (letters, digits, . _ -), for example v1");
+    if (!label) return;
+    const p = await post(`/mappings/${mappingId}/publish`, { label: label.trim() });
+    st.versions = (await get(`/mappings/${mappingId}`)).versions;
+    toast(`Published revision ${p.revision} as ${p.label}`, "ok");
+  }
+  async function run(draft) {
+    if (draft) await ensureSaved();
+    st.run = await post(`/mappings/${mappingId}/run`, draft ? { draft: true } : {});
+    st.tab = "results"; renderCanvas(); renderPanel();
+    toast(`Run finished: ${st.run.status}`, st.run.status === "failed" ? "error" : "ok");
+  }
+
+  // ---------- assemble ----------
+  const controls = h("div", { class: "zoomctl" },
+    h("button", { class: "btn small", type: "button", "data-action": "zoom-in", on: { click: () => zoom(1.2) } }, "+"),
+    h("button", { class: "btn small", type: "button", "data-action": "zoom-out", on: { click: () => zoom(1 / 1.2) } }, "−"),
+    h("button", { class: "btn small", type: "button", "data-action": "tidy", on: { click: () => { M.autoLayout(st.model, true); touch(); } } }, "Tidy layout"));
+  mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, palette, h("div", { class: "canvas-wrap" }, svg, controls), panel)));
+  applyView(); renderToolbar(); renderCanvas(); renderPanel();
+
+  return {
+    cleanup() {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    },
+    state: st, // exposed for tests
+  };
+}

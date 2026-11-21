@@ -1,0 +1,293 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { installDom, byAttr, find, findAll, allByClass, text, El } from "./dom_stub.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const sampleSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "customer_load.json"), "utf8"));
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const until = async (fn, label) => { for (let i = 0; i < 50; i++) { if (fn()) return; await flush(); } throw new Error(`timed out waiting for: ${label}`); };
+
+// ---- fake API ----
+let calls, overrides;
+function installFetch() {
+  calls = []; overrides = {};
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || "GET", p = url.replace("/api/v1", ""), body = opts.body ? JSON.parse(opts.body) : undefined;
+    calls.push({ method, path: p, body, headers: opts.headers || {} });
+    const key = `${method} ${p}`;
+    let out = overrides[key] !== undefined ? overrides[key] : route(method, p, body);
+    let status = 200;
+    if (out && out.__status) { status = out.__status; out = out.body; }
+    return { ok: status < 400, status, text: async () => (out === undefined ? "" : JSON.stringify(out)) };
+  };
+}
+function route(method, p, body) {
+  if (p === "/auth/login") return { access_token: "tok", organizations: [{ organization_id: "o1", organization_name: "Acme", role_id: "org_admin" }] };
+  if (p === "/auth/register") return { organization_id: "o1" };
+  if (p === "/auth/logout") return undefined;
+  if (p === "/workspaces") return [{ id: "w1", name: "Default" }];
+  if (p.startsWith("/projects?")) return [{ id: "p1", name: "Customer Load", description: "demo" }];
+  if (p === "/projects/p1/mappings") return method === "POST" ? { id: "m1", revision: 1 } : [{ id: "m1", name: "Active customers", latest_revision: 3, latest_version: "v1", updated_at: "2026-01-01T10:00:00" }];
+  if (p === "/mappings/m1") return { id: "m1", project_id: "p1", workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
+  if (p === "/mappings/m1/spec") return { revision: body && body.base_revision + 1 };
+  if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
+  if (p === "/mappings/m1/publish") return { label: body.label, revision: 2 };
+  if (p === "/mappings/m1/run") return { execution_id: "e1", status: "succeeded_with_warnings", revision: 2, version: body.draft ? null : "v1", result: runResult() };
+  if (p.startsWith("/connections?")) return [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u" }, secret_ref: "env:DFX_SECRET_DEMO_PG" }];
+  if (p === "/connections/c1/test") return { ok: true, database: "dfx_demo", current_user: "u", server_version: "PostgreSQL 16" };
+  if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
+  if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00" }];
+  if (p === "/executions/e1") return { id: "e1", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", result: runResult() };
+  throw new Error(`fake API has no route for ${method} ${p}`);
+}
+const runResult = () => ({ status: "succeeded_with_warnings", duration_ms: 12, balanced: true, rejected_total: 2,
+  nodes: { src_customers: { type: "csv_source", rows_in: 8, rows_out: 6, rejected: 2, filtered: 0, written: 0, balanced: true }, tgt_customers: { type: "csv_target", rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3, balanced: true } },
+  targets: { tgt_customers: { status: "committed", rows_written: 3 } }, rejects_sample: [{ node: "src_customers", code: "TYPE_CONVERSION", message: "line 5: BALANCE: bad" }] });
+
+let dom, app, session;
+async function setup(hash, loggedIn = true) {
+  dom = installDom(); installFetch();
+  app = await import("../../frontend/js/app.js?" + Math.random());           // fresh module instance per test
+  session = (await import("../../frontend/js/api.js")).session;
+  if (loggedIn) session.set({ token: "tok", email: "a@b.c", orgId: "o1", orgName: "Acme", role: "org_admin", orgs: [{ organization_id: "o1", organization_name: "Acme", role_id: "org_admin" }], workspaceId: "w1" });
+  dom.win.location.hash = hash;
+  await flush();
+}
+const root = () => document.getElementById("app");
+const nodes = () => allByClass(root(), "node");
+const click = (el) => el.dispatch("click");
+const act = async (name) => { click(byAttr(root(), "data-action", name)); await flush(); await flush(); };
+
+test("login page: log in stores the session and goes home", async () => {
+  await setup("#/login", false);
+  assert.match(text(root()), /Log in/);
+  const inputs = findAll(root(), (e) => e.tagName === "input");
+  inputs[0].value = "a@b.c"; inputs[0].dispatch("input"); inputs[1].value = "secret-password"; inputs[1].dispatch("input");
+  click(byAttr(root(), "data-action", "submit"));
+  await until(() => dom.win.location.hash === "#/home", "navigate home");
+  const login = calls.find((c) => c.path === "/auth/login");
+  assert.deepEqual(login.body, { email: "a@b.c", password: "secret-password" });
+  assert.equal(login.headers["X-Org-Id"], undefined);
+  assert.equal(session.get().orgId, "o1");
+  await until(() => text(root()).includes("Customer Load"), "projects visible");
+});
+
+test("register tab sends organisation details", async () => {
+  await setup("#/login", false);
+  click(byAttr(root(), "data-tab", "register"));
+  const inputs = findAll(root(), (e) => e.tagName === "input");
+  const set = (i, v) => { inputs[i].value = v; inputs[i].dispatch("input"); };
+  set(0, "Acme Co"); set(1, "Ann"); set(2, "ann@acme.test"); set(3, "long-enough-pw");
+  click(byAttr(root(), "data-action", "submit"));
+  await until(() => calls.some((c) => c.path === "/auth/login"), "login after register");
+  const reg = calls.find((c) => c.path === "/auth/register").body;
+  assert.equal(reg.org_name, "Acme Co"); assert.equal(reg.display_name, "Ann"); assert.equal(reg.workspace_name, "Default");
+});
+
+test("not logged in: any page redirects to login", async () => {
+  await setup("#/home", false);
+  assert.equal(dom.win.location.hash, "#/login");
+});
+
+test("home, project, connections and run pages render their data", async () => {
+  await setup("#/home");
+  await until(() => text(root()).includes("Customer Load"), "home");
+  dom.win.location.hash = "#/project/p1"; await until(() => text(root()).includes("Active customers"), "project page");
+  assert.match(text(root()), /v1/);
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  click(byAttr(root(), "data-action", "test")); await until(() => text(root()).includes("connected to dfx_demo"), "test result");
+  click(byAttr(root(), "data-action", "preview")); await until(() => text(root()).includes("15000.50"), "preview rows");
+  assert.match(text(root()), /∅/);
+  dom.win.location.hash = "#/runs"; await until(() => text(root()).includes("Active customers"), "runs list");
+  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "run detail");
+});
+
+test("creating a mapping posts the chosen template", async () => {
+  await setup("#/project/p1");
+  await until(() => byAttr(root(), "data-action", "create-mapping"), "form");
+  const name = findAll(root(), (e) => e.tagName === "input").pop(); name.value = "My map"; name.dispatch("input");
+  const sel = findAll(root(), (e) => e.tagName === "select").pop(); sel.value = "csv_sample"; sel.dispatch("change");
+  click(byAttr(root(), "data-action", "create-mapping"));
+  await until(() => dom.win.location.hash === "#/mapping/m1", "open designer");
+  const post = calls.find((c) => c.method === "POST" && c.path === "/projects/p1/mappings").body;
+  assert.equal(post.name, "My map"); assert.equal(post.spec.nodes.length, 4);
+});
+
+async function openDesigner() {
+  await setup("#/mapping/m1");
+  await until(() => nodes().length === 4, "4 nodes drawn");
+}
+
+test("designer: draws nodes and links from the saved mapping", async () => {
+  await openDesigner();
+  assert.equal(allByClass(root(), "edge").length, 3);
+  assert.match(text(root()), /revision 1/);
+  assert.match(text(root()), /not published yet/);
+  assert.ok(calls.some((c) => c.path === "/connections?workspace_id=w1"));
+});
+
+test("designer: palette adds every node type and each one gets a working form", async () => {
+  await openDesigner();
+  const types = ["csv_source", "pg_source", "filter", "expression", "csv_target", "pg_target"];
+  for (const t of types) {
+    click(find(root(), (e) => e.attrs["data-add"] === t));
+    assert.match(text(root()), /unsaved changes/);
+    assert.ok(byAttr(root(), "data-role", "node-id"), `form for ${t}`);
+  }
+  assert.equal(nodes().length, 4 + types.length);
+  // switch strategy and read-mode controls re-render without error
+  const selects = findAll(root(), (e) => e.tagName === "select");
+  for (const s of selects) { const first = s.childNodes[0]; if (first) { s.value = first.attrs.value; s.dispatch("change"); } }
+});
+
+test("designer: selecting a node shows its form, renaming updates links", async () => {
+  await openDesigner();
+  const flt = nodes().find((n) => n.attrs["data-node"] === "flt_active");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: flt, clientX: 10, clientY: 10 });
+  const idInput = byAttr(root(), "data-role", "node-id");
+  assert.equal(idInput.value, "flt_active");
+  assert.match(text(root()), /Keep rows where/);
+  idInput.value = "only_active"; idInput.dispatch("change", { target: idInput });
+  assert.ok(nodes().some((n) => n.attrs["data-node"] === "only_active"));
+  idInput.value = "bad id!"; idInput.dispatch("change", { target: idInput });       // refused, node unchanged
+  assert.ok(nodes().some((n) => n.attrs["data-node"] === "only_active"));
+});
+
+test("designer: dragging from a port to another node links them; bad links are refused", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "filter"));
+  const newNode = nodes().find((n) => n.attrs["data-node"] === "flt_1");
+  const outPort = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "exp_derive")[0];
+  const inPort = findAll(newNode, (e) => e.classList.contains("port-in"))[0];
+  const svg = byAttr(root(), "class", "canvas");
+  document.elementFromPoint = () => inPort;
+  svg.dispatch("pointerdown", { target: outPort, clientX: 0, clientY: 0 });
+  dom.win.dispatch("pointermove", { clientX: 50, clientY: 50 });
+  dom.win.dispatch("pointerup", { clientX: 50, clientY: 50 });
+  // exp_derive already feeds the target, but an output may have several links; flt_1 had no input, so this works
+  assert.equal(allByClass(root(), "edge").length, 4);
+  // a second link into the same input is refused with a message
+  const outPort2 = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "src_customers")[0];
+  svg.dispatch("pointerdown", { target: outPort2, clientX: 0, clientY: 0 });
+  dom.win.dispatch("pointerup", { clientX: 60, clientY: 60 });
+  assert.equal(allByClass(root(), "edge").length, 4);
+  assert.match(text(document.getElementById("toasts")), /already has an input/);
+});
+
+test("designer: moving a node marks the mapping unsaved; delete key removes the selection", async () => {
+  await openDesigner();
+  const svg = byAttr(root(), "class", "canvas");
+  const flt = nodes().find((n) => n.attrs["data-node"] === "flt_active");
+  svg.dispatch("pointerdown", { target: flt, clientX: 300, clientY: 100 });
+  dom.win.dispatch("pointermove", { clientX: 420, clientY: 160 });
+  dom.win.dispatch("pointerup", { clientX: 420, clientY: 160 });
+  assert.match(text(root()), /unsaved changes/);
+  document.dispatch("keydown", { key: "Delete", target: new El("div") });
+  assert.equal(nodes().length, 3);
+  assert.equal(allByClass(root(), "edge").length, 1);
+});
+
+test("designer: save sends the spec with the base revision; layout is stored separately", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "filter"));
+  await act("save");
+  const put = calls.find((c) => c.method === "PUT");
+  assert.equal(put.body.base_revision, 1);
+  assert.ok(put.body.spec.layout.flt_1);
+  assert.equal(put.body.spec.nodes.find((n) => n.id === "flt_1").config.condition, undefined);
+  assert.match(text(root()), /revision 2/);
+  assert.doesNotMatch(text(root()), /unsaved changes/);
+});
+
+test("designer: validate shows problems and marks the node; clicking a problem selects it", async () => {
+  await openDesigner();
+  overrides["POST /mappings/m1/validate"] = { revision: 1, valid: false, errors: ["[flt_active] condition uses unknown field 'X'", "the mapping needs at least one target"] };
+  await act("validate");
+  assert.match(text(root()), /unknown field 'X'/);
+  assert.ok(nodes().find((n) => n.attrs["data-node"] === "flt_active").classList.contains("err"));
+  const li = find(root(), (e) => e.tagName === "li" && e.classList.contains("clickable"));
+  click(li);
+  assert.equal(byAttr(root(), "data-role", "node-id").value, "flt_active");
+});
+
+test("designer: valid mapping shows fields and offers them in the column mapping", async () => {
+  await openDesigner();
+  await act("validate");
+  assert.match(text(root()), /valid/);
+  const tgt = nodes().find((n) => n.attrs["data-node"] === "tgt_customers");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: tgt, clientX: 5, clientY: 5 });
+  const list = find(root(), (e) => e.tagName === "datalist" && e.attrs.id === "dl-fields");
+  assert.deepEqual(list.children.map((o) => o.value), ["CUSTOMER_ID", "NAME_UPPER"]);
+  assert.match(text(root()), /Fields leaving this node/);
+});
+
+test("designer: running shows row counts per node and on the canvas", async () => {
+  await openDesigner();
+  await act("run-published");
+  const run = calls.find((c) => c.path === "/mappings/m1/run");
+  assert.deepEqual(run.body, {});
+  assert.match(text(root()), /Rows per node/);
+  assert.match(text(root()), /TYPE_CONVERSION/);
+  assert.match(text(root()), /in 8 · out 6/);
+  await act("run-draft");
+  assert.equal(calls.filter((c) => c.path === "/mappings/m1/run").pop().body.draft, true);
+});
+
+test("designer: publish asks for a label and refreshes the versions", async () => {
+  await openDesigner();
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [{ label: "v1", revision: 1 }] };
+  await act("publish");
+  assert.equal(calls.find((c) => c.path === "/mappings/m1/publish").body.label, "v1");
+  assert.match(text(root()), /published: v1/);
+});
+
+test("designer: a refused publish shows the engine's reasons", async () => {
+  await openDesigner();
+  overrides["POST /mappings/m1/publish"] = { __status: 422, body: { detail: { message: "only a valid mapping can be published", errors: ["[tgt_customers] bad thing"] } } };
+  await act("publish");
+  assert.match(text(root()), /bad thing/);
+  assert.match(text(document.getElementById("toasts")), /only a valid mapping/);
+});
+
+test("designer: a stale save is reported, not hidden", async () => {
+  await openDesigner();
+  overrides["PUT /mappings/m1/spec"] = { __status: 409, body: { detail: "mapping changed: you started from revision 1 but the latest is 3" } };
+  click(find(root(), (e) => e.attrs["data-add"] === "filter"));
+  await act("save");
+  assert.match(text(document.getElementById("toasts")), /mapping changed/);
+  assert.match(text(root()), /unsaved changes/);
+});
+
+test("designer: leaving the page removes its global listeners", async () => {
+  await openDesigner();
+  const before = dom.win.listeners.pointermove.length;
+  dom.win.location.hash = "#/home"; await until(() => text(root()).includes("Projects"), "home again");
+  assert.equal(dom.win.listeners.pointermove.length, before - 1);
+  assert.equal((document.listeners.keydown || []).length, 0);
+});
+
+test("text from the server is shown as text, never as markup", async () => {
+  await setup("#/mapping/m1");
+  const evil = JSON.parse(JSON.stringify(sampleSpec));
+  evil.nodes[0].id = '<img src=x onerror=alert(1)>';
+  evil.edges[0].from = evil.nodes[0].id + ".out";
+  evil.layout = {};
+  dom.win.location.hash = "#/home"; await flush();
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", workspace_id: "w1", name: "<script>alert(1)</script>", revision: 1, spec: evil, versions: [] };
+  dom.win.location.hash = "#/mapping/m1";
+  await until(() => nodes().length === 4, "nodes drawn");
+  assert.equal(findAll(root(), (e) => e.tagName === "img" || e.tagName === "script").length, 0);
+  assert.match(text(root()), /<img src=x onerror=alert\(1\)>/);
+  assert.match(text(root()), /<script>alert\(1\)<\/script>/);
+});
+
+test("logout clears the session and returns to login", async () => {
+  await setup("#/home");
+  await until(() => byAttr(root(), "data-action", "logout"), "nav");
+  click(byAttr(root(), "data-action", "logout"));
+  await until(() => dom.win.location.hash === "#/login", "login");
+  assert.equal(session.get(), null);
+});

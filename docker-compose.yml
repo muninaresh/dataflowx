@@ -20,7 +20,9 @@ services:
       DATABASE_URL: postgresql://dfx_app:${DFX_APP_PASSWORD:-dfx_app_dev_password}@postgres:5432/dataflowx
       DATAFLOWX_ALLOW_REGISTRATION: "true"   # development only
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
-    volumes: ["./samples:/data"]
+    volumes:
+      - "./samples:/data"
+      - "./frontend:/app/frontend:ro"   # edit the UI without rebuilding
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }

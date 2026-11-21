@@ -1,0 +1,232 @@
+// Starting points offered when creating a mapping. Generated from the files in samples/.
+export const TEMPLATES = {
+  blank: { label: "Blank mapping", spec: { spec_version: "1.0", nodes: [], edges: [], layout: {} } },
+  csv_sample: { label: "Sample: customers CSV to filtered CSV (needs the sample files)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_customer_load",
+  "parameters": [
+    {
+      "name": "p_status",
+      "type": "string",
+      "default": "ACTIVE"
+    },
+    {
+      "name": "p_min_balance",
+      "type": "decimal",
+      "default": "1000"
+    }
+  ],
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/customer_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer",
+          "BALANCE": "decimal",
+          "SIGNUP_DATE": "date"
+        }
+      }
+    },
+    {
+      "id": "flt_active",
+      "type": "filter",
+      "config": {
+        "condition": "STATUS = $p_status AND BALANCE > $p_min_balance"
+      }
+    },
+    {
+      "id": "exp_derive",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "NAME_UPPER",
+            "expr": "UPPER(TRIM(CUSTOMER_NAME))",
+            "type": "string"
+          },
+          {
+            "name": "TIER",
+            "expr": "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_customers",
+      "type": "csv_target",
+      "config": {
+        "path": "out/active_customers.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true,
+        "fields": [
+          {
+            "target": "CUSTOMER_KEY",
+            "source": "CUSTOMER_ID"
+          },
+          {
+            "target": "CUSTOMER_NAME",
+            "source": "NAME_UPPER"
+          },
+          {
+            "target": "BALANCE",
+            "source": "BALANCE"
+          },
+          {
+            "target": "TIER",
+            "source": "TIER"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_customers.out",
+      "to": "flt_active.in"
+    },
+    {
+      "from": "flt_active.out",
+      "to": "exp_derive.in"
+    },
+    {
+      "from": "exp_derive.out",
+      "to": "tgt_customers.in"
+    }
+  ],
+  "layout": {
+    "src_customers": {
+      "x": 80,
+      "y": 120
+    },
+    "flt_active": {
+      "x": 320,
+      "y": 120
+    },
+    "exp_derive": {
+      "x": 560,
+      "y": 120
+    },
+    "tgt_customers": {
+      "x": 800,
+      "y": 120
+    }
+  }
+} },
+  pg_sample: { label: "Sample: PostgreSQL demo load (needs the demo_pg connection)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_pg_customer_load",
+  "parameters": [
+    {
+      "name": "p_status",
+      "type": "string",
+      "default": "ACTIVE"
+    },
+    {
+      "name": "p_min_balance",
+      "type": "decimal",
+      "default": "1000"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "src",
+      "type": "pg_source",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.customers_src"
+      }
+    },
+    {
+      "id": "flt",
+      "type": "filter",
+      "config": {
+        "condition": "status = $p_status AND balance > $p_min_balance"
+      }
+    },
+    {
+      "id": "exp",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "NAME_UP",
+            "expr": "UPPER(TRIM(customer_name))"
+          },
+          {
+            "name": "tier",
+            "expr": "IIF(balance >= 10000, 'GOLD', 'STANDARD')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.customers_dim",
+        "strategy": "upsert",
+        "keys": [
+          "customer_id"
+        ],
+        "fields": [
+          {
+            "target": "customer_id",
+            "source": "customer_id"
+          },
+          {
+            "target": "customer_name",
+            "source": "NAME_UP"
+          },
+          {
+            "target": "balance",
+            "source": "balance"
+          },
+          {
+            "target": "tier",
+            "source": "tier"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src.out",
+      "to": "flt.in"
+    },
+    {
+      "from": "flt.out",
+      "to": "exp.in"
+    },
+    {
+      "from": "exp.out",
+      "to": "tgt.in"
+    }
+  ],
+  "layout": {
+    "src": {
+      "x": 80,
+      "y": 120
+    },
+    "flt": {
+      "x": 320,
+      "y": 120
+    },
+    "exp": {
+      "x": 560,
+      "y": 120
+    },
+    "tgt": {
+      "x": 800,
+      "y": 120
+    }
+  }
+} },
+};

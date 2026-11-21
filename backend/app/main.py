@@ -1,10 +1,32 @@
 """DataFlowX control plane: health, authentication, workspaces, projects, folders, audit,
-connections, mappings (revisions, publish) and runs."""
-from fastapi import FastAPI
+connections, mappings (revisions, publish), runs, and the browser UI."""
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 
 from . import routes_assets, routes_auth, routes_connections, routes_mappings
 
-app = FastAPI(title="DataFlowX Control Plane", version="0.4.0")
+app = FastAPI(title="DataFlowX Control Plane", version="0.5.0")
+
+_API_PREFIXES = ("/api", "/docs", "/redoc", "/openapi.json")
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if not request.url.path.startswith(_API_PREFIXES):  # the web pages (the API docs page needs inline scripts)
+        response.headers.setdefault("Content-Security-Policy", _CSP)
+        response.headers.setdefault("Cache-Control", "no-cache")  # always revalidate, so updates show immediately
+    return response
+
+
 app.include_router(routes_auth.router)
 app.include_router(routes_assets.router)
 app.include_router(routes_connections.router)
@@ -14,3 +36,9 @@ app.include_router(routes_mappings.router)
 @app.get("/api/v1/health")
 def health():
     return {"status": "ok", "service": "dataflowx-control-plane", "version": app.version}
+
+
+# The UI is mounted last, so it can never shadow an API route.
+_UI_DIR = Path(os.environ.get("DATAFLOWX_UI_DIR", Path(__file__).resolve().parents[2] / "frontend"))
+if _UI_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=_UI_DIR, html=True), name="ui")

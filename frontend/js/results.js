@@ -1,0 +1,65 @@
+// Renders validation and run results.
+import { h, fmtTime } from "./ui.js";
+
+const STATUS_TEXT = { succeeded: "Succeeded", succeeded_with_warnings: "Succeeded with warnings", failed: "Failed", running: "Running" };
+export const badge = (status) => h("span", { class: `badge ${status}` }, STATUS_TEXT[status] || status);
+
+function table(headers, rows) {
+  return h("table", { class: "grid" },
+    h("thead", {}, h("tr", {}, headers.map((x) => h("th", {}, x)))),
+    h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))));
+}
+
+const errorList = (errors, onNode) => h("ul", { class: "errors" }, errors.map((e) => {
+  const m = /^\[([A-Za-z0-9_]+)\]/.exec(e);
+  return h("li", { class: m && onNode ? "clickable" : "", on: m && onNode ? { click: () => onNode(m[1]) } : {} }, e);
+}));
+
+/** A run result object (from the engine). */
+export function runResult(result, onNode) {
+  const box = h("div", { class: "result" });
+  if (!result) return box;
+  const head = h("p", {}, badge(result.status), " ", result.duration_ms !== undefined ? `${result.duration_ms} ms` : "");
+  box.appendChild(head);
+  if (result.validation_errors) {
+    box.appendChild(h("p", { class: "bad" }, "The mapping was not run because it is not valid:"));
+    box.appendChild(errorList(result.validation_errors, onNode));
+  }
+  if (result.error) box.appendChild(h("p", { class: "bad" }, result.error));
+  if (result.nodes) {
+    box.appendChild(h("h4", {}, "Rows per node"));
+    box.appendChild(table(["Node", "In", "Out", "Rejected", "Filtered", "Written", "Balanced"],
+      Object.entries(result.nodes).map(([id, n]) => [id, n.rows_in, n.rows_out, n.rejected, n.filtered, n.written, n.balanced ? "✓" : "✗"])));
+  }
+  if (result.targets && Object.keys(result.targets).length) {
+    box.appendChild(h("h4", {}, "Targets"));
+    box.appendChild(table(["Target", "Outcome", "Rows written"], Object.entries(result.targets).map(([id, t]) => [id, t.status, t.rows_written])));
+  }
+  if (result.rejects_sample && result.rejects_sample.length) {
+    box.appendChild(h("h4", {}, `Rejected rows (${result.rejected_total} in total, first ${result.rejects_sample.length} shown)`));
+    box.appendChild(table(["Node", "Code", "Message"], result.rejects_sample.map((r) => [r.node, r.code, r.message])));
+  }
+  return box;
+}
+
+export function renderResults(validation, run, onNode) {
+  const box = h("div", { class: "results" });
+  if (!validation && !run) box.appendChild(h("p", { class: "help" }, "Validate or run the mapping to see results here."));
+  if (validation) {
+    box.appendChild(h("h3", {}, `Validation of revision ${validation.revision ?? ""}`));
+    if (validation.valid) box.appendChild(h("p", { class: "good" }, "✓ The mapping is valid."));
+    else box.appendChild(errorList(validation.errors || [], onNode));
+  }
+  if (run) {
+    box.appendChild(h("h3", {}, `Last run: revision ${run.revision}${run.version ? `, version ${run.version}` : " (draft)"}`));
+    box.appendChild(runResult(run.result, onNode));
+  }
+  return box;
+}
+
+export function executionDetail(ex) {
+  return h("div", {},
+    h("p", {}, badge(ex.status), ` revision ${ex.revision}`, ex.version ? `, version ${ex.version}` : ", draft", ` · started ${fmtTime(ex.started_at)}`),
+    ex.params && Object.keys(ex.params).length ? h("p", { class: "help" }, `Parameters: ${JSON.stringify(ex.params)}`) : null,
+    runResult(ex.result));
+}
