@@ -30,14 +30,19 @@ export async function designerPage(root, mappingId) {
   const applyView = () => gView.setAttribute("transform", `translate(${view.tx} ${view.ty}) scale(${view.k})`);
   const toCanvas = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.tx) / view.k, y: (cy - r.top - view.ty) / view.k }; };
   const portOut = (n) => ({ x: n.x + W, y: n.y + H / 2 });
-  const portIn = (n) => ({ x: n.x, y: n.y + H / 2 });
+  const inY = (n, port) => {
+    const ports = M.inPortsOf(n.type);
+    const i = Math.max(0, ports.findIndex((p) => p.name === port));
+    return n.y + (H * (i + 1)) / (ports.length + 1);
+  };
+  const portIn = (n, port) => ({ x: n.x, y: inY(n, port) });
   const curve = (a, b) => { const dx = Math.max(40, Math.abs(b.x - a.x) / 2); return `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`; };
 
   function updateEdges() {
     for (const e of edgeEls) {
       const a = M.getNode(st.model, e.from), b = M.getNode(st.model, e.to);
       if (!a || !b) continue;
-      const d = curve(portOut(a), portIn(b));
+      const d = curve(portOut(a), portIn(b, e.toPort));
       e.path.setAttribute("d", d); e.hit.setAttribute("d", d);
     }
   }
@@ -48,11 +53,11 @@ export async function designerPage(root, mappingId) {
     const errs = M.errorsByNode(st.validation && st.validation.errors);
     const stats = st.run && st.run.result && st.run.result.nodes || {};
     for (const e of st.model.edges) {
-      const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to;
+      const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to && st.sel.port === e.toPort;
       const path = s("path", { class: `edge${sel ? " selected" : ""}` });
-      const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to });
+      const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to, "data-port": e.toPort });
       gEdges.appendChild(path); gEdges.appendChild(hit);
-      edgeEls.push({ from: e.from, to: e.to, path, hit });
+      edgeEls.push({ from: e.from, to: e.to, toPort: e.toPort, path, hit });
     }
     for (const n of st.model.nodes) {
       const info = M.typeInfo(n.type);
@@ -67,7 +72,12 @@ export async function designerPage(root, mappingId) {
         s("text", { class: "t2", x: 16, y: 39 }, M.summary(n)),
         s("text", { class: "t3", x: 16, y: 55 }, clip(line3, 30)),
         bad ? s("title", {}, bad.join("\n")) : null);
-      if (info.inputs > 0) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: H / 2, r: 7, "data-node": n.id }));
+      const ports = info.inPorts;
+      ports.forEach((p) => {
+        const py = inY(n, p.name) - n.y;
+        g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: py, r: 7, "data-node": n.id, "data-port": p.name }));
+        if (ports.length > 1) g.appendChild(s("text", { class: "plabel", x: -11, y: py - 8, "text-anchor": "end" }, p.name));
+      });
       if (info.outputs > 0) g.appendChild(s("circle", { class: "port port-out", cx: W, cy: H / 2, r: 7, "data-node": n.id }));
       gNodes.appendChild(g);
       nodeEls.set(n.id, g);
@@ -88,7 +98,7 @@ export async function designerPage(root, mappingId) {
       st.drag = { kind: "move", id, dx: p.x - n.x, dy: p.y - n.y, moved: false };
       if (!(st.sel && st.sel.kind === "node" && st.sel.id === id)) select({ kind: "node", id });
     } else if (hit) {
-      select({ kind: "edge", from: hit.getAttribute("data-from"), to: hit.getAttribute("data-to") });
+      select({ kind: "edge", from: hit.getAttribute("data-from"), to: hit.getAttribute("data-to"), port: hit.getAttribute("data-port") });
     } else {
       st.drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, tx: view.tx, ty: view.ty };
       if (st.sel) select(null);
@@ -119,7 +129,7 @@ export async function designerPage(root, mappingId) {
       gTemp.replaceChildren();
       const target = closest(document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null, "port-in");
       if (target) {
-        const r = M.connect(st.model, d.from, target.getAttribute("data-node"));
+        const r = M.connect(st.model, d.from, target.getAttribute("data-node"), target.getAttribute("data-port"));
         if (r.ok) touch(); else toast(r.reason, "error");
       }
     }
@@ -163,7 +173,7 @@ export async function designerPage(root, mappingId) {
   function deleteSelection() {
     const sel = st.sel;
     if (!sel) return;
-    if (sel.kind === "node") M.removeNode(st.model, sel.id); else M.removeEdge(st.model, sel.from, sel.to);
+    if (sel.kind === "node") M.removeNode(st.model, sel.id); else M.removeEdge(st.model, sel.from, sel.to, sel.port);
     st.sel = null; touch(); renderPanel();
   }
 
@@ -220,13 +230,14 @@ export async function designerPage(root, mappingId) {
     const sel = st.sel;
     if (!sel) return h("p", { class: "help" }, "Click a node to edit it. Drag from a node's right dot to another node's left dot to link them. Drag the background to pan, scroll to zoom. Delete removes the selection.");
     if (sel.kind === "edge") {
-      return h("div", {}, h("p", {}, `Link: ${sel.from} → ${sel.to}`), h("button", { class: "btn", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete link"));
+      return h("div", {}, h("p", {}, `Link: ${sel.from} → ${sel.to}${M.inPortsOf((M.getNode(st.model, sel.to) || {}).type || "").length > 1 ? ` (${sel.port})` : ""}`), h("button", { class: "btn", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete link"));
     }
     const node = M.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That node no longer exists.");
     const info = M.typeInfo(node.type);
-    const parent = M.upstreamOf(st.model, node.id);
     const fields = st.validation && st.validation.fields || {};
+    const upstream = {};
+    for (const link of M.upstreamsOf(st.model, node.id)) if (!upstream[link.port]) upstream[link.port] = fields[link.from] || [];
     const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
     const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
     idInput.addEventListener("change", (e) => {
@@ -238,7 +249,7 @@ export async function designerPage(root, mappingId) {
       h("h3", {}, info.label),
       h("label", { class: "field" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
-      nodeForm(node, { touch, refreshPanel: renderPanel, connections: connNames, upstreamFields: parent && fields[parent] || [] }),
+      nodeForm(node, { touch, refreshPanel: renderPanel, connections: connNames, upstream }),
       fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null,
       h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node"));
   }

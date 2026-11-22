@@ -3,9 +3,11 @@ import re
 from dataclasses import dataclass, field
 
 from .ops import OPS, SpecError, TYPES, cast_value
+from .ops_multi import MULTI_OPS
 from .pg_ops import PG_OPS
 
-ALL_OPS = {**OPS, **PG_OPS}
+ALL_OPS = {**OPS, **PG_OPS, **MULTI_OPS}
+DEFAULT_LIMIT_ROWS = 5_000_000
 
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -14,17 +16,23 @@ _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 class Plan:
     ops: dict
     order: list
-    parents: dict
-    children: dict
+    parents: dict      # node -> upstream node ids (one entry per link)
+    children: dict     # node -> downstream node ids (one entry per link)
     fields: dict
     params: dict
     settings: dict
     sources: list = field(default_factory=list)
     targets: list = field(default_factory=list)
+    inputs: dict = field(default_factory=dict)   # node -> {port: [upstream node ids]}
 
 
 def _node_of(endpoint):
     return str(endpoint).split(".", 1)[0]
+
+
+def _port_of(endpoint, default):
+    parts = str(endpoint).split(".", 1)
+    return parts[1] if len(parts) == 2 and parts[1] else default
 
 
 def _resolve_params(spec, overrides, errors):
@@ -71,7 +79,11 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     settings = spec.get("settings", {})
     if settings.get("error_policy", "reject") not in ("reject", "fail"):
         errors.append("settings.error_policy must be 'reject' or 'fail'")
-    ctx = {"data_root": data_root, "params": params, "connections": connections}
+    limit = settings.get("max_buffered_rows", DEFAULT_LIMIT_ROWS)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        errors.append("settings.max_buffered_rows must be a whole number of at least 1")
+        limit = DEFAULT_LIMIT_ROWS
+    ctx = {"data_root": data_root, "params": params, "connections": connections, "limit_rows": limit}
 
     ops = {}
     for n in nodes:
@@ -89,21 +101,37 @@ def build_plan(spec, data_root, overrides=None, connections=None):
 
     parents = {nid: [] for nid in ops}
     children = {nid: [] for nid in ops}
+    inputs = {nid: {} for nid in ops}
     for e in edges:
         a, b = _node_of(e.get("from")), _node_of(e.get("to"))
         if a not in ops or b not in ops:
             errors.append(f"edge {e.get('from')!r} -> {e.get('to')!r} refers to an unknown node")
-        elif a == b:
+            continue
+        if a == b:
             errors.append(f"edge connects node {a!r} to itself")
-        else:
-            children[a].append(b)
-            parents[b].append(a)
+            continue
+        if _port_of(e.get("from"), "out") != "out":
+            errors.append(f"[{a}] has only an 'out' output, not {_port_of(e.get('from'), 'out')!r}")
+            continue
+        ports = ops[b].input_ports
+        default_port = next(iter(ports)) if len(ports) == 1 else None
+        port = _port_of(e.get("to"), default_port)
+        if port not in ports:
+            errors.append(f"[{b}] has no input port {port!r}" + (f"; its inputs are {sorted(ports)}" if ports else " (it takes no input)"))
+            continue
+        inputs[b].setdefault(port, []).append(a)
+        children[a].append(b)
+        parents[b].append(a)
 
     for nid, op in ops.items():
-        if len(parents[nid]) > op.max_inputs:
-            errors.append(f"[{nid}] {op.kind} accepts {op.max_inputs} input(s), found {len(parents[nid])}")
-        if op.max_inputs == 1 and len(parents[nid]) == 0:
-            errors.append(f"[{nid}] has no input connected")
+        for port, maximum in op.input_ports.items():
+            n = len(inputs[nid].get(port, []))
+            needed = getattr(op, "min_links", {}).get(port, 1)
+            if n > maximum:
+                errors.append(f"[{nid}] {op.kind} accepts {maximum} link(s) on input {port!r}, found {n}")
+            elif n < needed:
+                errors.append(f"[{nid}] has no input connected" if len(op.input_ports) == 1 and needed == 1
+                              else f"[{nid}] needs {'an input' if needed == 1 else f'at least {needed} inputs'} on port {port!r}")
         if not op.is_target and not children[nid]:
             errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
 
@@ -121,7 +149,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     if len(order) != len(ops):
         errors.append("the mapping contains a cycle")
 
-    sources = [n for n in ops if ops[n].max_inputs == 0]
+    sources = [n for n in ops if not ops[n].input_ports]
     targets = [n for n in ops if ops[n].is_target]
     if not sources:
         errors.append("the mapping needs at least one source")
@@ -132,18 +160,23 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     fields = {}
     if len(order) == len(ops):
         for nid in order:
-            in_fields = None
-            if parents[nid]:
-                pf = fields.get(parents[nid][0])
-                if pf is None:
+            op = ops[nid]
+            if not op.input_ports:
+                in_fields = None
+            elif op.multi_input:
+                per_port = {p: [fields.get(x) for x in inputs[nid].get(p, [])] for p in op.input_ports}
+                if any(f is None for lst in per_port.values() for f in lst) or any(not lst for lst in per_port.values()):
+                    fields[nid] = None  # an input is missing or invalid: already reported
+                    continue
+                in_fields = per_port
+            else:
+                ups = inputs[nid].get("in", [])
+                if not ups or fields.get(ups[0]) is None:
                     fields[nid] = None
                     continue
-                in_fields = pf
-            elif ops[nid].max_inputs >= 1:
-                fields[nid] = None  # unconnected input: already reported above
-                continue
+                in_fields = fields[ups[0]]
             try:
-                fields[nid] = ops[nid].out_fields(in_fields)
+                fields[nid] = op.out_fields(in_fields)
             except SpecError as exc:
                 errors.extend(exc.messages)
                 fields[nid] = None
@@ -157,4 +190,4 @@ def build_plan(spec, data_root, overrides=None, connections=None):
 
     if errors:
         raise SpecError(errors)
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs)

@@ -49,7 +49,7 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .palette { width: 210px; padding: 10px; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
 .palette h3 { margin-top: 0; } .palette .pal { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; padding: 7px 8px; margin: 3px 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; } .palette .pal:hover { border-color: var(--brand); }
 .dot { width: 10px; height: 10px; border-radius: 3px; background: #777; flex: none; }
-.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
+.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression, .dot.t-joiner, .dot.t-aggregator, .dot.t-sorter, .dot.t-union { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
 .canvas-wrap { position: relative; flex: 1; min-width: 0; background: #fafbfc; background-image: radial-gradient(#d4d9e1 1px, transparent 1px); background-size: 20px 20px; }
 .canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: grab; }
 .zoomctl { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; }
@@ -80,3 +80,4 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .menu { position: relative; } .menu .items { position: absolute; right: 0; top: calc(100% + 4px); min-width: 180px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.12); z-index: 20; display: flex; flex-direction: column; padding: 4px; }
 .menuitem { font: inherit; text-align: left; background: none; border: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; } .menuitem:hover { background: #eef2f8; }
 .newpanel.wide { max-width: 760px; } .newpanel h3 { font-size: 15px; }
+.node .plabel { font-size: 10px; fill: var(--muted); pointer-events: none; }

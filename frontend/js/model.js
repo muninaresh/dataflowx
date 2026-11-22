@@ -5,24 +5,34 @@ export const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const COLUMN_TYPES = ["string", "integer", "decimal", "float", "boolean", "date", "timestamp"];
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+const P1 = [{ name: "in", max: 1 }];
 export const NODE_TYPES = {
-  csv_source: { label: "CSV file", group: "Sources", inputs: 0, outputs: 1, color: "#2b7a78", prefix: "src",
+  csv_source: { label: "CSV file", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ path: "", delimiter: ",", schema: {} }) },
-  pg_source: { label: "PostgreSQL table or query", group: "Sources", inputs: 0, outputs: 1, color: "#2b7a78", prefix: "src",
+  pg_source: { label: "PostgreSQL table or query", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ connection: "", object: "" }) },
-  filter: { label: "Filter", group: "Transformations", inputs: 1, outputs: 1, color: "#3a6ea5", prefix: "flt",
+  filter: { label: "Filter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flt",
     defaults: () => ({ condition: "" }) },
-  expression: { label: "Expression", group: "Transformations", inputs: 1, outputs: 1, color: "#3a6ea5", prefix: "exp",
+  expression: { label: "Expression", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "exp",
     defaults: () => ({ outputs: [{ name: "", expr: "", type: "" }] }) },
-  csv_target: { label: "CSV file target", group: "Targets", inputs: 1, outputs: 0, color: "#a5573a", prefix: "tgt",
+  joiner: { label: "Joiner", group: "Transformations", inPorts: [{ name: "left", max: 1 }, { name: "right", max: 1 }], outputs: 1, color: "#3a6ea5", prefix: "join",
+    defaults: () => ({ join_type: "inner", conditions: [{ left: "", right: "" }], right_prefix: "right_" }) },
+  aggregator: { label: "Aggregator", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "agg",
+    defaults: () => ({ group_by: [], aggregates: [{ name: "", function: "sum", field: "" }] }) },
+  sorter: { label: "Sorter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "srt",
+    defaults: () => ({ keys: [{ field: "", order: "asc", nulls: "last" }] }) },
+  union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
+  csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
-  pg_target: { label: "PostgreSQL target", group: "Targets", inputs: 1, outputs: 0, color: "#a5573a", prefix: "tgt",
+  pg_target: { label: "PostgreSQL target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
 };
-const UNKNOWN = { label: "Unknown node", group: "Other", inputs: 1, outputs: 1, color: "#777", prefix: "node", defaults: () => ({}) };
+const UNKNOWN = { label: "Unknown node", group: "Other", inPorts: P1, outputs: 1, color: "#777", prefix: "node", defaults: () => ({}) };
 export const typeInfo = (type) => NODE_TYPES[type] || UNKNOWN;
 
 const endpointNode = (s) => String(s).split(".")[0];
+const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
+export const inPortsOf = (type) => typeInfo(type).inPorts;
 
 function dropEmpty(obj) {
   const out = {};
@@ -41,6 +51,10 @@ export function cleanConfig(type, config) {
   if (Array.isArray(c.outputs)) c.outputs = c.outputs.filter((o) => o && (o.name || o.expr)).map((o) => dropEmpty(o));
   if (Array.isArray(c.fields)) c.fields = c.fields.filter((f) => f && (f.target || f.source)).map((f) => ({ target: f.target || "", source: f.source || "" }));
   if (c.strategy !== "truncate_load") delete c.confirm_truncate;
+  if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
+  if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
+  if (Array.isArray(c.group_by)) c.group_by = c.group_by.filter(Boolean);
+  if (Array.isArray(c.aggregates)) c.aggregates = c.aggregates.filter((a) => a && (a.name || a.field)).map((a) => dropEmpty(a.function === "count_all" ? { name: a.name, function: a.function } : a));
   return dropEmpty(c);
 }
 
@@ -51,7 +65,11 @@ export function fromSpec(spec) {
     const pos = layout[n.id] || {};
     model.nodes.push({ id: n.id, type: n.type, config: n.config || {}, x: pos.x, y: pos.y });
   }
-  for (const e of edges) model.edges.push({ from: endpointNode(e.from), to: endpointNode(e.to) });
+  for (const e of edges) {
+    const target = model.nodes.find((n) => n.id === endpointNode(e.to));
+    const ports = target ? inPortsOf(target.type) : P1;
+    model.edges.push({ from: endpointNode(e.from), to: endpointNode(e.to), toPort: endpointPort(e.to) || (ports[0] ? ports[0].name : "in") });
+  }
   autoLayout(model, false);
   return model;
 }
@@ -68,13 +86,15 @@ export function toSpec(model) {
     if (!Object.keys(spec.settings).length) delete spec.settings;
   }
   spec.nodes = model.nodes.map((n) => ({ id: n.id, type: n.type, config: cleanConfig(n.type, n.config) }));
-  spec.edges = model.edges.map((e) => ({ from: `${e.from}.out`, to: `${e.to}.in` }));
+  spec.edges = model.edges.map((e) => ({ from: `${e.from}.out`, to: `${e.to}.${e.toPort || "in"}` }));
   spec.layout = Object.fromEntries(model.nodes.map((n) => [n.id, { x: Math.round(n.x), y: Math.round(n.y) }]));
   return spec;
 }
 
 export const getNode = (model, id) => model.nodes.find((n) => n.id === id);
 export const upstreamOf = (model, id) => (model.edges.find((e) => e.to === id) || {}).from || null;
+/** [{port, from}] for every link arriving at the node. */
+export const upstreamsOf = (model, id) => model.edges.filter((e) => e.to === id).map((e) => ({ port: e.toPort, from: e.from }));
 export const downstreamOf = (model, id) => model.edges.filter((e) => e.from === id).map((e) => e.to);
 
 export function newId(model, type) {
@@ -105,22 +125,27 @@ function reaches(model, from, to) {
   return false;
 }
 
-/** Try to link two nodes. Returns {ok:true} or {ok:false, reason}. Mirrors the engine's graph rules. */
-export function connect(model, from, to) {
+/** Try to link two nodes at a named input port (default: the target's first port). Mirrors the engine's graph rules. */
+export function connect(model, from, to, toPort) {
   const a = getNode(model, from), b = getNode(model, to);
   if (!a || !b) return { ok: false, reason: "unknown node" };
   if (from === to) return { ok: false, reason: "a node cannot connect to itself" };
   if (typeInfo(a.type).outputs < 1) return { ok: false, reason: `${typeInfo(a.type).label} has no output` };
-  if (typeInfo(b.type).inputs < 1) return { ok: false, reason: `${typeInfo(b.type).label} has no input` };
-  if (model.edges.some((e) => e.from === from && e.to === to)) return { ok: false, reason: "these nodes are already connected" };
-  if (model.edges.some((e) => e.to === to)) return { ok: false, reason: `${to} already has an input: remove the existing link first` };
+  const ports = inPortsOf(b.type);
+  if (!ports.length) return { ok: false, reason: `${typeInfo(b.type).label} has no input` };
+  const port = toPort || ports[0].name;
+  const def = ports.find((p) => p.name === port);
+  if (!def) return { ok: false, reason: `${typeInfo(b.type).label} has no input called ${port}` };
+  if (model.edges.some((e) => e.from === from && e.to === to && e.toPort === port)) return { ok: false, reason: "these nodes are already connected" };
+  const taken = model.edges.filter((e) => e.to === to && e.toPort === port).length;
+  if (taken >= def.max) return { ok: false, reason: `${to} already has an input${ports.length > 1 ? ` on ${port}` : ""}: remove the existing link first` };
   if (reaches(model, to, from)) return { ok: false, reason: "this link would create a cycle" };
-  model.edges.push({ from, to });
+  model.edges.push({ from, to, toPort: port });
   return { ok: true };
 }
 
-export function removeEdge(model, from, to) {
-  model.edges = model.edges.filter((e) => !(e.from === from && e.to === to));
+export function removeEdge(model, from, to, toPort) {
+  model.edges = model.edges.filter((e) => !(e.from === from && e.to === to && (toPort === undefined || e.toPort === toPort)));
 }
 
 export function removeNode(model, id) {
@@ -175,14 +200,18 @@ export function autoLayout(model, force = false) {
 /** Short text under the node title. */
 export function summary(node) {
   const c = node.config || {};
-  const cut = (s, n = 34) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
+  const cut = (s, n = 26) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
   switch (node.type) {
     case "csv_source": return c.path ? cut(c.path) : "choose a file";
     case "pg_source": return c.object ? cut(c.object) : c.query ? "SQL query" : "choose a table";
     case "filter": return c.condition ? cut(c.condition) : "add a condition";
     case "expression": { const n = (c.outputs || []).filter((o) => o.name).length; return n ? `${n} output field${n > 1 ? "s" : ""}` : "add output fields"; }
-    case "csv_target": return c.path ? `${cut(c.path, 24)} · ${c.strategy || ""}` : "choose a file";
-    case "pg_target": return c.object ? `${cut(c.object, 24)} · ${c.strategy || ""}` : "choose a table";
+    case "joiner": { const k = (c.conditions || []).filter((x) => x.left && x.right).map((x) => `${x.left}=${x.right}`).join(", "); return k ? `${c.join_type || "inner"} on ${cut(k, 16)}` : "add join conditions"; }
+    case "aggregator": { const g = (c.group_by || []).length, n = (c.aggregates || []).filter((a) => a.name).length; return n || g ? `${g ? `group by ${g} · ` : ""}${n} value${n === 1 ? "" : "s"}` : "add aggregates"; }
+    case "sorter": { const k = (c.keys || []).filter((x) => x.field).map((x) => x.field).join(", "); return k ? cut(`by ${k}`) : "add sort keys"; }
+    case "union": return "stacks its inputs";
+    case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
+    case "pg_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
     default: return node.type;
   }
 }

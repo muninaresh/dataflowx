@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sample = (name) => JSON.parse(readFileSync(path.join(here, "..", "..", "samples", name), "utf8"));
 
 test("sample specs survive a round trip unchanged", () => {
-  for (const f of ["customer_load.json", "pg_customer_load.json"]) {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json"]) {
     const spec = sample(f);
     assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec, f);
   }
@@ -114,6 +114,75 @@ test("engine messages are grouped by node", () => {
 
 test("summary text is short and helpful", () => {
   assert.equal(M.summary({ type: "filter", config: {} }), "add a condition");
-  assert.ok(M.summary({ type: "filter", config: { condition: "x".repeat(100) } }).length <= 34);
+  assert.ok(M.summary({ type: "filter", config: { condition: "x".repeat(100) } }).length <= 26);
+  assert.ok(M.summary({ type: "csv_target", config: { path: "out/a_very_long_file_name.csv", strategy: "truncate_load" } }).length <= 34);
   assert.equal(M.summary({ type: "expression", config: { outputs: [{ name: "a" }, { name: "b" }] } }), "2 output fields");
+});
+
+test("links remember which input port they arrive at, and the spec carries it", () => {
+  const m = M.fromSpec(sample("orders_report.json"));
+  assert.deepEqual(m.edges.filter((e) => e.to === "join_customers").map((e) => [e.from, e.toPort]).sort(), [["flt_paid", "left"], ["src_customers", "right"]]);
+  const spec = M.toSpec(m);
+  assert.ok(spec.edges.some((e) => e.from === "src_customers.out" && e.to === "join_customers.right"));
+  assert.deepEqual(M.upstreamsOf(m, "join_customers").map((u) => u.port).sort(), ["left", "right"]);
+  assert.equal(M.renameNode(m, "join_customers", "j").ok, true);
+  assert.ok(m.edges.some((e) => e.to === "j" && e.toPort === "right"));
+});
+
+test("a joiner takes one link per port; a union takes many", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const a = M.addNode(m, "csv_source"), b = M.addNode(m, "csv_source"), c = M.addNode(m, "csv_source");
+  const j = M.addNode(m, "joiner"), u = M.addNode(m, "union");
+  assert.equal(M.connect(m, a.id, j.id, "left").ok, true);
+  assert.match(M.connect(m, b.id, j.id, "left").reason, /already has an input on left/);
+  assert.equal(M.connect(m, b.id, j.id, "right").ok, true);
+  assert.match(M.connect(m, c.id, j.id, "middle").reason, /no input called middle/);
+  assert.match(M.connect(m, a.id, j.id, "left").reason, /already connected/);
+  assert.equal(M.connect(m, c.id, j.id).reason.includes("already has an input"), true);   // default port is the first: left, which is taken
+  for (const n of [a, b, c]) assert.equal(M.connect(m, n.id, u.id).ok, true);
+  assert.match(M.connect(m, a.id, u.id).reason, /already connected/);
+  assert.equal(m.edges.filter((e) => e.to === u.id).length, 3);
+  assert.match(M.connect(m, u.id, a.id).reason, /no input/);                               // sources take no input
+});
+
+test("a link from a joiner's output back into one of its own inputs is a cycle", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const a = M.addNode(m, "csv_source"), j = M.addNode(m, "joiner"), f = M.addNode(m, "filter");
+  M.connect(m, a.id, j.id, "left"); M.connect(m, j.id, f.id);
+  assert.match(M.connect(m, f.id, j.id, "right").reason, /cycle/);
+});
+
+test("removing a link removes only the one at that port", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const a = M.addNode(m, "csv_source"), j = M.addNode(m, "joiner");
+  M.connect(m, a.id, j.id, "left");
+  const b = M.addNode(m, "csv_source"); M.connect(m, b.id, j.id, "right");
+  M.removeEdge(m, a.id, j.id, "left");
+  assert.deepEqual(m.edges.map((e) => [e.from, e.toPort]), [[b.id, "right"]]);
+});
+
+test("cleanConfig drops what the engine would reject for the new nodes", () => {
+  assert.deepEqual(M.cleanConfig("joiner", { join_type: "left", conditions: [{ left: "a", right: "b" }, { left: "", right: "" }], right_prefix: "" }),
+    { join_type: "left", conditions: [{ left: "a", right: "b" }] });
+  assert.deepEqual(M.cleanConfig("aggregator", { group_by: ["x", ""], aggregates: [{ name: "n", function: "count_all", field: "leftover" }, { name: "", function: "sum", field: "" }, { name: "t", function: "sum", field: "v" }] }),
+    { group_by: ["x"], aggregates: [{ name: "n", function: "count_all" }, { name: "t", function: "sum", field: "v" }] });
+  assert.deepEqual(M.cleanConfig("sorter", { keys: [{ field: "a", order: "desc", nulls: "first" }, { field: "", order: "asc", nulls: "last" }] }),
+    { keys: [{ field: "a", order: "desc", nulls: "first" }] });
+  assert.deepEqual(M.cleanConfig("union", {}), {});
+});
+
+test("summaries for the new nodes", () => {
+  assert.equal(M.summary({ type: "joiner", config: {} }), "add join conditions");
+  assert.match(M.summary({ type: "joiner", config: { join_type: "left", conditions: [{ left: "ID", right: "CUST" }] } }), /^left on ID=CUST/);
+  assert.equal(M.summary({ type: "aggregator", config: { group_by: ["a"], aggregates: [{ name: "x" }, { name: "y" }] } }), "group by 1 · 2 values");
+  assert.equal(M.summary({ type: "sorter", config: { keys: [{ field: "TOTAL" }] } }), "by TOTAL");
+  assert.equal(M.summary({ type: "union", config: {} }), "stacks its inputs");
+  assert.ok(M.summary({ type: "joiner", config: { conditions: [{ left: "VERY_LONG_LEFT_FIELD", right: "VERY_LONG_RIGHT_FIELD" }] } }).length <= 34);
+});
+
+test("every node type has input ports that match the engine", () => {
+  assert.deepEqual(M.inPortsOf("joiner").map((p) => p.name), ["left", "right"]);
+  assert.deepEqual(M.inPortsOf("csv_source"), []);
+  assert.equal(M.inPortsOf("union")[0].max > 2, true);
+  for (const t of ["filter", "expression", "aggregator", "sorter", "csv_target", "pg_target"]) assert.deepEqual(M.inPortsOf(t).map((p) => p.name), ["in"]);
 });

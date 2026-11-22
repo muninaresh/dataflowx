@@ -43,16 +43,17 @@ function jsonEditor(node, touch) {
 export function nodeForm(node, ctx) {
   const c = node.config;
   const t = ctx.touch;
+  const up = ctx.upstream || {};
   const lists = [
     h("datalist", { id: "dl-conns" }, (ctx.connections || []).map((n) => h("option", { value: n }))),
-    h("datalist", { id: "dl-fields" }, (ctx.upstreamFields || []).map((n) => h("option", { value: n }))),
+    ...["in", "left", "right"].map((port) => h("datalist", { id: `dl-fields-${port}` }, (up[port] || []).map((n) => h("option", { value: n })))),
   ];
   const connection = () => field("Connection", textInput(c.connection, (v) => { c.connection = v; t(); }, { list: "dl-conns", placeholder: "connection name" }),
     "Created on the Connections page.");
   const fieldMap = () => {
     if (!Array.isArray(c.fields)) c.fields = [];
     return field("Column mapping", rowsEditor({
-      rows: c.fields, columns: [{ key: "target", placeholder: "target column" }, { key: "source", placeholder: "from field", list: "dl-fields" }],
+      rows: c.fields, columns: [{ key: "target", placeholder: "target column" }, { key: "source", placeholder: "from field", list: "dl-fields-in" }],
       onChange: t, addLabel: "+ add column", blank: () => ({ target: "", source: "" }),
     }), "Leave empty to load every upstream field under its own name.");
   };
@@ -101,6 +102,46 @@ export function nodeForm(node, ctx) {
       }), "Later fields can use earlier ones.")];
       break;
     }
+    case "joiner": {
+      if (!Array.isArray(c.conditions)) c.conditions = [];
+      body = [
+        field("Join type", selectInput(c.join_type || "inner", [["inner", "Inner: only rows that match"], ["left", "Left: every left row, matched or not"], ["right", "Right: every right row, matched or not"], ["full", "Full: every row from both"]], (v) => { c.join_type = v; t(); })),
+        field("Match rows where", rowsEditor({
+          rows: c.conditions, columns: [{ key: "left", placeholder: "left field", list: "dl-fields-left" }, { key: "right", placeholder: "equals right field", list: "dl-fields-right" }],
+          onChange: t, addLabel: "+ add condition", blank: () => ({ left: "", right: "" }),
+        }), "All conditions must match. A NULL never matches anything. The right input is held in memory, so put the smaller input on the right."),
+        field("Prefix for right fields whose name is already used", textInput(c.right_prefix ?? "right_", (v) => { c.right_prefix = v; t(); }), "Only colliding names are renamed, for example right_CUSTOMER_ID."),
+      ];
+      break;
+    }
+    case "aggregator": {
+      if (!Array.isArray(c.group_by)) c.group_by = [];
+      if (!Array.isArray(c.aggregates)) c.aggregates = [];
+      body = [
+        field("Group by", rowsEditor({
+          rows: c.group_by.map((f) => ({ field: f })), columns: [{ key: "field", placeholder: "field", list: "dl-fields-in" }],
+          onChange: (rows) => { c.group_by = rows.map((r) => r.field).filter(Boolean); t(); }, addLabel: "+ add field", blank: () => ({ field: "" }),
+        }), "Leave empty for one total over all rows."),
+        field("Calculate", rowsEditor({
+          rows: c.aggregates, columns: [{ key: "name", placeholder: "result name" },
+            { key: "function", options: [["sum", "sum"], ["count", "count (not empty)"], ["count_all", "count rows"], ["min", "smallest"], ["max", "largest"], ["avg", "average"]] },
+            { key: "field", placeholder: "of field", list: "dl-fields-in" }],
+          onChange: t, addLabel: "+ add calculation", blank: () => ({ name: "", function: "sum", field: "" }),
+        }), "Empty values are ignored; counting rows needs no field."),
+      ];
+      break;
+    }
+    case "sorter": {
+      if (!Array.isArray(c.keys)) c.keys = [];
+      body = [field("Sort by", rowsEditor({
+        rows: c.keys, columns: [{ key: "field", placeholder: "field", list: "dl-fields-in" }, { key: "order", options: [["asc", "ascending"], ["desc", "descending"]] }, { key: "nulls", options: [["last", "empty last"], ["first", "empty first"]] }],
+        onChange: t, addLabel: "+ add sort field", blank: () => ({ field: "", order: "asc", nulls: "last" }),
+      }), "Sorting holds every row in memory. Rows with equal keys keep their order.")];
+      break;
+    }
+    case "union":
+      body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's left dot.")];
+      break;
     case "csv_target":
       body = [
         field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "out/result.csv" })),

@@ -1,0 +1,174 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_orders_report",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/orders_report_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_orders",
+      "type": "csv_source",
+      "config": {
+        "path": "orders.csv",
+        "schema": {
+          "ORDER_ID": "integer",
+          "CUSTOMER_ID": "integer",
+          "AMOUNT": "decimal"
+        }
+      }
+    },
+    {
+      "id": "flt_paid",
+      "type": "filter",
+      "config": {
+        "condition": "STATUS = 'PAID'"
+      }
+    },
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer",
+          "BALANCE": "decimal",
+          "SIGNUP_DATE": "date"
+        }
+      }
+    },
+    {
+      "id": "join_customers",
+      "type": "joiner",
+      "config": {
+        "join_type": "inner",
+        "conditions": [
+          {
+            "left": "CUSTOMER_ID",
+            "right": "CUSTOMER_ID"
+          }
+        ],
+        "right_prefix": "cust_"
+      }
+    },
+    {
+      "id": "exp_name",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "CUSTOMER",
+            "expr": "UPPER(TRIM(CUSTOMER_NAME))",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg_totals",
+      "type": "aggregator",
+      "config": {
+        "group_by": [
+          "CUSTOMER"
+        ],
+        "aggregates": [
+          {
+            "name": "TOTAL_PAID",
+            "function": "sum",
+            "field": "AMOUNT"
+          },
+          {
+            "name": "ORDERS",
+            "function": "count_all"
+          }
+        ]
+      }
+    },
+    {
+      "id": "srt_totals",
+      "type": "sorter",
+      "config": {
+        "keys": [
+          {
+            "field": "TOTAL_PAID",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_totals",
+      "type": "csv_target",
+      "config": {
+        "path": "out/customer_totals.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_orders.out",
+      "to": "flt_paid.in"
+    },
+    {
+      "from": "flt_paid.out",
+      "to": "join_customers.left"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "join_customers.right"
+    },
+    {
+      "from": "join_customers.out",
+      "to": "exp_name.in"
+    },
+    {
+      "from": "exp_name.out",
+      "to": "agg_totals.in"
+    },
+    {
+      "from": "agg_totals.out",
+      "to": "srt_totals.in"
+    },
+    {
+      "from": "srt_totals.out",
+      "to": "tgt_totals.in"
+    }
+  ],
+  "layout": {
+    "src_orders": {
+      "x": 60,
+      "y": 40
+    },
+    "flt_paid": {
+      "x": 320,
+      "y": 40
+    },
+    "src_customers": {
+      "x": 60,
+      "y": 220
+    },
+    "join_customers": {
+      "x": 580,
+      "y": 120
+    },
+    "exp_name": {
+      "x": 840,
+      "y": 120
+    },
+    "agg_totals": {
+      "x": 1100,
+      "y": 120
+    },
+    "srt_totals": {
+      "x": 1360,
+      "y": 120
+    },
+    "tgt_totals": {
+      "x": 1620,
+      "y": 120
+    }
+  }
+}

@@ -10,7 +10,9 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 | Migrations 001 to 004, auth, projects, connections API, PostgreSQL operators on a real database | **Verified** on your machine |
 | `005_mappings.sql` and the mappings API (revisions, validate, publish, run, history) | Written; verify with `tests/api_smoke_mappings.py` |
 | `006_mapping_folders.sql`: mappings inside folders; project mapping counts; project-level run history | Verified in a real browser (Explore, project areas, folders) |
-| `007_sessions.sql` and the sessions API: pinned version, parameter values, error overrides, run, history | Written; verify with `tests/api_smoke_sessions.py` |
+| `007_sessions.sql` and the sessions API: pinned version, parameter values, error overrides, run, history | Verified in a real browser |
+| Engine: Joiner (inner, left, right, full), Aggregator, Sorter, Union; branching; pull-based execution | Built; 77 Python tests (a deliberate-breakage check confirmed the tests catch regressions). Needs a real-browser look |
+| Designer: new nodes, named input ports (left/right), forms, orders sample | Written; 65 JavaScript tests against a simulated browser. **Not yet seen in a real browser** |
 | Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
@@ -33,14 +35,29 @@ The UI is plain JavaScript in `frontend/`; editing files there takes effect on b
 To try PostgreSQL: run `./db/setup_demo.sh`, add a connection (Connections > New: name `demo_pg`, host `postgres`, port 5432,
 database `dfx_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
 
+## Transformations
+
+| Node | What it does | Memory |
+|---|---|---|
+| Filter, Expression | per-row work | streams, nothing held |
+| Joiner | inner, left, right or full join on one or more equal fields; NULL keys never match; text never matches a number | holds the RIGHT input in memory: put the smaller input on the right |
+| Aggregator | group by fields; sum, count, count rows, smallest, largest, average; empty values are ignored; NULL is its own group | one small state per group |
+| Sorter | several keys, ascending or descending, empty values first or last; equal keys keep their order | holds every row |
+| Union | stacks two or more inputs with the same field names (order may differ) | streams |
+
+A node feeding several branches is buffered while one branch waits (for example a sort). Each of these steps
+stops with a clear message when it would hold more than `settings.max_buffered_rows` rows (default 5,000,000).
+Set it in the mapping's settings. Run results show the rows in and out of every node, plus join, group and sort details.
+Try the sample: create a mapping from "Sample: orders report with join, aggregate and sort".
+
 ## Verify the latest update (Docker running)
 
-    docker compose up -d postgres
-    ./db/run_db_tests.sh                    # expect PASS up to 17g and ALL FOUNDATION CHECKS DONE
-    ./db/migrate.sh                         # applies migration 007
+No database changes this time; the backend image contains the engine, so rebuild it:
+
     docker compose up -d --build backend
-    python3 tests/api_smoke_sessions.py     # expect ALL SESSION CHECKS PASSED
-    python3 tests/api_smoke_explore.py      # earlier checks still pass
+    python3 tests/api_smoke_transforms.py    # expect ALL TRANSFORM CHECKS PASSED
+    python3 tests/api_smoke_sessions.py      # earlier checks still pass
+    python3 tests/api_smoke_explore.py
     python3 tests/api_smoke_mappings.py
     python3 tests/api_smoke.py
 
