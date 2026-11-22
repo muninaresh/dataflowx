@@ -17,6 +17,24 @@ console.log(JSON.stringify(M.toSpec(m)));
 """
 
 
+BUILD_JOIN = r"""
+import * as M from './frontend/js/model.js';
+const m = { base: { spec_version: '1.0' }, nodes: [], edges: [] };
+const o = M.addNode(m, 'csv_source', 60, 40), c = M.addNode(m, 'csv_source', 60, 220), j = M.addNode(m, 'joiner'), a = M.addNode(m, 'aggregator'), s = M.addNode(m, 'sorter'), t = M.addNode(m, 'csv_target');
+o.config = { path: 'orders.csv', schema: { ORDER_ID: 'integer', CUSTOMER_ID: 'integer', AMOUNT: 'decimal' } };
+c.config = { path: 'customers.csv', schema: { CUSTOMER_ID: 'integer', BALANCE: 'decimal', SIGNUP_DATE: 'date' } };
+j.config = { join_type: 'inner', conditions: [{ left: 'CUSTOMER_ID', right: 'CUSTOMER_ID' }, { left: '', right: '' }], right_prefix: 'cust_' };
+a.config = { group_by: ['CUSTOMER_NAME', ''], aggregates: [{ name: 'TOTAL', function: 'sum', field: 'AMOUNT' }, { name: 'N', function: 'count_all', field: 'ignored' }, { name: '', function: 'sum', field: '' }] };
+s.config = { keys: [{ field: 'TOTAL', order: 'desc', nulls: 'last' }, { field: '', order: 'asc', nulls: 'last' }] };
+t.config = { path: 'out/canvas_join.csv', strategy: 'truncate_load', confirm_truncate: true };
+const steps = [[o, j, 'left'], [c, j, 'right'], [j, a], [a, s], [s, t]];
+for (const [x, y, port] of steps) { const r = M.connect(m, x.id, y.id, port); if (!r.ok) throw new Error(r.reason); }
+const refused = M.connect(m, o.id, j.id, 'right');          // right already has a link
+if (refused.ok) throw new Error('second link on the same port was accepted');
+console.log(JSON.stringify(M.toSpec(m)));
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CanvasModelWithEngine(unittest.TestCase):
     def test_spec_built_on_the_canvas_runs_in_the_engine(self):
@@ -32,6 +50,23 @@ class CanvasModelWithEngine(unittest.TestCase):
         lines = (tmp / "out" / "canvas_output.csv").read_text().splitlines()
         self.assertEqual(lines[0], "ID,NAME,TIER")
         self.assertEqual(lines[1], "1,ALICE RAO,GOLD")
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_join_aggregate_sort_built_on_the_canvas_runs_in_the_engine(self):
+        from engine.runner import run_spec
+        out = subprocess.run(["node", "--input-type=module", "-e", BUILD_JOIN], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        spec = json.loads(out)
+        self.assertIn({"from": "src_2.out", "to": "join_1.right"}, spec["edges"])        # ports survive into the spec
+        tmp = Path(tempfile.mkdtemp())
+        for f in ("customers.csv", "orders.csv"):
+            shutil.copy(ROOT / "samples" / f, tmp / f)
+        res = run_spec(spec, None, str(tmp))
+        self.assertEqual(res["status"], "succeeded_with_warnings", res)
+        lines = (tmp / "out" / "canvas_join.csv").read_text().splitlines()
+        self.assertEqual(lines[0], "CUSTOMER_NAME,TOTAL,N")
+        self.assertEqual(lines[1], "gita menon,980.00,1")
+        self.assertEqual(lines[2], "alice rao,349.50,2")
+        self.assertTrue(res["balanced"], res["nodes"])
         shutil.rmtree(tmp, ignore_errors=True)
 
 

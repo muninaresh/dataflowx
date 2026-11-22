@@ -7,6 +7,7 @@ import { installDom, byAttr, find, findAll, allByClass, text, El } from "./dom_s
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sampleSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "customer_load.json"), "utf8"));
+const ordersSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "orders_report.json"), "utf8"));
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const until = async (fn, label) => { for (let i = 0; i < 50; i++) { if (fn()) return; await flush(); } throw new Error(`timed out waiting for: ${label}`); };
 
@@ -318,7 +319,7 @@ test("designer: valid mapping shows fields and offers them in the column mapping
   assert.match(text(root()), /valid/);
   const tgt = nodes().find((n) => n.attrs["data-node"] === "tgt_customers");
   byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: tgt, clientX: 5, clientY: 5 });
-  const list = find(root(), (e) => e.tagName === "datalist" && e.attrs.id === "dl-fields");
+  const list = find(root(), (e) => e.tagName === "datalist" && e.attrs.id === "dl-fields-in");
   assert.deepEqual(list.children.map((o) => o.value), ["CUSTOMER_ID", "NAME_UPPER"]);
   assert.match(text(root()), /Fields leaving this node/);
 });
@@ -532,4 +533,101 @@ test("run history shows which session started a run, and run detail names it", a
   assert.match(text(find(root(), (e) => e.tagName === "tr" && text(e).includes("Active customers"))), /Nightly load/);
   dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail");
   assert.match(text(root()), /session Nightly load/);
+});
+
+const portsOf = (nodeEl) => findAll(nodeEl, (e) => e.classList.contains("port-in")).map((p) => p.attrs["data-port"]);
+
+test("palette offers Joiner, Aggregator, Sorter and Union; a joiner shows two named input ports", async () => {
+  await openDesigner();
+  for (const t of ["joiner", "aggregator", "sorter", "union"]) assert.ok(find(root(), (e) => e.attrs["data-add"] === t), t);
+  click(find(root(), (e) => e.attrs["data-add"] === "joiner"));
+  const j = nodes().find((n) => n.attrs["data-node"] === "join_1");
+  assert.deepEqual(portsOf(j), ["left", "right"]);
+  assert.equal(findAll(j, (e) => e.classList.contains("plabel")).map(text).join(), "left,right");
+  assert.deepEqual(portsOf(nodes().find((n) => n.attrs["data-node"] === "flt_active")), ["in"]);
+  assert.equal(findAll(nodes().find((n) => n.attrs["data-node"] === "flt_active"), (e) => e.classList.contains("plabel")).length, 0);
+});
+
+test("dragging a link onto a joiner's right port saves it as join.right; a second link there is refused", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "joiner"));
+  const svg = byAttr(root(), "class", "canvas");
+  const joinEl = () => nodes().find((n) => n.attrs["data-node"] === "join_1");
+  const dragTo = (fromNode, port) => {
+    const out = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === fromNode)[0];
+    const target = findAll(joinEl(), (e) => e.classList.contains("port-in") && e.attrs["data-port"] === port)[0];
+    document.elementFromPoint = () => target;
+    svg.dispatch("pointerdown", { target: out, clientX: 0, clientY: 0 });
+    dom.win.dispatch("pointerup", { clientX: 10, clientY: 10 });
+  };
+  dragTo("exp_derive", "right");
+  assert.equal(allByClass(root(), "edge").length, 4);
+  dragTo("src_customers", "right");                                            // right is taken now
+  assert.equal(allByClass(root(), "edge").length, 4);
+  assert.match(text(document.getElementById("toasts")), /already has an input on right/);
+  await act("save");
+  const spec = calls.find((c) => c.method === "PUT").body.spec;
+  assert.ok(spec.edges.some((e) => e.from === "exp_derive.out" && e.to === "join_1.right"));
+});
+
+test("each new node type gets a working form", async () => {
+  await openDesigner();
+  const expect = { joiner: /Match rows where/, aggregator: /Calculate/, sorter: /Sort by/, union: /Stacks the rows/ };
+  for (const [type, pattern] of Object.entries(expect)) {
+    click(find(root(), (e) => e.attrs["data-add"] === type));
+    assert.match(text(root()), pattern, type);
+    for (const sel of findAll(root(), (e) => e.tagName === "select")) { const first = sel.childNodes[0]; if (first) { sel.value = first.value ?? first.attrs.value; sel.dispatch("change"); } }
+    for (const add of findAll(root(), (e) => e.tagName === "button" && e.classList.contains("add"))) click(add);
+  }
+  await act("save");
+  const spec = calls.find((c) => c.method === "PUT").body.spec;
+  const kinds = spec.nodes.map((n) => n.type);
+  for (const t of Object.keys(expect)) assert.ok(kinds.includes(t));
+  assert.equal(spec.nodes.find((n) => n.type === "union").config && Object.keys(spec.nodes.find((n) => n.type === "union").config).length, 0);
+});
+
+test("join form suggests each side's own field names after validation", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Orders report", revision: 1, spec: ordersSpec, versions: [] };
+  overrides["POST /mappings/m1/validate"] = { revision: 1, valid: true, errors: [], fields: {
+    src_orders: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], src_customers: ["CUSTOMER_ID", "CUSTOMER_NAME", "BALANCE"] } };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 8, "orders report drawn");
+  assert.equal(allByClass(root(), "edge").length, 7);
+  await act("validate");
+  const join = nodes().find((n) => n.attrs["data-node"] === "join_customers");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: join, clientX: 5, clientY: 5 });
+  const opts = (port) => find(root(), (e) => e.tagName === "datalist" && e.attrs.id === `dl-fields-${port}`).children.map((o) => o.value);
+  assert.deepEqual(opts("left"), ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"]);
+  assert.deepEqual(opts("right"), ["CUSTOMER_ID", "CUSTOMER_NAME", "BALANCE"]);
+  assert.match(text(root()), /Join type/);
+});
+
+test("selecting a link into a port shows the port; deleting removes only that link", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Orders report", revision: 1, spec: ordersSpec, versions: [] };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 8, "drawn");
+  const hit = find(root(), (e) => e.classList.contains("edge-hit") && e.attrs["data-from"] === "src_customers");
+  assert.equal(hit.attrs["data-port"], "right");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: hit, clientX: 1, clientY: 1 });
+  assert.match(text(root()), /Link: src_customers → join_customers \(right\)/);
+  click(byAttr(root(), "data-action", "delete"));
+  assert.equal(allByClass(root(), "edge").length, 6);
+  assert.ok(find(root(), (e) => e.classList.contains("edge-hit") && e.attrs["data-to"] === "join_customers" && e.attrs["data-port"] === "left"));
+});
+
+test("the orders sample is offered when creating a mapping", async () => {
+  await setup("#/project/p1/mappings");
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "mapping"));
+  const sel = findAll(root(), (e) => e.tagName === "select").pop();
+  assert.ok(sel.children.some((o) => /orders report with join, aggregate and sort/.test(text(o))));
+  sel.value = "orders_sample"; sel.dispatch("change");
+  const name = findAll(allByClass(root(), "newpanel")[0], (e) => e.tagName === "input")[0]; name.value = "Report"; name.dispatch("input");
+  click(byAttr(root(), "data-action", "create-mapping"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/projects/p1/mappings"), "created");
+  const spec = calls.find((c) => c.method === "POST" && c.path === "/projects/p1/mappings").body.spec;
+  assert.equal(spec.nodes.length, 8);
+  assert.ok(spec.edges.some((e) => e.to === "join_customers.right"));
 });

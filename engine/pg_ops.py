@@ -15,6 +15,8 @@ STRATEGIES = ("append", "truncate_load", "upsert")
 class PgSource(Op):
     kind = "pg_source"
     max_inputs = 0
+    input_ports = {}
+    shape = "source"
 
     def out_fields(self, in_fields):
         cfg = get_connection(self.ctx, self.id, self.config.get("connection"), "postgres")

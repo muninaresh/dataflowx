@@ -1,16 +1,21 @@
-"""Executes a validated plan batch by batch and reports statistics.
+"""Executes a validated plan and reports statistics.
 
-Guarantees implemented here (design document, sections 9.5, 9.6):
-  * Validation happens before anything is touched; an invalid mapping never partially runs.
-  * Every row is accounted for at every node: in = out + rejected + filtered (+ written).
-  * Targets are written to temporary files and committed only if the whole run succeeds.
-  * The result reports each target's outcome separately.
-  * Layout information in the spec is ignored by the engine.
+Execution is pull-based: every node is a stream of row batches that reads from its upstream streams, and the
+targets are driven round-robin, one batch at a time. This is what lets a Joiner read its right input completely
+before streaming its left input, and a Sorter or Aggregator see every row before emitting, without a scheduler.
+
+Guarantees (design document 9.5, 9.6):
+  * validation happens before anything is touched; an invalid mapping never partially runs
+  * every row is accounted for at every node (each operator states its own rule: Operator.balanced)
+  * targets are written to temporary files / one transaction and committed only if the whole run succeeds
+  * a node feeding several consumers is buffered in memory up to settings.max_buffered_rows, then the run stops
+  * layout information in the spec is ignored by the engine
 """
 import csv
 import json
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 
 from .ops import SpecError, resolve_path
@@ -23,6 +28,40 @@ class RunFailed(Exception):
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Fanout:
+    """Lets several consumers read one stream. Batches wait in each consumer's queue until it takes them."""
+
+    def __init__(self, source, consumers, limit, node_id):
+        self.source, self.limit, self.node_id, self.done = source, limit, node_id, False
+        self.queues = [deque() for _ in range(consumers)]
+        self.counts = [0] * consumers
+
+    def view(self, i):
+        q = self.queues[i]
+        while True:
+            if q:
+                batch = q.popleft()
+                self.counts[i] -= len(batch)
+                yield batch
+                continue
+            if self.done:
+                return
+            try:
+                batch = next(self.source)
+            except StopIteration:
+                self.done = True
+                return
+            for j, other in enumerate(self.queues):
+                other.append(batch)
+                self.counts[j] += len(batch)
+            if max(self.counts) > self.limit:
+                raise RunFailed(f"[{self.node_id}] feeds several branches and one branch is waiting for more than {self.limit} rows "
+                                f"(for example a sort or aggregate on one branch). Split the mapping, or raise settings.max_buffered_rows")
+
+    def views(self):
+        return [self.view(i) for i in range(len(self.queues))]
 
 
 def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None):
@@ -38,8 +77,9 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
     result["phase"] = "execution"
     settings = plan.settings
     policy, max_errors = settings.get("error_policy", "reject"), settings.get("max_errors")
-    stats = {nid: {"type": plan.ops[nid].kind, "rows_in": 0, "rows_out": 0, "rejected": 0, "filtered": 0, "written": 0}
-             for nid in plan.ops}
+    limit = next(iter(plan.ops.values())).ctx["limit_rows"]
+    stats = {nid: {"type": op.kind, "rows_in": 0, "rows_out": 0, "rejected": 0, "filtered": 0, "written": 0}
+             for nid, op in plan.ops.items()}
     sample, total_rejected = [], 0
     reject_fh = reject_writer = None
     if settings.get("rejects_path"):
@@ -62,34 +102,107 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         if max_errors is not None and total_rejected > max_errors:
             raise RunFailed(f"Error threshold exceeded: {total_rejected} rejected rows (max_errors={max_errors})")
 
-    def push(nid, rows):
-        res = plan.ops[nid].process(rows)
+    def account(nid, rows_in, res):
         st = stats[nid]
-        st["rows_in"] += len(rows)
+        st["rows_in"] += rows_in
         st["rows_out"] += len(res.rows)
         st["filtered"] += res.filtered
         st["rejected"] += len(res.rejected)
         st["written"] += res.written
         record_rejects(nid, res.rejected)
-        if res.rows:
-            for child in plan.children[nid]:
-                push(child, res.rows)
+
+    # ---- how each kind of node turns its inputs into an output stream
+    def stream_source(nid, op):
+        for batch in op.read_batches(batch_size):
+            st = stats[nid]
+            st["rows_in"] += batch.rows_in
+            st["rows_out"] += len(batch.rows)
+            st["rejected"] += len(batch.rejected)
+            record_rejects(nid, batch.rejected)
+            if batch.rows:
+                yield batch.rows
+
+    def stream_unary(nid, op, inp):
+        for rows in inp:
+            res = op.process(rows)
+            account(nid, len(rows), res)
+            if res.rows:
+                yield res.rows
+
+    def stream_target(nid, op, inp):
+        for rows in inp:
+            account(nid, len(rows), op.process(rows))
+            yield None  # one step per batch, so targets can be driven round-robin
+
+    def stream_union(nid, op, inps):
+        for inp in inps:
+            yield from stream_unary(nid, op, inp)
+
+    def stream_blocking(nid, op, inp):
+        for rows in inp:
+            account(nid, len(rows), op.consume(rows))
+        for out in op.finish(batch_size):
+            stats[nid]["rows_out"] += len(out)
+            yield out
+
+    def stream_join(nid, op, left, right):
+        for rows in right:
+            stats[nid]["rows_in"] += len(rows)
+            op.consume_right(rows)
+        for rows in left:
+            res = op.process_left(rows)
+            account(nid, len(rows), res)
+            if res.rows:
+                yield res.rows
+        for out in op.finish(batch_size):
+            stats[nid]["rows_out"] += len(out)
+            yield out
+
+    all_iters, views, sinks = [], {}, []
+
+    def take(parent):
+        return views[parent].pop(0)
+
+    def build_streams():
+        for nid in plan.order:
+            op, ins = plan.ops[nid], plan.inputs[nid]
+            if op.shape == "source":
+                it = stream_source(nid, op)
+            elif op.is_target:
+                it = stream_target(nid, op, take(ins["in"][0]))
+            elif op.shape == "union":
+                it = stream_union(nid, op, [take(p) for p in ins["in"]])
+            elif op.shape == "blocking":
+                it = stream_blocking(nid, op, take(ins["in"][0]))
+            elif op.shape == "join":
+                it = stream_join(nid, op, take(ins["left"][0]), take(ins["right"][0]))
+            else:
+                it = stream_unary(nid, op, take(ins["in"][0]))
+            all_iters.append(it)
+            n = len(plan.children[nid])
+            if op.is_target:
+                sinks.append(it)
+            elif n > 1:
+                fan = Fanout(it, n, limit, nid)
+                vs = fan.views()
+                all_iters.extend(vs)
+                views[nid] = vs
+            else:
+                views[nid] = [it]
 
     started_targets = []
     try:
         for tid in plan.targets:
             plan.ops[tid].begin()
             started_targets.append(tid)
-        for sid in plan.sources:
-            for batch in plan.ops[sid].read_batches(batch_size):
-                st = stats[sid]
-                st["rows_in"] += batch.rows_in
-                st["rows_out"] += len(batch.rows)
-                st["rejected"] += len(batch.rejected)
-                record_rejects(sid, batch.rejected)
-                if batch.rows:
-                    for child in plan.children[sid]:
-                        push(child, batch.rows)
+        build_streams()
+        alive = list(sinks)
+        while alive:                                    # drive every target one batch at a time
+            for it in list(alive):
+                try:
+                    next(it)
+                except StopIteration:
+                    alive.remove(it)
         outcomes = {}
         for tid in plan.targets:
             plan.ops[tid].commit()
@@ -103,12 +216,21 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
             outcomes[tid] = {"status": "rolled_back", "rows_written": 0}
         status, error = "failed", f"{type(exc).__name__}: {exc}"
     finally:
+        for it in all_iters:                            # release files and database connections of unfinished streams
+            try:
+                it.close()
+            except Exception:
+                pass
         if reject_fh:
             reject_fh.close()
 
-    for st in stats.values():
-        st["balanced"] = st["rows_in"] == st["rows_out"] + st["rejected"] + st["filtered"] + st["written"]
-    result.update(status=status, error=error, nodes=stats, targets=outcomes,
+    for nid, st in stats.items():
+        op = plan.ops[nid]
+        details = getattr(op, "details", None)
+        if details:
+            st["details"] = dict(details)
+        st["balanced"] = bool(op.balanced(st))
+    result.update(status=status, error=error, nodes=stats, node_order=list(plan.order), targets=outcomes,
                   rejected_total=total_rejected, rejects_sample=sample,
                   balanced=all(s["balanced"] for s in stats.values()),
                   finished_at=_now(), duration_ms=int((time.time() - t0) * 1000))

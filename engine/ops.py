@@ -106,10 +106,21 @@ def _coerce(value, typ):
     raise ex.EvalError(f"unknown type {typ}")
 
 
+class ResourceLimit(Exception):
+    """A step would need more memory than the configured limit (settings.max_buffered_rows)."""
+
+
 class Op:
     kind = ""
-    max_inputs = 1  # sources use 0
+    max_inputs = 1  # kept for older code; the graph uses input_ports
+    input_ports = {"in": 1}  # port name -> maximum number of links; sources have none
+    multi_input = False      # True: out_fields receives {port: [fields of each link]}
+    shape = "unary"          # how the runner drives it: source, unary, union, blocking, join
     is_target = False
+
+    def balanced(self, st):
+        """Every row is accounted for: in = out + rejected + filtered (+ written for targets)."""
+        return st["rows_in"] == st["rows_out"] + st["rejected"] + st["filtered"] + st["written"]
 
     def __init__(self, node_id, config, ctx):
         self.id, self.config, self.ctx = node_id, config or {}, ctx
@@ -127,6 +138,8 @@ class Op:
 class CsvSource(Op):
     kind = "csv_source"
     max_inputs = 0
+    input_ports = {}
+    shape = "source"
 
     def _path(self):
         if "path" not in self.config:
