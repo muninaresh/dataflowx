@@ -436,3 +436,45 @@ FUNCTIONS = {
     "NULLIF": (2, 2, True, _nullif),
     "ISNULL": (1, 1, True, lambda args, row, params: evaluate(args[0], row, params) is None),
 }
+
+
+# Shown in the designer's function list. A test makes sure every function in FUNCTIONS is documented here.
+FUNCTION_DOCS = {
+    "UPPER": ("String", "UPPER(text)", "Converts text to capital letters.", "UPPER('abc') = 'ABC'"),
+    "LOWER": ("String", "LOWER(text)", "Converts text to small letters.", "LOWER('ABC') = 'abc'"),
+    "TRIM": ("String", "TRIM(text)", "Removes spaces from both ends.", "TRIM('  hi ') = 'hi'"),
+    "LENGTH": ("String", "LENGTH(text)", "Number of characters.", "LENGTH('abc') = 3"),
+    "SUBSTR": ("String", "SUBSTR(text, start [, length])", "Part of the text; the first character is position 1.", "SUBSTR('abcdef', 2, 3) = 'bcd'"),
+    "CONCAT": ("String", "CONCAT(a, b [, ...])", "Joins values into one text. Any empty value makes the result empty; the || operator does the same.", "CONCAT(FIRST, ' ', LAST)"),
+    "REPLACE": ("String", "REPLACE(text, find, replacement)", "Replaces every occurrence of one text with another.", "REPLACE('a-b', '-', '/') = 'a/b'"),
+    "LPAD": ("String", "LPAD(text, length [, pad])", "Pads on the left up to a length (or cuts to that length).", "LPAD('7', 3, '0') = '007'"),
+    "ABS": ("Number", "ABS(number)", "Absolute value.", "ABS(-5) = 5"),
+    "MOD": ("Number", "MOD(a, b)", "Remainder of a divided by b.", "MOD(10, 3) = 1"),
+    "ROUND": ("Number", "ROUND(number [, decimals])", "Rounds half up; with no decimals the result is a whole number.", "ROUND(2.675, 2) = 2.68"),
+    "TO_INTEGER": ("Conversion", "TO_INTEGER(value)", "Converts text or a number to a whole number (decimals are cut off).", "TO_INTEGER('42') = 42"),
+    "TO_DECIMAL": ("Conversion", "TO_DECIMAL(value)", "Converts text or a number to an exact decimal.", "TO_DECIMAL('1.50')"),
+    "TO_CHAR": ("Conversion", "TO_CHAR(value)", "Converts any value to text.", "TO_CHAR(42) = '42'"),
+    "TO_DATE": ("Date and time", "TO_DATE(value)", "Converts text such as 2024-03-31 (or a timestamp) to a date.", "TO_DATE('2024-03-31')"),
+    "ADD_DAYS": ("Date and time", "ADD_DAYS(date, days)", "Adds days to a date (use a negative number to go back).", "ADD_DAYS('2024-01-30', 3) = 2024-02-02"),
+    "IIF": ("Conditional", "IIF(condition, if_true, if_false)", "Chooses between two values. Only the chosen branch is calculated.", "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')"),
+    "COALESCE": ("Empty values", "COALESCE(a, b [, ...])", "The first value that is not empty.", "COALESCE(PHONE, MOBILE, 'none')"),
+    "NULLIF": ("Empty values", "NULLIF(a, b)", "Empty when a equals b, otherwise a.", "NULLIF(STATUS, 'N/A')"),
+    "ISNULL": ("Empty values", "ISNULL(value)", "True when the value is empty.", "ISNULL(PHONE)"),
+}
+
+OPERATOR_DOCS = [
+    ("Arithmetic", "+  -  *  /", "Numbers. Division gives an exact decimal."),
+    ("Text", "||", "Joins text: FIRST || ' ' || LAST"),
+    ("Compare", "=  <>  <  <=  >  >=", "An empty value compared with anything is unknown, which counts as not true."),
+    ("Logic", "AND  OR  NOT", "Combine conditions."),
+    ("Empty", "IS NULL  IS NOT NULL", "Test for an empty value: PHONE IS NULL"),
+    ("Syntax", "'text'  $parameter", "Text goes in single quotes (write '' for a quote inside). $name reads a mapping parameter."),
+]
+
+CATEGORY_ORDER = ["String", "Number", "Date and time", "Conversion", "Conditional", "Empty values"]
+
+
+def describe_functions():
+    """[{name, category, signature, description, example}] in a friendly order, for the designer."""
+    rows = [{"name": n, "category": d[0], "signature": d[1], "description": d[2], "example": d[3]} for n, d in FUNCTION_DOCS.items()]
+    return sorted(rows, key=lambda r: (CATEGORY_ORDER.index(r["category"]), r["name"]))

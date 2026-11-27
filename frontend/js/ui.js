@@ -41,4 +41,28 @@ export function showBanner(message) {
   b.removeAttribute("hidden");
 }
 
-export const fmtTime = (iso) => (iso ? String(iso).replace("T", " ").slice(0, 19) : "");
+/** Date and time in the viewer's own time zone (times from the server carry a zone). */
+export function fmtTime(iso) {
+  if (!iso) return "";
+  const text = String(iso);
+  if (/[zZ]$|[+-]\d\d:?\d\d$/.test(text)) {
+    const d = new Date(text);
+    if (!Number.isNaN(d.getTime())) {
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+  }
+  return text.replace("T", " ").slice(0, 19);
+}
+
+/** How long a run took, from its start and finish times; empty while it is still running. */
+export function fmtDuration(start, end) {
+  if (!start || !end) return "";
+  const ms = new Date(end) - new Date(start);
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${ms} ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1)} s`;
+  const m = Math.floor(sec / 60), r = Math.round(sec % 60);
+  return m < 60 ? `${m} min ${r} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}

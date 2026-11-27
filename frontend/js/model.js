@@ -49,7 +49,7 @@ function dropEmpty(obj) {
 export function cleanConfig(type, config) {
   const c = clone(config || {});
   if (Array.isArray(c.outputs)) c.outputs = c.outputs.filter((o) => o && (o.name || o.expr)).map((o) => dropEmpty(o));
-  if (Array.isArray(c.fields)) c.fields = c.fields.filter((f) => f && (f.target || f.source)).map((f) => ({ target: f.target || "", source: f.source || "" }));
+  if (Array.isArray(c.fields)) c.fields = c.fields.filter((f) => f && f.target && f.source).map((f) => ({ target: f.target, source: f.source }));
   if (c.strategy !== "truncate_load") delete c.confirm_truncate;
   if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
@@ -190,7 +190,7 @@ export function autoLayout(model, force = false) {
   for (const [d, nodes] of columns) {
     nodes.forEach((n, i) => {
       if (force || !Number.isFinite(n.x) || !Number.isFinite(n.y)) {
-        n.x = 60 + d * 260;
+        n.x = 60 + d * 225;
         n.y = 60 + i * 110;
       }
     });

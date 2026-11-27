@@ -17,6 +17,7 @@ export class El {
   set textContent(v) { this.replaceChildren(new TextNode(v)); }
   getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 600 }; }
   focus() {}
+  dispatchEvent(ev) { this.dispatch(ev.type); return true; }
   get isConnected() { let e = this; while (e.parentNode) e = e.parentNode; return e === document.documentElement; }
 }
 

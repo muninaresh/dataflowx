@@ -16,11 +16,12 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from engine.expression import OPERATOR_DOCS, describe_functions
 from engine.ops import SpecError
 from engine.runner import run_spec
 from engine.spec import build_plan
 
-from .deps import Ctx, audit, current_ctx, require, tenant_tx
+from .deps import Ctx, audit, current_ctx, current_session, require, tenant_tx
 from .routes_assets import _project_or_404
 from .routes_connections import make_resolver
 from .util import check_spec_structure
@@ -46,6 +47,10 @@ class SpecIn(BaseModel):
 
 class ValidateIn(BaseModel):
     revision: int | None = Field(default=None, ge=1)
+
+
+class AnalyzeIn(BaseModel):
+    spec: dict
 
 
 class PublishIn(BaseModel):
@@ -93,7 +98,7 @@ def _validate(ctx, workspace_id, spec) -> dict:
     try:
         plan = build_plan(spec, DATA_ROOT, None, make_resolver(ctx, workspace_id))
     except SpecError as exc:
-        return {"valid": False, "errors": exc.messages}
+        return {"valid": False, "errors": exc.messages, "fields": getattr(exc, "fields", {})}
     return {"valid": True, "errors": [], "fields": plan.fields}
 
 
@@ -184,6 +189,22 @@ def validate_mapping(mapping_id: uuid.UUID, body: ValidateIn | None = None, ctx:
         m = _mapping(conn, ctx, mapping_id)
         rev = _revision(conn, ctx, mapping_id, body.revision if body else None)
     return {"revision": rev["revision"], **_validate(ctx, m["workspace_id"], rev["spec"])}
+
+
+@router.post("/mappings/{mapping_id}/analyze")
+def analyze_mapping(mapping_id: uuid.UUID, body: AnalyzeIn, ctx: Ctx = Depends(current_ctx)):
+    """Checks an UNSAVED spec (nothing is stored) and returns the field names at every node, even when other parts are
+    still incomplete. The designer uses this to offer column lists while you edit."""
+    require(ctx, "asset.write")
+    _structure_or_422(body.spec)
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+    return _validate(ctx, m["workspace_id"], body.spec)
+
+
+@router.get("/functions")
+def list_functions(sess: dict = Depends(current_session)):
+    return {"functions": describe_functions(), "operators": [{"group": g, "symbols": sym, "help": h} for g, sym, h in OPERATOR_DOCS]}
 
 
 @router.post("/mappings/{mapping_id}/publish", status_code=201)

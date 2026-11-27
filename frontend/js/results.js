@@ -1,5 +1,5 @@
 // Renders validation and run results.
-import { h, fmtTime } from "./ui.js";
+import { h, fmtTime, fmtDuration } from "./ui.js";
 
 const STATUS_TEXT = { succeeded: "Succeeded", succeeded_with_warnings: "Succeeded with warnings", failed: "Failed", running: "Running" };
 export const badge = (status) => h("span", { class: `badge ${status}` }, STATUS_TEXT[status] || status);
@@ -70,7 +70,8 @@ export function renderResults(validation, run, onNode) {
 
 export function executionDetail(ex) {
   return h("div", {},
-    h("p", {}, badge(ex.status), ` revision ${ex.revision}`, ex.version ? `, version ${ex.version}` : ", draft", ex.session_name ? ` · session ${ex.session_name}` : "", ` · started ${fmtTime(ex.started_at)}`),
+    h("p", {}, badge(ex.status), ` revision ${ex.revision}`, ex.version ? `, version ${ex.version}` : ", draft", ex.session_name ? ` · session ${ex.session_name}` : "", ` · started ${fmtTime(ex.started_at)}`,
+      ex.finished_at ? ` · finished ${fmtTime(ex.finished_at)} · took ${fmtDuration(ex.started_at, ex.finished_at)}` : " · still running"),
     ex.params && Object.keys(ex.params).length ? h("p", { class: "help" }, `Parameters: ${JSON.stringify(ex.params)}`) : null,
     runResult(ex.result, undefined, false));
 }

@@ -375,3 +375,47 @@ class SampleTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DesignerSupportTests(Base):
+    def test_every_function_is_documented_and_nothing_extra(self):
+        from engine.expression import FUNCTIONS, FUNCTION_DOCS, CATEGORY_ORDER, describe_functions
+        self.assertEqual(set(FUNCTIONS), set(FUNCTION_DOCS))
+        rows = describe_functions()
+        self.assertEqual(len(rows), len(FUNCTIONS))
+        for r in rows:
+            self.assertIn(r["category"], CATEGORY_ORDER)
+            self.assertTrue(r["signature"].startswith(r["name"] + "("), r)
+            self.assertTrue(r["description"] and r["example"], r)
+        self.assertEqual([r["category"] for r in rows], sorted((r["category"] for r in rows), key=CATEGORY_ORDER.index))
+
+    def test_documented_examples_that_are_plain_values_really_evaluate_that_way(self):
+        from engine.expression import evaluate, parse
+        for expr, expected in [("UPPER('abc')", "ABC"), ("LOWER('ABC')", "abc"), ("TRIM('  hi ')", "hi"), ("LENGTH('abc')", 3), ("SUBSTR('abcdef', 2, 3)", "bcd"),
+                               ("REPLACE('a-b', '-', '/')", "a/b"), ("LPAD('7', 3, '0')", "007"), ("ABS(-5)", 5), ("MOD(10, 3)", 1), ("TO_INTEGER('42')", 42), ("TO_CHAR(42)", "42")]:
+            self.assertEqual(evaluate(parse(expr), {}), expected, expr)
+        self.assertEqual(str(evaluate(parse("ROUND(2.675, 2)"), {})), "2.68")
+
+    def test_fields_survive_errors_elsewhere_in_the_mapping(self):
+        self.files(**{"c.csv": CUSTOMERS, "o.csv": ORDERS})
+        # the joiner is half finished (no conditions yet) and the target has no path: fields upstream must still be known
+        spec = {"spec_version": "1.0", "nodes": [src("c", "c.csv", CUST_TYPES), src("o", "o.csv", ORDER_TYPES), node("j", "joiner"), {"id": "t", "type": "csv_target", "config": {}}],
+                "edges": [edge("c", "j", "left"), edge("o", "j", "right"), edge("j", "t")]}
+        with self.assertRaises(SpecError) as caught:
+            build_plan(spec, str(self.tmp))
+        f = caught.exception.fields
+        self.assertEqual(f["c"], ["id", "name", "region"])
+        self.assertEqual(f["o"], ["order_id", "cust", "amount"])
+        self.assertIsNone(f["j"])
+        self.assertTrue(any("conditions" in m for m in caught.exception.messages))
+
+    def test_malformed_settings_give_a_message_not_a_crash(self):
+        self.files(**{"c.csv": CUSTOMERS, "o.csv": ORDERS})
+        bad = [node("j", "joiner", conditions="not a list", join_type="inner"), node("a", "aggregator", group_by="x", aggregates=[1, 2]), node("s", "sorter", keys=["a"])]
+        for n in bad:
+            ports = {"joiner": [edge("c", n["id"], "left"), edge("o", n["id"], "right")]}.get(n["type"], [edge("c", n["id"])])
+            spec = {"spec_version": "1.0", "nodes": [src("c", "c.csv"), src("o", "o.csv"), n, tgt("t")], "edges": ports + [edge(n["id"], "t")]}
+            res = run_spec(spec, None, str(self.tmp))
+            self.assertEqual(res["status"], "failed", n["type"])
+            self.assertEqual(res["phase"], "validation", n["type"])
+            self.assertTrue(res["validation_errors"], n["type"])

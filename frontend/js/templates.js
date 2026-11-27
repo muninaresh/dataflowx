@@ -263,7 +263,7 @@ export const TEMPLATES = {
       "y": 40
     },
     "flt_paid": {
-      "x": 320,
+      "x": 285,
       "y": 40
     },
     "src_customers": {
@@ -271,23 +271,23 @@ export const TEMPLATES = {
       "y": 220
     },
     "join_customers": {
-      "x": 580,
+      "x": 510,
       "y": 120
     },
     "exp_name": {
-      "x": 840,
+      "x": 735,
       "y": 120
     },
     "agg_totals": {
-      "x": 1100,
+      "x": 960,
       "y": 120
     },
     "srt_totals": {
-      "x": 1360,
+      "x": 1185,
       "y": 120
     },
     "tgt_totals": {
-      "x": 1620,
+      "x": 1410,
       "y": 120
     }
   }

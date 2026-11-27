@@ -1,5 +1,5 @@
 // Screens: login, Explore (projects), project work areas (mappings, sessions, workflows, connections, run history).
-import { h, mount, toast, fmtTime } from "./ui.js";
+import { h, mount, toast, fmtTime, fmtDuration } from "./ui.js";
 import { get, post, del, api, session, ApiError } from "./api.js";
 import { field, textInput, selectInput } from "./forms.js";
 import { badge, executionDetail, runResult } from "./results.js";
@@ -274,7 +274,8 @@ async function runsArea({ project, sub }) {
 
 function runsTable(rows, hrefOf) {
   return rows.length
-    ? table(["Started", "Mapping", "Session", "Revision", "Version", "Status"], rows.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)), r.mapping_name, r.session_name || "—", r.revision, r.version || "draft", badge(r.status)]))
+    ? table(["Started", "Finished", "Took", "Mapping", "Session", "Revision", "Version", "Status"], rows.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)),
+      r.finished_at ? fmtTime(r.finished_at) : "running…", fmtDuration(r.started_at, r.finished_at), r.mapping_name, r.session_name || "—", r.revision, r.version || "draft", badge(r.status)]))
     : h("p", { class: "help" }, "No runs yet. Run a mapping from the designer.");
 }
 
@@ -348,7 +349,8 @@ export async function sessionPage(root, [sessionId]) {
         }) } }, "Delete")))),
     out,
     h("h3", {}, "Run history"),
-    history.length ? table(["Started", "Version", "Status"], history.map((r) => [h("a", { href: `#/project/${t.project_id}/runs/${r.id}`, "data-run": r.id }, fmtTime(r.started_at)), r.version || "draft", badge(r.status)]))
+    history.length ? table(["Started", "Finished", "Took", "Version", "Status"], history.map((r) => [h("a", { href: `#/project/${t.project_id}/runs/${r.id}`, "data-run": r.id }, fmtTime(r.started_at)),
+      r.finished_at ? fmtTime(r.finished_at) : "running…", fmtDuration(r.started_at, r.finished_at), r.version || "draft", badge(r.status)]))
       : h("p", { class: "help" }, "This session has not run yet."),
   ];
   mount(root, workArea({ nav: projectNav(project || { id: t.project_id, name: "Project" }, "sessions"), crumbs: [h("a", { href: listHref }, "← Sessions")], title: t.name, body }));

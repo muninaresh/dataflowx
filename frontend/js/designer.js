@@ -15,10 +15,15 @@ const closest = (el, cls) => {
 
 export async function designerPage(root, mappingId) {
   const data = await get(`/mappings/${mappingId}`);
-  let connNames = [];
-  try { connNames = (await get(`/connections?workspace_id=${data.workspace_id}`)).map((c) => c.name); } catch { /* viewers may not list connections */ }
+  let conns = [];
+  try { conns = await get(`/connections?workspace_id=${data.workspace_id}`); } catch { /* viewers may not list connections */ }
+  const connNames = conns.map((c) => c.name), connIds = Object.fromEntries(conns.map((c) => [c.name, c.id]));
+  let functions = { functions: [], operators: [] };
+  try { functions = await get("/functions"); } catch { /* the function list is a convenience */ }
 
-  const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null };
+  const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
+    live: { fields: {}, errors: [] }, hooks: [], targetCols: {}, colsTried: {} };
+  let analyzeTimer = null, analyzeSeq = 0, disposed = false;
   const view = { tx: 20, ty: 20, k: 1 };
 
   // ---------- canvas ----------
@@ -181,7 +186,39 @@ export async function designerPage(root, mappingId) {
   const toolbar = h("div", { class: "toolbar" });
   const panel = h("aside", { class: "panel" });
 
-  function touch() { st.dirty = true; renderToolbar(); renderCanvas(); }
+  function touch() { st.dirty = true; renderToolbar(); renderCanvas(); scheduleAnalyze(); }
+
+  // Field names at every node, worked out by the server from the UNSAVED mapping, so pickers always have current lists.
+  function scheduleAnalyze(delay = 500) {
+    clearTimeout(analyzeTimer);
+    analyzeTimer = setTimeout(runAnalyze, delay);
+    if (analyzeTimer && analyzeTimer.unref) analyzeTimer.unref();
+  }
+  async function runAnalyze() {
+    const seq = ++analyzeSeq;
+    try {
+      const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(st.model) });
+      if (disposed || seq !== analyzeSeq) return;
+      st.live = { fields: r.fields || {}, errors: r.errors || [] };
+      st.hooks.forEach((fn) => fn());
+    } catch { /* keep the last known fields; Validate reports real problems */ }
+  }
+  const fieldsAt = (nodeId, port) => {
+    const link = M.upstreamsOf(st.model, nodeId).find((l) => l.port === port);
+    return link ? st.live.fields[link.from] || [] : [];
+  };
+  const colKey = (node) => `${node.config.connection || ""}|${node.config.object || ""}`;
+  async function loadTargetColumns(node, quiet = false) {
+    const c = node.config, id = connIds[c.connection];
+    if (!id || !/^[^.]+\.[^.]+$/.test(c.object || "")) { if (!quiet) toast("Choose a connection and a table (schema.table) first", "error"); return; }
+    const [schema, table] = c.object.split(".");
+    st.colsTried[colKey(node)] = true;
+    try {
+      const cols = await get(`/connections/${id}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
+      if (cols.length) st.targetCols[colKey(node)] = cols.map((x) => x.name);
+      else if (!quiet) toast("No columns found: check the table name and your access", "error");
+    } catch (e) { if (!quiet) toast(e.message, "error"); }
+  }
 
   const btn = (label, action, handler, cls = "") => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: handler } }, label);
 
@@ -212,11 +249,12 @@ export async function designerPage(root, mappingId) {
     const c = toCanvas(r.left + r.width / 2, r.top + r.height / 2);
     const jitter = (st.model.nodes.length % 5) * 24;
     const n = M.addNode(st.model, type, Math.round(c.x - W / 2 + jitter), Math.round(c.y - H / 2 + jitter));
-    st.dirty = true; renderToolbar(); select({ kind: "node", id: n.id });
+    st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
   }
 
   // ---------- right panel ----------
   function renderPanel() {
+    st.hooks = [];
     const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
       h("button", { class: `tab${st.tab === k ? " active" : ""}`, type: "button", "data-tab": k, on: { click: () => { st.tab = k; renderPanel(); } } }, label)));
     let body;
@@ -235,9 +273,16 @@ export async function designerPage(root, mappingId) {
     const node = M.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That node no longer exists.");
     const info = M.typeInfo(node.type);
-    const fields = st.validation && st.validation.fields || {};
-    const upstream = {};
-    for (const link of M.upstreamsOf(st.model, node.id)) if (!upstream[link.port]) upstream[link.port] = fields[link.from] || [];
+    const fields = st.live.fields;
+    const ctx = {
+      touch, refreshPanel: renderPanel, connections: connNames, functions,
+      fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
+      targetColumns: () => st.targetCols[colKey(node)] || null,
+      loadTargetColumns: async () => { await loadTargetColumns(node); },
+    };
+    if (node.type === "pg_target" && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
+      loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
+    }
     const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
     const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
     idInput.addEventListener("change", (e) => {
@@ -249,7 +294,7 @@ export async function designerPage(root, mappingId) {
       h("h3", {}, info.label),
       h("label", { class: "field" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
-      nodeForm(node, { touch, refreshPanel: renderPanel, connections: connNames, upstream }),
+      nodeForm(node, ctx),
       fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null,
       h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node"));
   }
@@ -276,6 +321,7 @@ export async function designerPage(root, mappingId) {
   async function validate() {
     await ensureSaved();
     st.validation = await post(`/mappings/${mappingId}/validate`);
+    if (st.validation.fields && Object.keys(st.validation.fields).length) st.live = { fields: st.validation.fields, errors: st.validation.errors || [] };
     st.tab = "results"; renderCanvas(); renderPanel();
     toast(st.validation.valid ? "The mapping is valid" : `${st.validation.errors.length} problem(s) found`, st.validation.valid ? "ok" : "error");
   }
@@ -302,9 +348,13 @@ export async function designerPage(root, mappingId) {
     h("button", { class: "btn small", type: "button", "data-action": "tidy", on: { click: () => { M.autoLayout(st.model, true); touch(); } } }, "Tidy layout"));
   mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, palette, h("div", { class: "canvas-wrap" }, svg, controls), panel)));
   fit(); renderToolbar(); renderCanvas(); renderPanel();
+  runAnalyze();
 
   return {
+    analyzeNow: runAnalyze,
     cleanup() {
+      disposed = true;
+      clearTimeout(analyzeTimer);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       document.removeEventListener("keydown", onKey);

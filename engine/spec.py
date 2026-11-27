@@ -180,6 +180,9 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             except SpecError as exc:
                 errors.extend(exc.messages)
                 fields[nid] = None
+            except Exception as exc:  # a half-edited or malformed configuration must give a message, not a crash
+                errors.append(f"[{nid}] the settings are not valid ({type(exc).__name__}: {exc})")
+                fields[nid] = None
 
     if settings.get("rejects_path"):
         try:
@@ -189,5 +192,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             errors.extend(exc.messages)
 
     if errors:
-        raise SpecError(errors)
+        failure = SpecError(errors)
+        failure.fields = fields  # what could still be worked out; the designer uses it to offer field names while you edit
+        raise failure
     return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs)

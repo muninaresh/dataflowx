@@ -7,6 +7,7 @@ import { installDom, byAttr, find, findAll, allByClass, text, El } from "./dom_s
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sampleSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "customer_load.json"), "utf8"));
+const pgSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "pg_customer_load.json"), "utf8"));
 const ordersSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "orders_report.json"), "utf8"));
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const until = async (fn, label) => { for (let i = 0; i < 50; i++) { if (fn()) return; await flush(); } throw new Error(`timed out waiting for: ${label}`); };
@@ -47,16 +48,26 @@ function route(method, p, body) {
   if (p === "/sessions/s1/run") return { execution_id: "e1", status: "succeeded_with_warnings", revision: 2, version: "v1", session_id: "s1", result: runResult() };
   if (p === "/mappings/m1" || p === "/mappings/m9") return { id: p.split("/")[2], project_id: "p1", folder_id: null, workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
   if (p === "/mappings/m1/spec") return { revision: body && body.base_revision + 1 };
+  if (p === "/mappings/m1/analyze") return { valid: true, errors: [], fields: ANALYZED };
+  if (p === "/functions") return FUNCTIONS_DOC;
   if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
   if (p === "/mappings/m1/publish") return { label: body.label, revision: 2 };
   if (p === "/mappings/m1/run") return { execution_id: "e1", status: "succeeded_with_warnings", revision: 2, version: body.draft ? null : "v1", result: runResult() };
   if (p.startsWith("/connections?")) return [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u" }, secret_ref: "env:DFX_SECRET_DEMO_PG" }];
   if (p === "/connections/c1/test") return { ok: true, database: "dfx_demo", current_user: "u", server_version: "PostgreSQL 16" };
+  if (p.startsWith("/connections/c1/columns")) return [{ name: "customer_id" }, { name: "customer_name" }, { name: "balance" }, { name: "tier" }, { name: "loaded_at" }];
   if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
-  if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00" }];
-  if (p === "/executions/e1") return { id: "e1", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", result: runResult() };
+  if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12" }];
+  if (p === "/executions/e1") return { id: "e1", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12", result: runResult() };
   throw new Error(`fake API has no route for ${method} ${p}`);
 }
+const ANALYZED = { src_customers: ["CUSTOMER_ID", "STATUS", "BALANCE"], flt_active: ["CUSTOMER_ID", "STATUS", "BALANCE"], exp_derive: ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"], tgt_customers: ["CUSTOMER_KEY", "CUSTOMER_NAME", "BALANCE", "TIER"] };
+const FUNCTIONS_DOC = { functions: [
+  { name: "UPPER", category: "String", signature: "UPPER(text)", description: "Converts text to capital letters.", example: "UPPER('abc') = 'ABC'" },
+  { name: "TRIM", category: "String", signature: "TRIM(text)", description: "Removes spaces from both ends.", example: "TRIM('  hi ')" },
+  { name: "ROUND", category: "Number", signature: "ROUND(number [, decimals])", description: "Rounds half up.", example: "ROUND(2.675, 2)" },
+  { name: "IIF", category: "Conditional", signature: "IIF(condition, if_true, if_false)", description: "Chooses between two values.", example: "IIF(A > 1, 'x', 'y')" }],
+  operators: [{ group: "Compare", symbols: "=  <>  <  <=  >  >=", help: "An empty value compared with anything is unknown." }] };
 const runResult = () => ({ status: "succeeded_with_warnings", duration_ms: 12, balanced: true, rejected_total: 2,
   nodes: { src_customers: { type: "csv_source", rows_in: 8, rows_out: 6, rejected: 2, filtered: 0, written: 0, balanced: true }, tgt_customers: { type: "csv_target", rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3, balanced: true } },
   targets: { tgt_customers: { status: "committed", rows_written: 3 } }, rejects_sample: [{ node: "src_customers", code: "TYPE_CONVERSION", message: "line 5: BALANCE: bad" }] });
@@ -313,15 +324,17 @@ test("designer: validate shows problems and marks the node; clicking a problem s
   assert.equal(byAttr(root(), "data-role", "node-id").value, "flt_active");
 });
 
-test("designer: valid mapping shows fields and offers them in the column mapping", async () => {
+test("designer: validation refreshes the field lists the forms use", async () => {
   await openDesigner();
   await act("validate");
   assert.match(text(root()), /valid/);
   const tgt = nodes().find((n) => n.attrs["data-node"] === "tgt_customers");
   byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: tgt, clientX: 5, clientY: 5 });
-  const list = find(root(), (e) => e.tagName === "datalist" && e.attrs.id === "dl-fields-in");
-  assert.deepEqual(list.children.map((o) => o.value), ["CUSTOMER_ID", "NAME_UPPER"]);
   assert.match(text(root()), /Fields leaving this node/);
+  assert.match(text(root()), /Field mapping/);
+  const sel = find(allByClass(root(), "picker")[0], (e) => e.tagName === "select");     // source drop-down of the first mapping row
+  assert.deepEqual(sel.children.map((o) => o.value).slice(0, 3), ["", "CUSTOMER_ID", "NAME_UPPER"]);
+  assert.equal(sel.value, "CUSTOMER_ID");
 });
 
 test("designer: running shows row counts per node and on the canvas", async () => {
@@ -572,7 +585,7 @@ test("dragging a link onto a joiner's right port saves it as join.right; a secon
 
 test("each new node type gets a working form", async () => {
   await openDesigner();
-  const expect = { joiner: /Match rows where/, aggregator: /Calculate/, sorter: /Sort by/, union: /Stacks the rows/ };
+  const expect = { joiner: /Join condition/, aggregator: /Calculate/, sorter: /Sort by/, union: /Stacks the rows/ };
   for (const [type, pattern] of Object.entries(expect)) {
     click(find(root(), (e) => e.attrs["data-add"] === type));
     assert.match(text(root()), pattern, type);
@@ -586,21 +599,27 @@ test("each new node type gets a working form", async () => {
   assert.equal(spec.nodes.find((n) => n.type === "union").config && Object.keys(spec.nodes.find((n) => n.type === "union").config).length, 0);
 });
 
-test("join form suggests each side's own field names after validation", async () => {
+test("join condition offers each side's own columns in drop-downs", async () => {
   await setup("#/mapping/m1");
   overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Orders report", revision: 1, spec: ordersSpec, versions: [] };
-  overrides["POST /mappings/m1/validate"] = { revision: 1, valid: true, errors: [], fields: {
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: {
     src_orders: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], src_customers: ["CUSTOMER_ID", "CUSTOMER_NAME", "BALANCE"] } };
   dom.win.location.hash = "#/explore"; await flush();
   dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 8, "orders report drawn");
   assert.equal(allByClass(root(), "edge").length, 7);
-  await act("validate");
+  await until(() => calls.filter((c) => c.path === "/mappings/m1/analyze").length >= 1, "analysis"); await flush(); await flush();
   const join = nodes().find((n) => n.attrs["data-node"] === "join_customers");
   byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: join, clientX: 5, clientY: 5 });
-  const opts = (port) => find(root(), (e) => e.tagName === "datalist" && e.attrs.id === `dl-fields-${port}`).children.map((o) => o.value);
-  assert.deepEqual(opts("left"), ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"]);
-  assert.deepEqual(opts("right"), ["CUSTOMER_ID", "CUSTOMER_NAME", "BALANCE"]);
-  assert.match(text(root()), /Join type/);
+  assert.match(text(root()), /Join condition/);
+  assert.doesNotMatch(text(root()), /Match rows where/);
+  const [left, right] = allByClass(root(), "picker").slice(0, 2).map((p) => find(p, (e) => e.tagName === "select"));
+  assert.deepEqual(left.children.map((o) => o.value), ["", "ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"]);
+  assert.deepEqual(right.children.map((o) => o.value), ["", "CUSTOMER_ID", "CUSTOMER_NAME", "BALANCE"]);
+  assert.equal(left.value, "CUSTOMER_ID"); assert.equal(right.value, "CUSTOMER_ID");
+  right.value = "CUSTOMER_NAME"; right.dispatch("change");                       // choosing from the list changes the condition
+  await act("save");
+  const cond = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "join_customers").config.conditions;
+  assert.deepEqual(cond, [{ left: "CUSTOMER_ID", right: "CUSTOMER_NAME" }]);
 });
 
 test("selecting a link into a port shows the port; deleting removes only that link", async () => {
@@ -630,4 +649,113 @@ test("the orders sample is offered when creating a mapping", async () => {
   const spec = calls.find((c) => c.method === "POST" && c.path === "/projects/p1/mappings").body.spec;
   assert.equal(spec.nodes.length, 8);
   assert.ok(spec.edges.some((e) => e.to === "join_customers.right"));
+});
+
+const analyzed = async () => { await until(() => calls.some((c) => c.path === "/mappings/m1/analyze"), "analysis ran"); await flush(); await flush(); };
+const selectNode = (id) => byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: nodes().find((n) => n.attrs["data-node"] === id), clientX: 5, clientY: 5 });
+
+test("expression node shows incoming and outgoing fields and a function list that inserts into the expression", async () => {
+  await openDesigner(); await analyzed();
+  selectNode("exp_derive");
+  const helper = find(root(), (e) => e.classList.contains("helper"));
+  const chips = () => findAll(helper, (e) => e.attrs["data-insert"]).map((e) => e.attrs["data-insert"]);
+  assert.deepEqual(chips().slice(0, 3), ["CUSTOMER_ID", "STATUS", "BALANCE"]);               // incoming, from the live analysis
+  assert.match(text(helper), /Outgoing fields/);
+  assert.match(text(helper), /Functions \(4\)/);
+  for (const name of ["String", "Number", "Conditional"]) assert.match(text(helper), new RegExp(name));
+  assert.ok(byAttr(helper, "data-fn", "UPPER") && byAttr(helper, "data-fn", "IIF"));
+  assert.match(byAttr(helper, "data-fn", "UPPER").attrs.title, /UPPER\(text\): Converts text to capital letters/);
+  // click-to-insert goes where you were typing
+  const box = findAll(root(), (e) => e.tagName === "textarea")[0];
+  box.dispatch("focus"); box.value = "a";
+  click(byAttr(helper, "data-insert", "BALANCE"));
+  assert.equal(box.value, "aBALANCE");
+  click(byAttr(helper, "data-fn", "UPPER"));
+  assert.equal(box.value, "aBALANCEUPPER()");
+  assert.match(text(find(helper, (e) => e.classList.contains("fninfo"))), /Converts text to capital letters/);
+  assert.match(text(find(helper, (e) => e.classList.contains("fninfo"))), /Example: UPPER\('abc'\)/);
+  // the outgoing list follows the output names you type
+  const name = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "new field")[0];
+  name.value = "EXTRA_FIELD"; name.dispatch("input");
+  assert.ok(chips().includes("EXTRA_FIELD"));
+  await act("save");
+  assert.equal(calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_derive").config.outputs[0].expr, "aBALANCEUPPER()");
+});
+
+test("filter node offers the same field and function helper", async () => {
+  await openDesigner(); await analyzed();
+  selectNode("flt_active");
+  const helper = find(root(), (e) => e.classList.contains("helper"));
+  assert.ok(byAttr(helper, "data-insert", "STATUS") && byAttr(helper, "data-fn", "ROUND"));
+  const box = findAll(root(), (e) => e.tagName === "textarea")[0];
+  box.dispatch("focus"); box.value = "";
+  click(byAttr(helper, "data-insert", "BALANCE")); assert.equal(box.value, "BALANCE");
+});
+
+test("target field mapping: map by name, remove a row, see what is not loaded, save the result", async () => {
+  await openDesigner(); await analyzed();
+  selectNode("tgt_customers");
+  click(byAttr(root(), "data-action", "clear-mapping"));
+  assert.match(text(root()), /No explicit mapping: every incoming field \(5\)/);
+  click(byAttr(root(), "data-action", "map-by-name"));
+  const rows = () => allByClass(root(), "maprow");
+  assert.equal(rows().length, 5);
+  assert.equal(find(rows()[3], (e) => e.tagName === "input").value, "NAME_UPPER");          // target column text box
+  click(find(rows()[0], (e) => e.classList.contains("x")));
+  assert.equal(rows().length, 4);
+  assert.match(text(root()), /Incoming fields not loaded: CUSTOMER_ID/);
+  await act("save");
+  const fields = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt_customers").config.fields;
+  assert.deepEqual(fields.map((f) => [f.target, f.source]), [["STATUS", "STATUS"], ["BALANCE", "BALANCE"], ["NAME_UPPER", "NAME_UPPER"], ["TIER", "TIER"]]);
+});
+
+test("PostgreSQL target mapping: table columns are loaded, mapped by name, and unfed columns are called out", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "PG load", revision: 1, spec: pgSpec, versions: [] };
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: {
+    src: ["customer_id", "customer_name", "status", "balance", "signup_date", "updated_at"], flt: ["customer_id", "customer_name", "status", "balance", "signup_date", "updated_at"],
+    exp: ["customer_id", "customer_name", "status", "balance", "signup_date", "updated_at", "NAME_UP", "tier"] } };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "pg mapping drawn"); await analyzed();
+  selectNode("tgt");
+  await until(() => text(root()).includes("Table columns that receive nothing: loaded_at"), "table columns loaded");
+  assert.ok(calls.some((c) => c.path.startsWith("/connections/c1/columns?schema=public&table=customers_dim")));
+  assert.match(text(find(root(), (e) => e.attrs["data-action"] === "map-by-name")), /Map to table columns by name/);
+  click(byAttr(root(), "data-action", "map-by-name"));
+  const rows = allByClass(root(), "maprow");
+  assert.equal(rows.length, 5);                                                              // one row per table column
+  assert.equal(find(rows[1], (e) => e.tagName === "select").value, "customer_name");        // target is a drop-down of table columns
+  const sources = rows.map((r) => findAll(r, (e) => e.tagName === "select")[1].value);
+  assert.deepEqual(sources, ["customer_id", "customer_name", "balance", "tier", ""]);         // loaded_at has no incoming field
+  assert.match(text(root()), /Table columns that receive nothing: loaded_at/);
+  await act("save");
+  const fields = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt").config.fields;
+  assert.equal(fields.length, 4);                                                            // the unfed row is not sent
+});
+
+test("designer: field lists are refreshed from the unsaved mapping as you edit, without saving", async () => {
+  await openDesigner(); await analyzed();
+  // other tests' designers may still have timers pending in this shared fake browser, so tag this edit and count only its call
+  const marked = () => calls.filter((c) => c.path === "/mappings/m1/analyze" && JSON.stringify(c.body.spec).includes("MARKER_FOR_THIS_TEST"));
+  assert.equal(marked().length, 0);
+  click(find(root(), (e) => e.attrs["data-add"] === "filter"));
+  const box = findAll(root(), (e) => e.tagName === "textarea")[0];
+  box.value = "MARKER_FOR_THIS_TEST = 1"; box.dispatch("input");
+  await new Promise((r) => setTimeout(r, 800));                                              // the check is delayed a little after you stop editing
+  assert.equal(marked().length, 1);                                                          // several quick edits are checked once, not once each
+  assert.equal(marked()[0].body.spec.nodes.length, 5);
+  assert.equal(calls.some((c) => c.method === "PUT"), false);                                // nothing was saved
+});
+
+test("run history shows when a run finished and how long it took", async () => {
+  await setup("#/runs");
+  await until(() => byAttr(root(), "data-run", "e1"), "runs");
+  const row = find(root(), (e) => e.tagName === "tr" && text(e).includes("Active customers"));
+  assert.match(text(find(root(), (e) => e.tagName === "thead")), /Finished.*Took/);
+  assert.match(text(row), /2026-01-01 10:00:12/); assert.match(text(row), /12\.0 s/);
+  dom.win.location.hash = "#/runs/e1"; await until(() => text(root()).includes("Rows per node"), "detail");
+  assert.match(text(root()), /finished 2026-01-01 10:00:12 · took 12\.0 s/);
+  await setup("#/session/s1");
+  await until(() => byAttr(root(), "data-run", "e1"), "session history");
+  assert.match(text(find(root(), (e) => e.tagName === "tr" && text(e).includes("v1") && text(e).includes("12.0 s"))), /12\.0 s/);
 });
