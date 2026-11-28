@@ -67,7 +67,8 @@ const FUNCTIONS_DOC = { functions: [
   { name: "TRIM", category: "String", signature: "TRIM(text)", description: "Removes spaces from both ends.", example: "TRIM('  hi ')" },
   { name: "ROUND", category: "Number", signature: "ROUND(number [, decimals])", description: "Rounds half up.", example: "ROUND(2.675, 2)" },
   { name: "IIF", category: "Conditional", signature: "IIF(condition, if_true, if_false)", description: "Chooses between two values.", example: "IIF(A > 1, 'x', 'y')" }],
-  operators: [{ group: "Compare", symbols: "=  <>  <  <=  >  >=", help: "An empty value compared with anything is unknown." }] };
+  operators: [{ group: "Compare", symbols: "=  <>  <  <=  >  >=", help: "An empty value compared with anything is unknown." }],
+  system_variables: [{ name: "$RUN_START", type: "timestamp", description: "The date and time the run started, in UTC." }, { name: "$RUN_DATE", type: "date", description: "The date the run started, in UTC." }] };
 const runResult = () => ({ status: "succeeded_with_warnings", duration_ms: 12, balanced: true, rejected_total: 2,
   nodes: { src_customers: { type: "csv_source", rows_in: 8, rows_out: 6, rejected: 2, filtered: 0, written: 0, balanced: true }, tgt_customers: { type: "csv_target", rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3, balanced: true } },
   targets: { tgt_customers: { status: "committed", rows_written: 3 } }, rejects_sample: [{ node: "src_customers", code: "TYPE_CONVERSION", message: "line 5: BALANCE: bad" }] });
@@ -971,6 +972,12 @@ const cardNamed = (name) => cards().find((c) => c.attrs["data-port"] === name);
 const flagsOf = (card) => Object.fromEntries(findAll(card, (e) => e.attrs["data-flag"]).map((e) => [e.attrs["data-flag"], !!e.checked]));
 const badgeOf = (card) => text(find(card, (e) => e.classList.contains("kindbadge")));
 const tick = (card, flag, on) => { const box = find(card, (e) => e.attrs["data-flag"] === flag); box.checked = on; box.dispatch("change"); };
+const formula = () => byAttr(root(), "data-role", "formula");
+const openExpr = (port) => click(find(typeof port === "string" ? cardNamed(port) : port, (e) => e.attrs["data-action"] === "edit-expression"));
+const typeFormula = (v) => { const f = formula(); f.value = v; f.dispatch("input"); };
+const okBtn = () => byAttr(root(), "data-action", "expr-ok");
+const validateNow = async () => { click(byAttr(root(), "data-action", "expr-validate")); await until(() => byAttr(root(), "data-role", "expr-valid") || byAttr(root(), "data-role", "expr-errors"), "validation answer"); };
+const analyzeCalls = () => calls.filter((c) => c.method === "POST" && c.path === "/mappings/m1/analyze");
 const savedPorts = async () => { await act("save"); return calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_name").config.ports; };
 
 test("expression port table: every port shows its kind, name, flags, type and expression", async () => {
@@ -988,9 +995,10 @@ test("expression port table: every port shows its kind, name, flags, type and ex
   assert.equal(find(cardNamed("v_clean"), (e) => e.classList.contains("ptype")).value, "");
   assert.ok(find(cardNamed("AMOUNT"), (e) => e.classList.contains("ptype")).hasAttribute("disabled"));
   // expressions only where there is something to calculate
-  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr").value, "TRIM(CUSTOMER_NAME)");
-  assert.equal(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(v_clean)");
-  assert.equal(find(cardNamed("AMOUNT"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
+  const previewOf = (name) => { const el = find(cardNamed(name), (e) => e.attrs["data-role"] === "port-expr-preview"); return el && text(el); };
+  assert.equal(previewOf("v_clean"), "TRIM(CUSTOMER_NAME)");
+  assert.equal(previewOf("CUSTOMER"), "UPPER(v_clean)");
+  assert.equal(previewOf("AMOUNT"), undefined);
   assert.match(text(cardNamed("AMOUNT")), /goes straight through/);
   assert.match(text(cardNamed("CUSTOMER_NAME")), /does not leave this node/);
 });
@@ -999,8 +1007,7 @@ test("only output ports are listed as leaving the node; variables never are", as
   await openOrders();
   const leaving = findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]);
   assert.deepEqual(leaving, ["AMOUNT", "CUSTOMER"]);
-  const usable = findAll(find(root(), (e) => e.classList.contains("helper")), (e) => e.attrs["data-insert"]).map((e) => e.attrs["data-insert"]);
-  assert.deepEqual(usable, ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"]);        // everything an expression may use, in port order
+  assert.equal(findAll(find(root(), (e) => e.classList.contains("helper")), (e) => e.attrs["data-insert"] || e.attrs["data-fn"]).length, 0, "functions and ports to insert live in the Expression tab only");
   const incoming = findAll(root(), (e) => e.attrs["data-add-port"]);
   assert.equal(incoming.length, 9);
   assert.deepEqual(incoming.filter((e) => e.classList.contains("added")).map((e) => e.attrs["data-add-port"]), ["AMOUNT", "CUSTOMER_NAME"]);
@@ -1046,25 +1053,26 @@ test("ports can be reordered, and the order is what is saved", async () => {
   assert.deepEqual((await savedPorts()).map((p) => p.name), ["AMOUNT", "CUSTOMER", "CUSTOMER_NAME", "v_clean"]);
 });
 
-test("a variable defined in the table can be used by the next port through click-to-insert", async () => {
+test("a variable defined in the table can be used by the next port through the Expression tab", async () => {
   await openOrders();
   click(byAttr(root(), "data-action", "add-variable"));
   const added = cards()[4];
   assert.equal(badgeOf(added), "variable");
   const nameBox = find(added, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "v_double"; nameBox.dispatch("input");
-  const expr = find(added, (e) => e.attrs["data-role"] === "port-expr"); expr.value = "AMOUNT * 2"; expr.dispatch("input");
+  openExpr(added); typeFormula("AMOUNT * 2"); await validateNow(); click(okBtn());
+  assert.equal(cards().length, 5, "OK returns to the port table");
   click(byAttr(root(), "data-action", "add-output"));
   const out = cards()[5];
   const outName = find(out, (e) => e.attrs["data-role"] === "port-name"); outName.value = "double_amount"; outName.dispatch("input");
-  const outExpr = find(out, (e) => e.attrs["data-role"] === "port-expr"); outExpr.dispatch("focus"); outExpr.value = "";
-  const helper = find(root(), (e) => e.classList.contains("helper"));
-  assert.ok(byAttr(helper, "data-insert", "v_double"));                                 // the new variable is offered
-  assert.equal(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "v_double"), false);
-  click(byAttr(helper, "data-insert", "v_double"));
-  assert.equal(outExpr.value, "v_double");
-  click(byAttr(helper, "data-fn", "ROUND"));                                            // functions insert too
-  assert.equal(outExpr.value, "v_doubleROUND()");
-  outExpr.value = "ROUND(v_double, 1)"; outExpr.dispatch("input");
+  openExpr(cards()[5]);
+  click(byAttr(root(), "data-pick", "ports"));
+  assert.equal(findAll(root(), (e) => e.attrs["data-leaving"]).length, 0, "the leaving list belongs to the Ports tab");
+  click(byAttr(root(), "data-insert", "v_double"));                                       // the new variable is offered, and inserts
+  assert.equal(formula().value, "v_double");
+  click(byAttr(root(), "data-pick", "functions"));
+  click(byAttr(root(), "data-fn", "ROUND"));                                              // functions insert at the cursor, which is at the end here
+  assert.equal(formula().value, "v_doubleROUND()");
+  typeFormula("ROUND(v_double, 1)"); await validateNow(); click(okBtn());
   const ports = await savedPorts();
   assert.deepEqual(ports.slice(4), [{ name: "v_double", variable: true, expr: "AMOUNT * 2" }, { name: "double_amount", output: true, expr: "ROUND(v_double, 1)" }]);
   assert.ok(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "double_amount"));
@@ -1113,7 +1121,7 @@ test("an older expression node offers conversion, which keeps every field and ca
   assert.deepEqual(cards().map(badgeOf), ["pass-through", "pass-through", "pass-through", "output", "output"]);
   assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"]);
   assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.classList.contains("ptype")).value, "string");
-  assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(TRIM(CUSTOMER_NAME))");
+  assert.equal(text(find(cardNamed("NAME_UPPER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(TRIM(CUSTOMER_NAME))");
   await act("save");
   const cfg = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_derive").config;
   assert.equal(cfg.outputs, undefined);
@@ -1133,4 +1141,191 @@ test("conversion is refused with a reason when an output replaces an incoming fi
   assert.match(text(document.getElementById("toasts")), /replace an incoming field of the same name: STATUS/);
   assert.ok(byAttr(root(), "data-action", "convert-ports"));                             // still the older layout
   assert.equal(cards().length, 0);
+});
+
+// ---------------------------------------------------------------- M10: the Expression tab in the bottom pane
+const analyzeAnswer = (errors, fields) => ({ valid: !errors.length, errors, fields });
+const expFields = { src_orders: ["ORDER_ID"], join_customers: JOIN9, exp_name: ["AMOUNT", "CUSTOMER"] };
+const checkBody = () => analyzeCalls().pop().body.spec.nodes.find((n) => n.id === "exp_name").config.ports;
+const subtab = (k) => byAttr(root(), "data-subtab", k);
+
+test("M10 bottom pane: each port shows its name, type and checks, and has an Expression tab", async () => {
+  await openOrders();
+  const panel = sectionOf("properties-panel");
+  assert.deepEqual(["ports", "expression"].map((k) => !!subtab(k)), [true, true]);
+  assert.ok(subtab("ports").classList.contains("active"));
+  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"], "every port name is listed");
+  assert.deepEqual(cards().map(badgeOf), ["pass-through", "input", "variable", "output"], "with its type");
+  assert.ok(cards().every((c) => byAttr(c, "data-role", "port-ok")), "and a check result");
+  click(subtab("expression"));
+  const switcher = allByClass(panel, "exportitem");
+  assert.deepEqual(switcher.map((e) => e.attrs["data-expr-port"]), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"], "all ports are visible in the Expression tab as well");
+  assert.equal(text(byAttr(panel, "data-role", "expr-port-name")), "v_clean", "the first port with an expression is selected");
+  assert.equal(text(byAttr(panel, "data-role", "expr-port-type")), "Variable");
+  assert.match(text(byAttr(panel, "data-role", "expr-port-checks")), /No problems found/);
+});
+
+test("M10 Expression tab: opening a port shows ITS expression; switching ports keeps every draft and overwrites nothing", async () => {
+  await openOrders();
+  openExpr("CUSTOMER");
+  assert.ok(subtab("expression").classList.contains("active"));
+  assert.equal(formula().value, "UPPER(v_clean)"); assert.equal(formula().attrs["data-port"], "CUSTOMER");
+  typeFormula("UPPER(TRIM(v_clean))");                                                    // an unconfirmed draft
+  assert.match(text(byAttr(root(), "data-expr-port", "CUSTOMER")), /✎/);
+  click(byAttr(root(), "data-expr-port", "v_clean"));
+  assert.equal(formula().value, "TRIM(CUSTOMER_NAME)"); assert.equal(formula().attrs["data-port"], "v_clean");
+  typeFormula("TRIM(UPPER(CUSTOMER_NAME))");
+  click(byAttr(root(), "data-expr-port", "CUSTOMER"));
+  assert.equal(formula().value, "UPPER(TRIM(v_clean))", "the first draft is still there");
+  click(byAttr(root(), "data-expr-port", "v_clean"));
+  assert.equal(formula().value, "TRIM(UPPER(CUSTOMER_NAME))", "and so is the second");
+  click(byAttr(root(), "data-expr-port", "AMOUNT"));                                      // an input port has no expression to edit
+  assert.equal(formula(), undefined); assert.match(text(byAttr(root(), "data-role", "expr-none")), /no expression/);
+  click(subtab("ports"));                                                                 // to the table and back: drafts survive, nothing was saved
+  assert.match(text(byAttr(root(), "data-port", "CUSTOMER")), /Unconfirmed changes/);
+  assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(v_clean)");
+  assert.match(text(subtab("expression")), /✎/);
+  click(subtab("expression")); click(byAttr(root(), "data-expr-port", "CUSTOMER"));
+  assert.equal(formula().value, "UPPER(TRIM(v_clean))");
+  const ports = await savedPorts();
+  assert.deepEqual(ports.filter((p) => p.expr).map((p) => [p.name, p.expr]), [["v_clean", "TRIM(CUSTOMER_NAME)"], ["CUSTOMER", "UPPER(v_clean)"]], "unconfirmed drafts are not saved");
+});
+
+test("M10 Expression tab: functions, ports and system variables insert at the cursor, never replacing the whole expression", async () => {
+  await openOrders();
+  openExpr("CUSTOMER");
+  const at = (start, end = start) => { const f = formula(); f.selectionStart = start; f.selectionEnd = end; };
+  // functions: grouped by category, with description and example
+  const cats = allByClass(root(), "fncat").map((c) => text(find(c, (e) => e.tagName === "h5")));
+  assert.deepEqual(cats, ["String", "Number", "Conditional"]);
+  click(byAttr(root(), "data-fn", "ROUND")); assert.match(text(byAttr(root(), "data-role", "fn-info")), /ROUND\(number \[, decimals\]\).*Rounds half up.*ROUND\(2\.675, 2\)/);
+  typeFormula("UPPER(v_clean)"); at(6, 13);                                              // v_clean is selected
+  click(byAttr(root(), "data-fn", "TRIM")); assert.equal(formula().value, "UPPER(TRIM())", "the selection is replaced, the rest stays");
+  typeFormula("A + B"); at(2);
+  click(byAttr(root(), "data-fn", "ROUND")); assert.equal(formula().value, "A ROUND()+ B", "inserted exactly at the cursor");
+  byAttr(root(), "data-role", "fn-search").value = "capital"; byAttr(root(), "data-role", "fn-search").dispatch("input");
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-fn"]).map((e) => e.attrs["data-fn"]), ["UPPER"], "the search finds functions by description");
+  // ports: input, output and variable groups; only what the port may use is enabled
+  typeFormula("X + "); at(4);
+  click(byAttr(root(), "data-pick", "ports"));
+  assert.deepEqual(allByClass(root(), "pgroup").map((g) => g.attrs["data-group"]), ["Input ports", "Output ports", "Variable ports"]);
+  const chips = findAll(root(), (e) => e.classList.contains("portchip")).map((e) => [e.attrs["data-insert"], e.attrs["data-port-kind"], e.hasAttribute("disabled")]);
+  assert.deepEqual(chips, [["AMOUNT", "pass-through", false], ["CUSTOMER_NAME", "input", false], ["CUSTOMER", "output", true], ["v_clean", "variable", false]]);
+  click(byAttr(root(), "data-insert", "v_clean")); assert.equal(formula().value, "X + v_clean");
+  // system variables and mapping parameters
+  typeFormula("DATE_DIFF(, 1)"); at(10);
+  click(byAttr(root(), "data-pick", "system"));
+  assert.deepEqual(allByClass(root(), "sysvar").map((r) => byAttr(r, "class", "chip").attrs["data-insert"]), ["$RUN_START", "$RUN_DATE"]);
+  assert.match(text(byAttr(root(), "data-group", "System variables")), /started, in UTC/);
+  click(byAttr(root(), "data-insert", "$RUN_START")); assert.equal(formula().value, "DATE_DIFF($RUN_START, 1)");
+  assert.match(text(byAttr(root(), "data-group", "Mapping parameters")), /none/);
+});
+
+test("M10 Expression tab: mapping parameters are offered next to the system variables", async () => {
+  await openOrders();
+  click(subtab("expression")); click(byAttr(root(), "data-pick", "system"));
+  assert.equal(findAll(root(), (e) => e.attrs["data-insert"] === "$p_status").length, 0);
+  click(byAttr(root(), "data-tab", "mapping"));
+  click(find(root(), (e) => e.classList.contains("add") && /add parameter/.test(text(e))));
+  const pName = find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "name"); pName.value = "p_status"; pName.dispatch("input");
+  click(byAttr(root(), "data-tab", "node"));
+  click(subtab("expression")); click(byAttr(root(), "data-pick", "system"));
+  assert.ok(byAttr(root(), "data-insert", "$p_status"));
+});
+
+test("M10 Validate: a failing expression shows the engine's error, keeps the editor open and keeps the text", async () => {
+  await openOrders();
+  openExpr("CUSTOMER");
+  assert.ok(okBtn().hasAttribute("disabled"), "OK waits for a successful Validate");
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer(["[exp_name] port CUSTOMER: Unexpected end of expression"], { src_orders: ["ORDER_ID"], exp_name: null });
+  typeFormula("UPPER(");
+  await validateNow();
+  assert.match(text(byAttr(root(), "data-role", "expr-errors")), /port CUSTOMER: Unexpected end of expression/);
+  assert.equal(byAttr(root(), "data-role", "expression-tab") !== undefined, true, "the editor is still open");
+  assert.equal(formula().value, "UPPER(", "the user's text is preserved");
+  assert.ok(okBtn().hasAttribute("disabled"));
+  assert.equal(analyzeCalls().pop().body.spec.nodes.find((n) => n.id === "exp_name").config.ports.find((p) => p.name === "CUSTOMER").expr, "UPPER(", "the draft is what was checked");
+  click(subtab("ports"));
+  assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(v_clean)");
+});
+
+test("M10 Validate: only errors about the selected port count; the check is not meaningful until the node's input is ready", async () => {
+  await openOrders();
+  openExpr("CUSTOMER");
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer(["[exp_name] port v_clean uses unknown field 'NOPE': add it as an input port", "[exp_name] port 'CUSTOMER_NAME' is defined twice"], { exp_name: null });
+  await validateNow();
+  assert.ok(byAttr(root(), "data-role", "expr-valid"), "problems of OTHER ports do not fail this one");
+  assert.match(text(byAttr(root(), "data-role", "expr-result")), /Other ports of this node still have problems \(2\)/);
+  assert.ok(!okBtn().hasAttribute("disabled"));
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer(["[join_customers] needs an input on port 'left'"], { src_orders: [], join_customers: null, exp_name: null });
+  typeFormula("UPPER(v_clean) "); await validateNow();
+  assert.match(text(byAttr(root(), "data-role", "expr-errors")), /cannot be fully checked yet.*needs an input on port 'left'/);
+  overrides["POST /mappings/m1/analyze"] = { __status: 500, body: { detail: "database is down" } };
+  typeFormula("UPPER(v_clean)  "); await validateNow();
+  assert.match(text(byAttr(root(), "data-role", "expr-errors")), /could not be checked: database is down/);
+  assert.ok(okBtn().hasAttribute("disabled"));
+});
+
+test("M10 OK: after a successful Validate it saves the expression to the port and returns to the Ports tab", async () => {
+  await openOrders();
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], expFields);
+  openExpr("CUSTOMER");
+  typeFormula("UPPER(TRIM(v_clean))");
+  assert.ok(okBtn().hasAttribute("disabled"));
+  await validateNow();
+  assert.match(text(byAttr(root(), "data-role", "expr-valid")), /valid/);
+  assert.ok(!okBtn().hasAttribute("disabled"));
+  assert.doesNotMatch(text(root()), /unsaved changes/, "nothing is changed before OK");
+  typeFormula("UPPER(TRIM(v_clean)) ");                                                  // editing again requires another Validate
+  assert.ok(okBtn().hasAttribute("disabled")); assert.equal(byAttr(root(), "data-role", "expr-valid"), undefined);
+  typeFormula("UPPER(TRIM(v_clean))"); await validateNow();
+  click(okBtn());
+  assert.ok(subtab("ports").classList.contains("active"), "back on the previous screen");
+  assert.equal(byAttr(root(), "data-role", "expression-tab"), undefined);
+  assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(TRIM(v_clean))");
+  assert.match(text(root()), /unsaved changes/);
+  assert.match(text(document.getElementById("toasts")), /Expression for CUSTOMER confirmed/);
+  assert.equal(byAttr(root(), "data-role", "port-draft"), undefined, "no draft is left over");
+  assert.equal((await savedPorts()).find((p) => p.name === "CUSTOMER").expr, "UPPER(TRIM(v_clean))");
+});
+
+test("M10 Cancel: discards this port's draft after asking, and returns to the Ports tab", async () => {
+  await openOrders();
+  openExpr("CUSTOMER"); typeFormula("UPPER(");
+  dom.win.confirm = () => false;
+  click(byAttr(root(), "data-action", "expr-cancel"));
+  assert.equal(formula().value, "UPPER(", "the person said no: the editor stays open");
+  dom.win.confirm = () => true;
+  click(byAttr(root(), "data-action", "expr-cancel"));
+  assert.ok(subtab("ports").classList.contains("active"));
+  assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(v_clean)");
+  openExpr("CUSTOMER"); assert.equal(formula().value, "UPPER(v_clean)");
+  click(byAttr(root(), "data-action", "expr-cancel"));                                    // nothing edited: no question asked
+});
+
+test("M10 Expression tab: a node with no ports explains what to do, and the panel opens taller for editing", async () => {
+  await openDesigner(); await analyzed();
+  click(find(root(), (e) => e.attrs["data-add"] === "expression"));
+  click(subtab("expression"));
+  assert.match(text(sectionOf("properties-panel")), /no ports yet/);
+  assert.equal(sectionOf("properties-panel").style.flexBasis, "50.0%", "the divider gives the editor room");
+  click(subtab("ports")); sectionOf("splitter").dispatch("keydown", { key: "Home" });    // a bigger panel is never shrunk
+  click(subtab("expression")); assert.equal(sectionOf("properties-panel").style.flexBasis, "80.0%");
+});
+
+test("M10 Expression tab: draft expressions survive selecting another node and coming back", async () => {
+  await openOrders();
+  openExpr("CUSTOMER"); typeFormula("LOWER(v_clean)");
+  pick("agg_totals"); assert.match(text(sectionOf("properties-panel")), /Group by/);
+  pick("exp_name");
+  assert.ok(subtab("expression").classList.contains("active"));
+  assert.equal(formula().value, "LOWER(v_clean)");
+});
+
+test("M10 Filter and the older Expression layout keep their own helper with the same function list", async () => {
+  await openDesigner(); await analyzed();
+  selectNode("flt_active");
+  assert.ok(byAttr(root(), "data-fn", "UPPER") && byAttr(root(), "data-fn", "ROUND"));
+  assert.match(text(root()), /Functions \(4\)/);
+  assert.equal(byAttr(root(), "data-role", "fn-search"), undefined, "the plain helper stays as it was");
 });

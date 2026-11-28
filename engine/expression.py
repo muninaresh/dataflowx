@@ -472,6 +472,12 @@ OPERATOR_DOCS = [
     ("Syntax", "'text'  $parameter", "Text goes in single quotes (write '' for a quote inside). $name reads a mapping parameter. $RUN_START and $RUN_DATE hold when the run started (UTC)."),
 ]
 
+# The names the engine fills in for every run (see RESERVED_PARAMS in spec.py; a test keeps the two lists equal).
+SYSTEM_VARIABLE_DOCS = [
+    ("RUN_START", "timestamp", "The date and time the run started, in UTC. The same value for every row of a run. NOW() returns the same value."),
+    ("RUN_DATE", "date", "The date the run started, in UTC. The same value for every row of a run. CURRENT_DATE() returns the same value."),
+]
+
 CATEGORY_ORDER = ["String", "Number", "Math", "Date and time", "Conversion", "Checks", "Conditional", "Empty values", "Encoding", "Errors"]
 
 

@@ -49,6 +49,7 @@ expected_groups = {"String", "Number", "Math", "Date and time", "Conversion", "C
 check("1b about 100 documented functions across the ten groups", s == 200 and len(names) >= 95 and {x["category"] for x in f["functions"]} == expected_groups, (s, len(names)))
 check("1d the names the designer needs are there", {"UPPER", "DECODE", "ADD_MONTHS", "TO_CHAR", "ERROR", "SPLIT_PART", "MD5", "NVL2"} <= set(names), names)
 check("1c each function has a signature, description and example", all(x["signature"] and x["description"] and x["example"] for x in f["functions"]) and len(f["operators"]) >= 5, f)
+check("1d system variables are listed, from the engine's own list", s == 200 and [v["name"] for v in f.get("system_variables", [])] == ["$RUN_START", "$RUN_DATE"] and all(v["type"] and v["description"] for v in f["system_variables"]), f.get("system_variables"))
 
 s, rev0 = call("GET", f"/mappings/{m['id']}/revisions", token=ta, org=org_a)
 s, a = call("POST", f"/mappings/{m['id']}/analyze", {"spec": spec}, ta, org_a)

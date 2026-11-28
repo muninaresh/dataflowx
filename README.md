@@ -8,7 +8,39 @@ M10 is M8 (Expression node ports, 99 functions, port table, helper) combined wit
 transformations and targets in the left pane, canvas on top, resizable properties panel below). M8's port table
 and helper now appear in the bottom panel, using the full width. The engine, API, database and node forms are exactly M8's;
 M10 only merges the files both versions had changed (`README.md`, `frontend/css/app.css`, `tests/ui/render.test.js`).
-Tests: 105 UI tests and 133 Python tests, all passing.
+
+### M10 addition: the Expression tab (bottom pane)
+
+Select an Expression node and the bottom pane has two sub-tabs.
+
+**Ports** is the table of ports: type (input, output, variable, pass-through), name, the I / O / V flags, datatype, a preview
+of the expression, and a **Checks** column. The check text is the designer's own rule (as in M8) or, when that finds
+nothing, what the engine last said about that port while you edited. Click a preview or **Expression…** to open that port's
+Expression tab.
+
+**Expression** shows every port in a list on the left (so you can jump between ports), then for the selected port its name,
+type, checks and the **formula** area, and on the right three lists you insert from:
+
+| List | Contents |
+|---|---|
+| Functions | all functions by category, with a search box; hover or click for signature, description and an example; operators and syntax below |
+| Ports | input, output and variable ports (a calculated port can only use ports above it; the others are greyed out) |
+| System variables | `$RUN_START` and `$RUN_DATE` (listed by the backend from the engine's own list), plus the mapping's `$parameters` |
+
+Everything is inserted **at the cursor** (a selected piece of text is replaced; the rest of the expression stays).
+Workflow: select a port, edit the formula, **Validate**, then **OK**.
+- **Validate** asks the engine to check the whole draft mapping (nothing is saved) with only this port's expression replaced, and shows the
+  engine's message for this port. If it fails, the editor stays open and your text is kept.
+- **OK** is enabled only after the current text has been validated. It writes the expression to the port, marks the mapping unsaved and returns to the Ports tab. Save the mapping as usual.
+- **Cancel** discards this port's draft (after asking) and returns.
+- Drafts are kept per port: switching ports, tabs or even nodes never loses or overwrites them (marked with a pencil). Only OK changes the port.
+- Opening the Expression tab raises the panel to at least half the workspace if it was smaller (your own divider position is not overwritten).
+
+What changed in the code: new `frontend/js/expr_editor.js` (ports helpers, the single function list, the Expression tab); `forms.js` uses it
+(the Filter and older-layout Expression helper keep their own list, built by the same function); `designer.js` supplies Validate (the existing analyze call).
+Engine: only a documentation list `SYSTEM_VARIABLE_DOCS` in `engine/expression.py`, returned by `GET /functions` as `system_variables`
+(a test keeps it equal to the engine's reserved names). **Rebuild the backend** (`docker compose up -d --build backend`) so the System variables list appears.
+Tests: 121 UI tests, 135 Python tests.
 
 ## Version M9: Mapping Designer layout (UI only)
 

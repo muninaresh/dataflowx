@@ -16,7 +16,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from engine.expression import OPERATOR_DOCS, describe_functions
+from engine.expression import OPERATOR_DOCS, SYSTEM_VARIABLE_DOCS, describe_functions
 from engine.ops import SpecError
 from engine.runner import run_spec
 from engine.spec import build_plan
@@ -204,7 +204,8 @@ def analyze_mapping(mapping_id: uuid.UUID, body: AnalyzeIn, ctx: Ctx = Depends(c
 
 @router.get("/functions")
 def list_functions(sess: dict = Depends(current_session)):
-    return {"functions": describe_functions(), "operators": [{"group": g, "symbols": sym, "help": h} for g, sym, h in OPERATOR_DOCS]}
+    return {"functions": describe_functions(), "operators": [{"group": g, "symbols": sym, "help": h} for g, sym, h in OPERATOR_DOCS],
+            "system_variables": [{"name": "$" + n, "type": t, "description": d} for n, t, d in SYSTEM_VARIABLE_DOCS]}
 
 
 @router.post("/mappings/{mapping_id}/publish", status_code=201)
