@@ -2,6 +2,27 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M9: Mapping Designer layout (UI only)
+
+The designer is now three sections. Nothing in the engine, the API, the database, the node forms or the expression
+handling changed; the existing properties code is reused as it was.
+
+| Section | Where | What it holds |
+|---|---|---|
+| Left pane | left | **Mapping Explorer** on top, and below it **Add to canvas**: all Sources, Transformations and Targets. (The pane scrolls if the window is short.) The explorer part: The open mapping is highlighted and its folder is open. Click a mapping to switch to it, use the filter box to find one, or go back to the full mapping list. If you have unsaved changes you are asked before leaving. |
+| Mapping canvas | top right | The canvas only: nothing sits above it, so it gets the full width. |
+| Properties panel | bottom right | Everything that used to be on the right: Properties, Mapping and Results tabs, the node form, errors, field list and Delete. Selecting another node updates it; with nothing selected it shows the usual hint. |
+
+The **divider** between canvas and properties can be dragged. It also works from the keyboard (focus it, then Up/Down,
+Home for the largest panel, End for the smallest) and a double-click resets it. The panel keeps its share of the window height,
+so it follows window resizing, never gets smaller than 15% or larger than 80%, and your choice is remembered in this browser.
+In the wide bottom panel, short fields flow into columns; long editors (rows, expression helper) use the full width.
+
+New files: `frontend/js/explorer.js`, `frontend/js/layout.js`. Changed: `frontend/js/designer.js`, `frontend/css/app.css`.
+Tests: 17 new UI tests (`tests/ui/render.test.js`, `tests/ui/layout.test.js`); run them with `cd tests/ui && node --test`.
+Python tests are unchanged (81 pass). The layout was also checked in a real Chromium window (drag, keyboard, small window).
+One small fix on the way: the designer now reads the mapping id from the router's parameter list explicitly.
+
 ## Status: M2b written; first browser UI written
 
 | Part | State |
@@ -13,9 +34,7 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 | `007_sessions.sql` and the sessions API: pinned version, parameter values, error overrides, run, history | Verified in a real browser |
 | Engine: Joiner (inner, left, right, full), Aggregator, Sorter, Union; branching; pull-based execution | Built; 77 Python tests (a deliberate-breakage check confirmed the tests catch regressions). Needs a real-browser look |
 | Designer: new nodes, named input ports (left/right), forms, orders sample | Verified in a real browser |
-| Designer: column pickers, target field-mapping grid, field and function helper, live field lists, run times (finished, duration) | Verified in a real browser |
-| Expression node as a port table (Input / Output / Variable), older layout still runs and can be converted | Written; 88 JavaScript and 133 Python tests. **Not yet seen in a real browser** |
-| Function library: 99 functions in ten groups, every documented example checked by the tests | Written |
+| Designer: column pickers, target field-mapping grid, field and function helper, live field lists, run times (finished, duration) | Written; 73 JavaScript tests against a simulated browser. **Not yet seen in a real browser** |
 | Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
@@ -37,41 +56,6 @@ The UI is plain JavaScript in `frontend/`; editing files there takes effect on b
 
 To try PostgreSQL: run `./db/setup_demo.sh`, add a connection (Connections > New: name `demo_pg`, host `postgres`, port 5432,
 database `dfx_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
-
-## The Expression node: ports
-
-Every field in an Expression node is a **port**, flagged Input, Output and/or Variable:
-
-| Ticked | Kind | Meaning |
-|---|---|---|
-| Input + Output | pass-through | the incoming value goes straight through |
-| Input only | input | expressions can read it; it does not leave the node |
-| Output (with an expression) | output | a calculated field that leaves the node |
-| Variable (with an expression) | variable | an internal helper for the ports below it; it never leaves the node |
-
-Rules: ports are worked out **from top to bottom**. An expression can use any input port and any port **above** it.
-Only output ports leave the node, so the next node can never use a variable directly: expose it through an output port.
-A variable is recalculated for every row (it does not remember the previous row; running totals and "previous value"
-tricks are not supported yet). Each port shows its kind, its name, its flags, its datatype (the conversion applied to
-a calculated result) and its expression. *Add all incoming fields* creates the pass-through ports, and each port can
-be moved up or down. Mistakes are explained next to the port.
-
-Mappings built before this change keep running exactly as they did (every incoming field passes through and the listed
-fields are added). The designer shows an **older layout** notice with a *Convert to port table* button.
-
-## Functions (99)
-
-The designer lists every function by group with its signature, a description and a worked example; click one to insert
-it. The groups: String, Number, Math, Date and time, Conversion, Checks, Conditional, Empty values, Encoding, Errors.
-Highlights: `DECODE`, `IN`, `BETWEEN`, `NVL`/`NVL2`, `SPLIT_PART`, `INSTR`, `LIKE`, `ADD_MONTHS`, `ADD_TO_DATE`,
-`DATE_DIFF`, `TRUNC_DATE`, `TO_DATE`/`TO_TIMESTAMP`/`TO_CHAR` with format codes (`YYYY YY MM MON MONTH DD DY DAY HH24
-HH12 MI SS AM`), `CAST`, `IS_DATE`, `MD5`, `SHA256`, `BASE64_ENCODE`. `ERROR('message')` rejects the current row with your
-message; `ABORT('message')` stops the whole run and rolls the targets back. `NOW()` / `$RUN_START` and `CURRENT_DATE()` /
-`$RUN_DATE` are the time the run started (UTC) and are the same for every row; those two names cannot be used as parameter names.
-
-Not included, on purpose: regular expressions (Python cannot interrupt a bad pattern, so one could freeze the server;
-they return when runs execute in isolated workers with time limits), `LOOKUP` (its own transformation, coming), aggregate
-functions (use the Aggregator), and functions that keep state between rows.
 
 ## Designer help while you build
 

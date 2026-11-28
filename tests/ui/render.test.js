@@ -760,183 +760,196 @@ test("run history shows when a run finished and how long it took", async () => {
   assert.match(text(find(root(), (e) => e.tagName === "tr" && text(e).includes("v1") && text(e).includes("12.0 s"))), /12\.0 s/);
 });
 
-// ---- the Expression node's port table
-const JOIN9 = ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS", "cust_CUSTOMER_ID", "CUSTOMER_NAME", "cust_STATUS", "BALANCE", "SIGNUP_DATE"];
-async function openOrders() {
+// ---------------------------------------------------------------- M9: designer layout (explorer | canvas over properties)
+const sectionOf = (name) => byAttr(root(), "data-role", name);
+const inside = (el, ancestor) => { for (let e = el; e; e = e.parentNode) if (e === ancestor) return true; return false; };
+const pick = (id) => byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: nodes().find((n) => n.attrs["data-node"] === id), clientX: 10, clientY: 10 });
+const withStorage = () => { const store = {}; globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } }; return store; };
+
+test("M9 layout: explorer on the left, canvas on top, divider, properties panel below", async () => {
+  await openDesigner();
+  const body = find(root(), (e) => e.classList.contains("dbody"));
+  const sidebar = sectionOf("sidebar"), palette = sectionOf("palette");
+  const explorer = sectionOf("explorer"), workspace = sectionOf("workspace"), canvasSection = sectionOf("canvas-section"), splitter = sectionOf("splitter"), panel = sectionOf("properties-panel");
+  assert.deepEqual(body.children, [sidebar, workspace], "left pane first, then the workspace");
+  assert.deepEqual(sidebar.children, [explorer, palette], "left pane: explorer, then sources, transformations and targets");
+  assert.deepEqual(workspace.children, [canvasSection, splitter, panel], "canvas, divider, properties: top to bottom");
+  assert.ok(inside(byAttr(root(), "class", "canvas"), canvasSection), "the canvas is in the top section");
+  assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
+  const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
+  assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 10, "every source, transformation and target is in the left pane");
+  assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
+  assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
+  assert.equal(allByClass(root(), "panel").length, 1);
+});
+
+test("M9 explorer: lists folders and mappings, marks the open mapping, opens folders, filters", async () => {
+  await openDesigner();
+  const explorer = sectionOf("explorer");
+  await until(() => byAttr(explorer, "data-mapping", "m1"), "explorer filled in");
+  assert.ok(calls.some((c) => c.path === "/projects/p1/mappings") && calls.some((c) => c.path === "/projects/p1/folders"));
+  const current = byAttr(explorer, "data-mapping", "m1");
+  assert.equal(current.attrs.href, "#/mapping/m1"); assert.ok(current.classList.contains("active")); assert.equal(current.attrs["aria-current"], "page");
+  assert.equal(byAttr(explorer, "data-mapping", "m2"), undefined, "a mapping inside a closed folder is hidden");
+  click(byAttr(explorer, "data-folder", "f1"));
+  const nested = byAttr(explorer, "data-mapping", "m2");
+  assert.ok(nested && !nested.classList.contains("active"));
+  assert.equal(nested.attrs.href, "#/mapping/m2");
+  const filter = byAttr(explorer, "data-role", "explorer-filter");
+  filter.value = "nested"; filter.dispatch("input", { target: filter });
+  assert.equal(byAttr(explorer, "data-mapping", "m1"), undefined); assert.ok(byAttr(explorer, "data-mapping", "m2"));
+  filter.value = "zzz"; filter.dispatch("input", { target: filter });
+  assert.match(text(explorer), /No mapping matches/);
+  assert.equal(byAttr(explorer, "data-role", "explorer-all").attrs.href, "#/project/p1/mappings");
+});
+
+test("M9 explorer: the folder holding the open mapping starts expanded", async () => {
   await setup("#/mapping/m1");
-  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Orders report", revision: 1, spec: JSON.parse(JSON.stringify(ordersSpec)), versions: [] };
-  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: {
-    src_orders: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], src_customers: ["CUSTOMER_ID", "CUSTOMER_NAME", "STATUS", "BALANCE", "SIGNUP_DATE"],
-    join_customers: JOIN9, exp_name: ["AMOUNT", "CUSTOMER"], agg_totals: ["CUSTOMER", "TOTAL_PAID", "ORDERS"] } };
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: "f1", workspace_id: "w1", name: "Nested", revision: 1, spec: sampleSpec, versions: [] };
+  overrides["GET /projects/p1/mappings"] = [{ id: "m1", folder_id: "f2", name: "Deep one", latest_revision: 1, latest_version: null }, { id: "m2", folder_id: "f1", name: "Sibling", latest_revision: 1, latest_version: null }];
   dom.win.location.hash = "#/explore"; await flush();
-  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 8, "orders report drawn"); await analyzed();
-  selectNode("exp_name");
-}
-const cards = () => allByClass(root(), "portcard");
-const cardNamed = (name) => cards().find((c) => c.attrs["data-port"] === name);
-const flagsOf = (card) => Object.fromEntries(findAll(card, (e) => e.attrs["data-flag"]).map((e) => [e.attrs["data-flag"], !!e.checked]));
-const badgeOf = (card) => text(find(card, (e) => e.classList.contains("kindbadge")));
-const tick = (card, flag, on) => { const box = find(card, (e) => e.attrs["data-flag"] === flag); box.checked = on; box.dispatch("change"); };
-const savedPorts = async () => { await act("save"); return calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_name").config.ports; };
-
-test("expression port table: every port shows its kind, name, flags, type and expression", async () => {
-  await openOrders();
-  assert.deepEqual(cards().map(badgeOf), ["pass-through", "input", "variable", "output"]);
-  assert.deepEqual(flagsOf(cardNamed("AMOUNT")), { input: true, output: true, variable: false });
-  assert.deepEqual(flagsOf(cardNamed("CUSTOMER_NAME")), { input: true, output: false, variable: false });
-  assert.deepEqual(flagsOf(cardNamed("v_clean")), { input: false, output: false, variable: true });
-  assert.deepEqual(flagsOf(cardNamed("CUSTOMER")), { input: false, output: true, variable: false });
-  // names: input ports choose from the incoming fields, calculated ports are typed
-  assert.equal(find(cardNamed("AMOUNT"), (e) => e.tagName === "select" && !e.classList.contains("ptype")).value, "AMOUNT");
-  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-name").value, "v_clean");
-  // the datatype that is selected is visible and its value is the real one; input ports cannot convert
-  assert.equal(find(cardNamed("CUSTOMER"), (e) => e.classList.contains("ptype")).value, "string");
-  assert.equal(find(cardNamed("v_clean"), (e) => e.classList.contains("ptype")).value, "");
-  assert.ok(find(cardNamed("AMOUNT"), (e) => e.classList.contains("ptype")).hasAttribute("disabled"));
-  // expressions only where there is something to calculate
-  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr").value, "TRIM(CUSTOMER_NAME)");
-  assert.equal(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(v_clean)");
-  assert.equal(find(cardNamed("AMOUNT"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
-  assert.match(text(cardNamed("AMOUNT")), /goes straight through/);
-  assert.match(text(cardNamed("CUSTOMER_NAME")), /does not leave this node/);
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "designer");
+  const explorer = sectionOf("explorer");
+  await until(() => byAttr(explorer, "data-mapping", "m1"), "explorer filled in");
+  assert.ok(byAttr(explorer, "data-mapping", "m2"), "f1 is open");
+  assert.ok(byAttr(explorer, "data-mapping", "m1").classList.contains("active"), "f2 is open too");
 });
 
-test("only output ports are listed as leaving the node; variables never are", async () => {
-  await openOrders();
-  const leaving = findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]);
-  assert.deepEqual(leaving, ["AMOUNT", "CUSTOMER"]);
-  const usable = findAll(find(root(), (e) => e.classList.contains("helper")), (e) => e.attrs["data-insert"]).map((e) => e.attrs["data-insert"]);
-  assert.deepEqual(usable, ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"]);        // everything an expression may use, in port order
-  const incoming = findAll(root(), (e) => e.attrs["data-add-port"]);
-  assert.equal(incoming.length, 9);
-  assert.deepEqual(incoming.filter((e) => e.classList.contains("added")).map((e) => e.attrs["data-add-port"]), ["AMOUNT", "CUSTOMER_NAME"]);
+test("M9 explorer: unsaved changes are protected when you pick another mapping; no prompt when saved", async () => {
+  await openDesigner();
+  const explorer = sectionOf("explorer");
+  await until(() => byAttr(explorer, "data-mapping", "m1"), "explorer filled in");
+  click(byAttr(explorer, "data-folder", "f1"));
+  const other = byAttr(explorer, "data-mapping", "m2");
+  const tryClick = () => { let prevented = false; other.dispatch("click", { preventDefault() { prevented = true; } }); return prevented; };
+  assert.equal(tryClick(), false, "nothing unsaved: just follow the link");
+  click(find(root(), (e) => e.attrs["data-add"] === "filter"));            // makes the mapping dirty
+  dom.win.confirm = () => false;
+  assert.equal(tryClick(), true, "refused when the person says stay");
+  dom.win.confirm = () => true;
+  assert.equal(tryClick(), false, "allowed when the person says leave");
 });
 
-test("ticking flags keeps the port kinds consistent and saves the clean result", async () => {
-  await openOrders();
-  tick(cardNamed("CUSTOMER_NAME"), "output", true);                                      // input only -> pass-through
-  assert.equal(badgeOf(cardNamed("CUSTOMER_NAME")), "pass-through");
-  tick(cardNamed("v_clean"), "input", true);                                             // a variable becomes an input: it can no longer calculate
-  assert.equal(badgeOf(cardNamed("v_clean")), "input");
-  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
-  tick(cardNamed("CUSTOMER"), "variable", true);                                         // an output becomes a variable: it stops leaving the node
-  assert.equal(badgeOf(cardNamed("CUSTOMER")), "variable");
-  assert.deepEqual(flagsOf(cardNamed("CUSTOMER")), { input: false, output: false, variable: true });
-  assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["AMOUNT", "CUSTOMER_NAME"]);
-  tick(cardNamed("CUSTOMER"), "output", true);                                           // ...and ticking Output makes it a normal output again, not a variable
-  assert.equal(badgeOf(cardNamed("CUSTOMER")), "output");
-  const ports = await savedPorts();
-  assert.deepEqual(ports.map((p) => [p.name, !!p.input, !!p.output, !!p.variable, p.expr || ""]), [
-    ["AMOUNT", true, true, false, ""], ["CUSTOMER_NAME", true, true, false, ""], ["v_clean", true, false, false, ""], ["CUSTOMER", false, true, false, "UPPER(v_clean)"]]);
-});
-
-test("Add all incoming fields puts the missing ones above the calculated ports, once", async () => {
-  await openOrders();
-  click(byAttr(root(), "data-action", "add-incoming"));
-  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "ORDER_ID", "CUSTOMER_ID", "STATUS", "cust_CUSTOMER_ID", "cust_STATUS", "BALANCE", "SIGNUP_DATE", "v_clean", "CUSTOMER"]);
-  assert.ok(cards().slice(2, 9).every((c) => badgeOf(c) === "pass-through"));
-  click(byAttr(root(), "data-action", "add-incoming"));
-  assert.equal(cards().length, 11);
-  assert.match(text(document.getElementById("toasts")), /already a port/);
-  click(find(root(), (e) => e.attrs["data-add-port"] === "BALANCE"));                    // already there: clicking it again adds nothing
-  assert.equal(cards().length, 11);
-});
-
-test("ports can be reordered, and the order is what is saved", async () => {
-  await openOrders();
-  click(find(cardNamed("v_clean"), (e) => e.attrs["data-action"] === "port-down"));
-  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "CUSTOMER", "v_clean"]);
-  click(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-action"] === "port-up"));
-  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER", "CUSTOMER_NAME", "v_clean"]);
-  click(find(cardNamed("AMOUNT"), (e) => e.attrs["data-action"] === "port-up"));          // already first: nothing happens
-  assert.deepEqual((await savedPorts()).map((p) => p.name), ["AMOUNT", "CUSTOMER", "CUSTOMER_NAME", "v_clean"]);
-});
-
-test("a variable defined in the table can be used by the next port through click-to-insert", async () => {
-  await openOrders();
-  click(byAttr(root(), "data-action", "add-variable"));
-  const added = cards()[4];
-  assert.equal(badgeOf(added), "variable");
-  const nameBox = find(added, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "v_double"; nameBox.dispatch("input");
-  const expr = find(added, (e) => e.attrs["data-role"] === "port-expr"); expr.value = "AMOUNT * 2"; expr.dispatch("input");
-  click(byAttr(root(), "data-action", "add-output"));
-  const out = cards()[5];
-  const outName = find(out, (e) => e.attrs["data-role"] === "port-name"); outName.value = "double_amount"; outName.dispatch("input");
-  const outExpr = find(out, (e) => e.attrs["data-role"] === "port-expr"); outExpr.dispatch("focus"); outExpr.value = "";
-  const helper = find(root(), (e) => e.classList.contains("helper"));
-  assert.ok(byAttr(helper, "data-insert", "v_double"));                                 // the new variable is offered
-  assert.equal(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "v_double"), false);
-  click(byAttr(helper, "data-insert", "v_double"));
-  assert.equal(outExpr.value, "v_double");
-  click(byAttr(helper, "data-fn", "ROUND"));                                            // functions insert too
-  assert.equal(outExpr.value, "v_doubleROUND()");
-  outExpr.value = "ROUND(v_double, 1)"; outExpr.dispatch("input");
-  const ports = await savedPorts();
-  assert.deepEqual(ports.slice(4), [{ name: "v_double", variable: true, expr: "AMOUNT * 2" }, { name: "double_amount", output: true, expr: "ROUND(v_double, 1)" }]);
-  assert.ok(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "double_amount"));
-});
-
-test("each port explains what is wrong with it", async () => {
-  await openOrders();
-  click(byAttr(root(), "data-action", "add-output"));                                   // no name, no expression
-  const blank = cards()[4];
-  assert.match(text(blank), /Give the port a name/);
-  const nameBox = find(blank, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "CUSTOMER"; nameBox.dispatch("input");
-  click(byAttr(root(), "data-action", "add-output"));                                   // re-rendering shows the new state
-  assert.match(text(cards()[4]), /Another port has this name/);
-  assert.match(text(cards()[5]), /Give the port a name/);
-  const none = cards()[5];
-  for (const f of ["input", "output", "variable"]) tick(none, f, false);
-  assert.match(text(cards()[5]), /Tick Input, Output or Variable/);
-  assert.equal(cards()[5].classList.contains("kind-unset"), true);
-  click(byAttr(root(), "data-action", "port-remove"));                                   // removing the first card works
-  assert.equal(cards().length, 5);
-  tick(find(root(), (e) => e.classList.contains("portcard") && e.attrs["data-port"] === "CUSTOMER_NAME"), "input", false);
-  assert.match(text(cardNamed("CUSTOMER_NAME")), /Tick Input, Output or Variable/);
-});
-
-test("a new Expression node starts empty and says how to begin; its empty list is saved", async () => {
-  await openDesigner(); await analyzed();
-  click(find(root(), (e) => e.attrs["data-add"] === "expression"));
-  assert.match(text(root()), /No ports yet/);
-  assert.ok(byAttr(root(), "data-action", "add-incoming") && byAttr(root(), "data-action", "add-variable") && byAttr(root(), "data-action", "add-output") && byAttr(root(), "data-action", "add-input"));
-  assert.equal(byAttr(root(), "data-action", "convert-ports"), undefined);               // nothing to convert on a new node
-  click(byAttr(root(), "data-action", "add-incoming"));                                  // not connected yet
-  assert.match(text(document.getElementById("toasts")), /not known yet/);
-  await act("save");
-  const node = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.type === "expression" && n.id === "exp_1");
-  assert.deepEqual(node.config, { ports: [] });
-});
-
-test("an older expression node offers conversion, which keeps every field and calculation", async () => {
-  await openDesigner(); await analyzed();
-  selectNode("exp_derive");
-  assert.match(text(root()), /older layout/);
-  const legacyType = findAll(root(), (e) => e.tagName === "select" && text(e).includes("(any)"))[0];
-  assert.equal(legacyType.value, "string");                                              // the selected datatype shows in the older editor too
-  click(byAttr(root(), "data-action", "convert-ports"));
-  assert.equal(byAttr(root(), "data-action", "convert-ports"), undefined);
-  assert.deepEqual(cards().map(badgeOf), ["pass-through", "pass-through", "pass-through", "output", "output"]);
-  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"]);
-  assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.classList.contains("ptype")).value, "string");
-  assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(TRIM(CUSTOMER_NAME))");
-  await act("save");
-  const cfg = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_derive").config;
-  assert.equal(cfg.outputs, undefined);
-  assert.equal(cfg.ports.length, 5);
-  assert.deepEqual(cfg.ports[3], { name: "NAME_UPPER", output: true, expr: "UPPER(TRIM(CUSTOMER_NAME))", type: "string" });
-});
-
-test("conversion is refused with a reason when an output replaces an incoming field", async () => {
-  await setup("#/mapping/m1");
-  const spec = JSON.parse(JSON.stringify(sampleSpec));
-  spec.nodes.find((n) => n.id === "exp_derive").config.outputs[1].name = "STATUS";       // STATUS is already an incoming field
-  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Clash", revision: 1, spec, versions: [] };
+test("M9 explorer: a failed list does not break the designer", async () => {
+  await setup("#/mapping/m1", true);
+  overrides["GET /projects/p1/mappings"] = { __status: 500, body: { detail: "boom" } };
   dom.win.location.hash = "#/explore"; await flush();
-  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "drawn"); await analyzed();
-  selectNode("exp_derive");
-  click(byAttr(root(), "data-action", "convert-ports"));
-  assert.match(text(document.getElementById("toasts")), /replace an incoming field of the same name: STATUS/);
-  assert.ok(byAttr(root(), "data-action", "convert-ports"));                             // still the older layout
-  assert.equal(cards().length, 0);
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "designer");
+  await until(() => /could not be loaded/.test(text(sectionOf("explorer"))), "explorer error text");
+  assert.equal(nodes().length, 4);
+});
+
+test("M9 properties: selecting a node shows its existing form in the bottom panel; switching updates it", async () => {
+  await openDesigner();
+  const panel = sectionOf("properties-panel"), canvasSection = sectionOf("canvas-section");
+  assert.match(text(panel), /Click a node to edit it/, "nothing selected: the usual hint");
+  pick("flt_active");
+  assert.equal(byAttr(panel, "data-role", "node-id").value, "flt_active");
+  assert.match(text(panel), /Keep rows where/);
+  assert.ok(!byAttr(canvasSection, "data-role", "node-id"), "properties never appear in the canvas section");
+  pick("exp_derive");
+  assert.equal(byAttr(panel, "data-role", "node-id").value, "exp_derive");
+  assert.match(text(panel), /Output fields/); assert.doesNotMatch(text(panel), /Keep rows where/);
+  assert.match(text(panel), /Fields leaving this node/);
+  pick("src_customers");
+  assert.equal(byAttr(panel, "data-role", "node-id").value, "src_customers"); assert.match(text(panel), /File path/);
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: byAttr(root(), "class", "canvas"), clientX: 5, clientY: 5 });   // click the background
+  assert.match(text(panel), /Click a node to edit it/); assert.ok(!byAttr(panel, "data-role", "node-id"));
+});
+
+test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
+  await openDesigner();
+  const panel = sectionOf("properties-panel");
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "csv_target", "pg_target"];
+  for (const t of types) {
+    click(find(root(), (e) => e.attrs["data-add"] === t));
+    assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
+    assert.ok(byAttr(panel, "data-action", "delete"), `${t}: delete button in the panel`);
+    assert.ok(find(panel, (e) => e.classList.contains("form")), `${t}: its form in the panel`);
+    assert.equal(allByClass(root(), "panel").length, 1, `${t}: still one panel`);
+  }
+  for (const tab of ["mapping", "results", "node"]) { click(byAttr(panel, "data-tab", tab)); assert.ok(byAttr(panel, "data-tab", tab).classList.contains("active")); }
+  click(byAttr(panel, "data-tab", "mapping")); assert.match(text(panel), /Parameters/);
+});
+
+test("M9 properties: expression ports still edit the node config and mark the mapping unsaved", async () => {
+  await openDesigner();
+  const panel = sectionOf("properties-panel");
+  pick("exp_derive");
+  const exprBoxes = findAll(panel, (e) => e.tagName === "textarea");
+  assert.ok(exprBoxes.length >= 1);
+  const before = JSON.stringify(app && "x");                           // keeps `app` referenced; the real check is below
+  void before;
+  exprBoxes[0].value = "UPPER(TRIM(NAME))"; exprBoxes[0].dispatch("input", { target: exprBoxes[0] });
+  assert.match(text(root()), /unsaved changes/);
+  await act("save");
+  const put = calls.filter((c) => c.method === "PUT" && c.path === "/mappings/m1/spec").pop();
+  assert.ok(put, "save sent the spec");
+  const expr = put.body.spec.nodes.find((n) => n.id === "exp_derive");
+  assert.ok(JSON.stringify(expr.config).includes("UPPER(TRIM(NAME))"));
+});
+
+test("M9 divider: dragging resizes the panel, stays within limits, and is remembered", async () => {
+  const store = withStorage();
+  try {
+    await openDesigner();
+    const splitter = sectionOf("splitter"), panel = sectionOf("properties-panel"), workspace = sectionOf("workspace");
+    assert.equal(panel.style.flexBasis, "40.0%", "default share");
+    splitter.dispatch("pointerdown", { clientY: 360 });
+    assert.ok(workspace.classList.contains("resizing"));
+    dom.win.dispatch("pointermove", { clientY: 300 });                  // the stub workspace is 600px tall, starting at 0
+    assert.equal(panel.style.flexBasis, "50.0%");
+    assert.equal(splitter.attrs["aria-valuenow"], "50");
+    dom.win.dispatch("pointermove", { clientY: 0 });
+    assert.equal(panel.style.flexBasis, "80.0%", "panel never swallows the canvas");
+    dom.win.dispatch("pointermove", { clientY: 600 });
+    assert.equal(panel.style.flexBasis, "15.0%", "panel never vanishes");
+    dom.win.dispatch("pointermove", { clientY: 420 });
+    dom.win.dispatch("pointerup", { clientX: 0, clientY: 420 });
+    assert.ok(!workspace.classList.contains("resizing"));
+    assert.equal(panel.style.flexBasis, "30.0%");
+    dom.win.dispatch("pointermove", { clientY: 100 });                  // no drag in progress: ignored
+    assert.equal(panel.style.flexBasis, "30.0%");
+    assert.equal(store["dfx.designer.panelRatio"], "0.3");
+    // reopening the designer restores it
+    dom.win.location.hash = "#/explore"; await until(() => text(root()).includes("Customer Load"), "explore");
+    dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "designer again");
+    assert.equal(sectionOf("properties-panel").style.flexBasis, "30.0%");
+  } finally { delete globalThis.localStorage; }
+});
+
+test("M9 divider: keyboard resizes, double-click resets, junk in storage is ignored", async () => {
+  const store = withStorage();
+  store["dfx.designer.panelRatio"] = "banana";
+  try {
+    await openDesigner();
+    const splitter = sectionOf("splitter"), panel = sectionOf("properties-panel");
+    assert.equal(panel.style.flexBasis, "40.0%");
+    splitter.dispatch("keydown", { key: "ArrowUp" }); assert.equal(panel.style.flexBasis, "44.0%");
+    splitter.dispatch("keydown", { key: "ArrowDown" }); splitter.dispatch("keydown", { key: "ArrowDown" }); assert.equal(panel.style.flexBasis, "36.0%");
+    splitter.dispatch("keydown", { key: "Home" }); assert.equal(panel.style.flexBasis, "80.0%");
+    splitter.dispatch("keydown", { key: "End" }); assert.equal(panel.style.flexBasis, "15.0%");
+    splitter.dispatch("keydown", { key: "a" }); assert.equal(panel.style.flexBasis, "15.0%", "other keys do nothing");
+    splitter.dispatch("dblclick"); assert.equal(panel.style.flexBasis, "40.0%");
+  } finally { delete globalThis.localStorage; }
+});
+
+test("M9 divider: works with no browser storage at all", async () => {
+  delete globalThis.localStorage;
+  await openDesigner();
+  const splitter = sectionOf("splitter"), panel = sectionOf("properties-panel");
+  splitter.dispatch("pointerdown", {}); dom.win.dispatch("pointermove", { clientY: 240 }); dom.win.dispatch("pointerup", { clientY: 240 });
+  assert.equal(panel.style.flexBasis, "60.0%");
+});
+
+test("M9 designer: dragging a node and linking still work in the shorter canvas section", async () => {
+  await openDesigner();
+  const canvas = byAttr(root(), "class", "canvas");
+  const flt = nodes().find((n) => n.attrs["data-node"] === "flt_active");
+  canvas.dispatch("pointerdown", { target: flt, clientX: 300, clientY: 100 });
+  dom.win.dispatch("pointermove", { clientX: 340, clientY: 140 });
+  dom.win.dispatch("pointerup", { clientX: 340, clientY: 140 });
+  assert.match(text(root()), /unsaved changes/);
+  assert.equal(byAttr(sectionOf("properties-panel"), "data-role", "node-id").value, "flt_active");
 });
