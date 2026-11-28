@@ -175,10 +175,25 @@ export const TEMPLATES = {
       "id": "exp_name",
       "type": "expression",
       "config": {
-        "outputs": [
+        "ports": [
+          {
+            "name": "AMOUNT",
+            "input": true,
+            "output": true
+          },
+          {
+            "name": "CUSTOMER_NAME",
+            "input": true
+          },
+          {
+            "name": "v_clean",
+            "variable": true,
+            "expr": "TRIM(CUSTOMER_NAME)"
+          },
           {
             "name": "CUSTOMER",
-            "expr": "UPPER(TRIM(CUSTOMER_NAME))",
+            "output": true,
+            "expr": "UPPER(v_clean)",
             "type": "string"
           }
         ]
