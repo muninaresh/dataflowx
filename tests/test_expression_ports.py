@@ -197,3 +197,18 @@ class OlderMappingsKeepWorking(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SystemVariableDocsTests(unittest.TestCase):
+    """The Expression editor lists system variables from the engine's own documentation data."""
+
+    def test_documented_names_are_exactly_the_reserved_parameters(self):
+        from engine.expression import SYSTEM_VARIABLE_DOCS
+        from engine.spec import RESERVED_PARAMS
+        self.assertEqual([n for n, _, _ in SYSTEM_VARIABLE_DOCS], list(RESERVED_PARAMS))
+        self.assertTrue(all(t and d for _, t, d in SYSTEM_VARIABLE_DOCS))
+
+    def test_documented_variables_are_really_usable_in_expressions(self):
+        from engine.expression import SYSTEM_VARIABLE_DOCS, parse, params_in
+        for name, _, _ in SYSTEM_VARIABLE_DOCS:
+            self.assertEqual(params_in(parse(f"${name}")), {name})

@@ -5,6 +5,7 @@ import * as M from "./model.js";
 import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
 import { mappingExplorer } from "./explorer.js";
+import { newEditorState, interpretCheck } from "./expr_editor.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
@@ -27,6 +28,8 @@ export async function designerPage(root, routeParams) {
   const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
     live: { fields: {}, errors: [] }, hooks: [], targetCols: {}, colsTried: {} };
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
+  const editors = new WeakMap();   // per Expression node: open sub-tab, selected port and unconfirmed drafts (kept while you look at other nodes)
+  const editorState = (node) => { if (!editors.has(node)) editors.set(node, newEditorState()); return editors.get(node); };
   const view = { tx: 20, ty: 20, k: 1 };
 
   // ---------- canvas ----------
@@ -213,6 +216,16 @@ export async function designerPage(root, routeParams) {
     const link = M.upstreamsOf(st.model, nodeId).find((l) => l.port === port);
     return link ? st.live.fields[link.from] || [] : [];
   };
+  // Validate in the Expression tab: the engine checks the whole DRAFT mapping (nothing is saved) with only this port's expression replaced,
+  // and the answer is narrowed to this port. No second parser lives in the browser.
+  async function checkExpression(node, port, text) {
+    if (!port.name) return { ok: false, messages: ["Give the port a name first (on the Ports tab)."] };
+    const copy = JSON.parse(JSON.stringify(st.model));
+    const draft = M.getNode(copy, node.id).config.ports[node.config.ports.indexOf(port)];
+    draft.expr = text;
+    const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(copy) });
+    return interpretCheck(r, node.id, port.name);
+  }
   const colKey = (node) => `${node.config.connection || ""}|${node.config.object || ""}`;
   async function loadTargetColumns(node, quiet = false) {
     const c = node.config, id = connIds[c.connection];
@@ -286,6 +299,9 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
+      editorState, checkExpression, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
+      parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
+      engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
     if (node.type === "pg_target" && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
@@ -297,7 +313,8 @@ export async function designerPage(root, routeParams) {
       if (!r.ok) { toast(r.reason, "error"); e.target.value = node.id; return; }
       st.sel = { kind: "node", id: e.target.value.trim() }; touch(); renderPanel();
     });
-    return h("div", { class: "pnode" },
+    const editing = node.type === "expression" && editorState(node).view === "expression";   // the Expression tab gets a compact header and more height
+    return h("div", { class: `pnode${editing ? " editing" : ""}` },
       h("div", { class: "phead" },
         h("h3", {}, info.label),
         h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),

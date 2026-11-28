@@ -130,3 +130,47 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .flag { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; font-size: 12px; cursor: pointer; } .ptype { width: 150px; max-width: 150px; }
 .portcard textarea { width: 100%; }
 .chip.added { opacity: .45; } .chip.static { cursor: default; background: #f4f6fa; }
+
+/* ---- M10: Ports table and Expression tab in the bottom panel ---- */
+.panel .form > .exprwork { grid-column: 1 / -1; min-width: 0; }
+.subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.subtab { font: inherit; background: none; border: none; padding: 6px 12px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--muted); } .subtab.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 600; }
+
+.portcard, .porthdr { display: grid; grid-template-columns: 100px minmax(130px, 1fr) auto 150px minmax(170px, 1.6fr) minmax(150px, 1fr) auto; grid-template-areas: "kind name flags type expr check actions"; gap: 6px 10px; align-items: center; }
+.porthdr { padding: 0 8px 0 12px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.porthdr span:nth-child(1) { grid-area: kind; } .porthdr span:nth-child(2) { grid-area: name; } .porthdr span:nth-child(3) { grid-area: flags; } .porthdr span:nth-child(4) { grid-area: type; } .porthdr span:nth-child(5) { grid-area: expr; } .porthdr span:nth-child(6) { grid-area: check; }
+.pc-kind { grid-area: kind; justify-self: start; } .pc-name { grid-area: name; min-width: 0; } .pc-flags { grid-area: flags; display: flex; gap: 8px; } .pc-type { grid-area: type; min-width: 0; }
+.pc-expr { grid-area: expr; display: flex; gap: 6px; align-items: center; min-width: 0; } .pc-check { grid-area: check; display: flex; flex-direction: column; gap: 2px; min-width: 0; } .pc-actions { grid-area: actions; display: flex; gap: 4px; }
+.pc-type .ptype { width: 100%; max-width: none; } .pc-name .pname { min-width: 0; width: 100%; }
+.exprprev { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, Consolas, monospace; text-align: left; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exprprev:hover { border-color: var(--brand); } .exprprev.empty { color: var(--muted); font-style: italic; }
+
+.exgrid { display: grid; grid-template-columns: minmax(160px, 210px) minmax(300px, 1fr) minmax(260px, 380px); gap: 16px; align-items: start; }
+.exports { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow: auto; }
+.exportitem { display: flex; align-items: center; gap: 6px; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-left: 4px solid #9aa5b5; border-radius: 6px; background: #fff; cursor: pointer; }
+.exportitem:hover { border-color: var(--brand); } .exportitem.active { background: #e3ecfa; border-color: var(--brand); }
+.exportitem.kind-pass-through { border-left-color: #2b7a78; } .exportitem.kind-output { border-left-color: #a5573a; } .exportitem.kind-variable { border-left-color: #8a5bb5; } .exportitem.kind-unset { border-left-color: var(--bad); }
+.exname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .edited { color: var(--warn); }
+.exmeta-row { display: flex; gap: 8px 24px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 8px; }
+.exmeta { display: flex; flex-direction: column; gap: 2px; } .exmeta.grow { flex: 1; min-width: 200px; } .errors.tight { margin: 0; }
+.formula { width: 100%; min-height: 140px; }
+.exbuttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; } .exresult { margin-top: 8px; } .exresult p { margin: 0; }
+.expicker { border: 1px solid var(--line); border-radius: 8px; background: #fff; display: flex; flex-direction: column; max-height: 380px; min-width: 0; }
+.picktabs { display: flex; border-bottom: 1px solid var(--line); } .picktab { flex: 1; font: inherit; font-size: 12px; background: none; border: none; padding: 7px 6px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; } .picktab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--brand); }
+.pickbody { padding: 8px; overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; } .pickbody input[type=text] { margin-bottom: 2px; }
+.pgroup h5 { margin: 4px 0 4px; font-size: 12px; color: var(--muted); } .sysvar { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; margin-bottom: 6px; }
+.chip:disabled { opacity: .4; cursor: not-allowed; } .portchip.kind-variable { border-color: #cdb6e6; } .portchip.kind-output { border-color: #e2b8a6; }
+
+@media (max-width: 1100px) {
+  .portcard, .porthdr { grid-template-columns: 100px minmax(120px, 1fr) auto minmax(120px, 170px) auto; grid-template-areas: "kind name flags type actions" "expr expr expr check check"; }
+  .porthdr { display: none; }
+  .exgrid { grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); } .exgrid .expicker { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) {
+  .portcard { grid-template-columns: 1fr 1fr; grid-template-areas: "kind actions" "name name" "flags type" "expr expr" "check check"; }
+  .exgrid { grid-template-columns: 1fr; }
+}
+
+.pnode.editing .phead { margin-top: 0; gap: 12px; align-items: center; } .pnode.editing .phead h3 { margin: 0; }
+.pnode.editing .idfield { flex-direction: row; align-items: center; width: auto; } .pnode.editing .idfield input { width: 200px; } .pnode.editing .idfield .help { display: none; }
+.pnode.editing .formula { min-height: 110px; }
