@@ -80,7 +80,7 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .phead { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-top: 4px; } .phead h3 { margin: 22px 0 0; }
 .phead .idfield { width: 280px; max-width: 100%; }
 .panel .pnode > .form, .panel .pbody > .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px 24px; align-items: start; }
-.panel .form > .helper, .panel .form > .field:has(.rows), .panel .form > .field:has(.mapbar), .panel .form > details, .panel .form > p, .panel .form > textarea { grid-column: 1 / -1; }
+.panel .form > .helper, .panel .form > .notice, .panel .form > .field:has(.ports), .panel .form > .field:has(.rows), .panel .form > .field:has(.mapbar), .panel .form > details, .panel .form > p, .panel .form > textarea { grid-column: 1 / -1; }
 @media (max-width: 760px) { .sidebar { width: 170px; } .explorer, .palette { padding: 6px; } .panel { padding: 0 8px 16px; } }
 
 .node { cursor: move; } .node .box { fill: #fff; stroke: #9aa5b5; stroke-width: 1.5; } .node.selected .box { stroke: var(--brand); stroke-width: 2.5; } .node.err .box { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 5 3; }
@@ -119,3 +119,14 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .mapbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; } .maprow .picker { flex: 1; }
 .warn { color: var(--warn); font-size: 12px; margin: 4px 0; }
+
+.row textarea { flex: 3; min-width: 0; } .row select { max-width: 40%; }
+.notice { background: #fff8e6; border: 1px solid #f0d58a; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; } .notice p { margin: 0 0 6px; font-size: 12px; }
+.ports { display: flex; flex-direction: column; gap: 8px; }
+.portcard { border: 1px solid var(--line); border-left: 4px solid #9aa5b5; border-radius: 8px; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+.portcard.kind-pass-through { border-left-color: #2b7a78; } .portcard.kind-input { border-left-color: #7b8aa0; } .portcard.kind-output { border-left-color: #a5573a; } .portcard.kind-variable { border-left-color: #8a5bb5; background: #faf7fd; } .portcard.kind-unset { border-left-color: var(--bad); }
+.porthead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .pname { flex: 1; min-width: 120px; display: flex; } .pname > * { flex: 1; min-width: 0; }
+.kindbadge { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 10px; background: #eef0f3; color: var(--muted); white-space: nowrap; }
+.flag { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; font-size: 12px; cursor: pointer; } .ptype { width: 150px; max-width: 150px; }
+.portcard textarea { width: 100%; }
+.chip.added { opacity: .45; } .chip.static { cursor: default; background: #f4f6fa; }

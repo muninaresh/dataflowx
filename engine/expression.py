@@ -320,7 +320,7 @@ def evaluate(node, row, params=None):
             return fn(*values)
         except EvalError:
             raise
-        except (ValueError, TypeError, InvalidOperation) as exc:
+        except (ValueError, TypeError, ArithmeticError) as exc:   # ArithmeticError covers division by zero, overflow and invalid decimals
             raise EvalError(f"{name}: {exc}")
     raise EvalError(f"Unsupported node {kind}")
 
@@ -438,28 +438,29 @@ FUNCTIONS = {
 }
 
 
-# Shown in the designer's function list. A test makes sure every function in FUNCTIONS is documented here.
+# Shown in the designer's function list: (category, signature, description, example expression, its result).
+# A test evaluates every example and compares it with the result written here, so the documentation cannot drift.
 FUNCTION_DOCS = {
-    "UPPER": ("String", "UPPER(text)", "Converts text to capital letters.", "UPPER('abc') = 'ABC'"),
-    "LOWER": ("String", "LOWER(text)", "Converts text to small letters.", "LOWER('ABC') = 'abc'"),
-    "TRIM": ("String", "TRIM(text)", "Removes spaces from both ends.", "TRIM('  hi ') = 'hi'"),
-    "LENGTH": ("String", "LENGTH(text)", "Number of characters.", "LENGTH('abc') = 3"),
-    "SUBSTR": ("String", "SUBSTR(text, start [, length])", "Part of the text; the first character is position 1.", "SUBSTR('abcdef', 2, 3) = 'bcd'"),
-    "CONCAT": ("String", "CONCAT(a, b [, ...])", "Joins values into one text. Any empty value makes the result empty; the || operator does the same.", "CONCAT(FIRST, ' ', LAST)"),
-    "REPLACE": ("String", "REPLACE(text, find, replacement)", "Replaces every occurrence of one text with another.", "REPLACE('a-b', '-', '/') = 'a/b'"),
-    "LPAD": ("String", "LPAD(text, length [, pad])", "Pads on the left up to a length (or cuts to that length).", "LPAD('7', 3, '0') = '007'"),
-    "ABS": ("Number", "ABS(number)", "Absolute value.", "ABS(-5) = 5"),
-    "MOD": ("Number", "MOD(a, b)", "Remainder of a divided by b.", "MOD(10, 3) = 1"),
-    "ROUND": ("Number", "ROUND(number [, decimals])", "Rounds half up; with no decimals the result is a whole number.", "ROUND(2.675, 2) = 2.68"),
-    "TO_INTEGER": ("Conversion", "TO_INTEGER(value)", "Converts text or a number to a whole number (decimals are cut off).", "TO_INTEGER('42') = 42"),
-    "TO_DECIMAL": ("Conversion", "TO_DECIMAL(value)", "Converts text or a number to an exact decimal.", "TO_DECIMAL('1.50')"),
-    "TO_CHAR": ("Conversion", "TO_CHAR(value)", "Converts any value to text.", "TO_CHAR(42) = '42'"),
-    "TO_DATE": ("Date and time", "TO_DATE(value)", "Converts text such as 2024-03-31 (or a timestamp) to a date.", "TO_DATE('2024-03-31')"),
-    "ADD_DAYS": ("Date and time", "ADD_DAYS(date, days)", "Adds days to a date (use a negative number to go back).", "ADD_DAYS('2024-01-30', 3) = 2024-02-02"),
-    "IIF": ("Conditional", "IIF(condition, if_true, if_false)", "Chooses between two values. Only the chosen branch is calculated.", "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')"),
-    "COALESCE": ("Empty values", "COALESCE(a, b [, ...])", "The first value that is not empty.", "COALESCE(PHONE, MOBILE, 'none')"),
-    "NULLIF": ("Empty values", "NULLIF(a, b)", "Empty when a equals b, otherwise a.", "NULLIF(STATUS, 'N/A')"),
-    "ISNULL": ("Empty values", "ISNULL(value)", "True when the value is empty.", "ISNULL(PHONE)"),
+    "UPPER": ("String", "UPPER(text)", "Converts text to capital letters.", "UPPER('abc')", "'ABC'"),
+    "LOWER": ("String", "LOWER(text)", "Converts text to small letters.", "LOWER('ABC')", "'abc'"),
+    "TRIM": ("String", "TRIM(text)", "Removes spaces from both ends.", "TRIM('  hi ')", "'hi'"),
+    "LENGTH": ("String", "LENGTH(text)", "Number of characters.", "LENGTH('abc')", "3"),
+    "SUBSTR": ("String", "SUBSTR(text, start [, length])", "Part of the text; the first character is position 1. A negative start counts from the end.", "SUBSTR('abcdef', 2, 3)", "'bcd'"),
+    "CONCAT": ("String", "CONCAT(a, b [, ...])", "Joins values into one text. Any empty value makes the result empty (use CONCAT_WS to skip empty values); the || operator does the same.", "CONCAT('a', 'b', 'c')", "'abc'"),
+    "REPLACE": ("String", "REPLACE(text, find, replacement)", "Replaces every occurrence of one text with another.", "REPLACE('a-b', '-', '/')", "'a/b'"),
+    "LPAD": ("String", "LPAD(text, length [, pad])", "Pads on the left up to a length (or cuts to that length).", "LPAD('7', 3, '0')", "'007'"),
+    "ABS": ("Number", "ABS(number)", "Absolute value.", "ABS(-5)", "5"),
+    "MOD": ("Number", "MOD(a, b)", "Remainder of a divided by b.", "MOD(10, 3)", "1"),
+    "ROUND": ("Number", "ROUND(number [, decimals])", "Rounds half up; with no decimals the result is a whole number.", "ROUND(2.675, 2)", "2.68"),
+    "TO_INTEGER": ("Conversion", "TO_INTEGER(value)", "Converts text or a number to a whole number (decimals are cut off).", "TO_INTEGER('42')", "42"),
+    "TO_DECIMAL": ("Conversion", "TO_DECIMAL(value)", "Converts text or a number to an exact decimal.", "TO_DECIMAL('1.50')", "1.50"),
+    "TO_CHAR": ("Conversion", "TO_CHAR(value [, format])", "Converts any value to text. For dates and timestamps give a format with YYYY YY MM MON MONTH DD DY DAY HH24 HH12 MI SS AM.", "TO_CHAR(TO_DATE('2024-03-31'), 'DD/MM/YYYY')", "'31/03/2024'"),
+    "TO_DATE": ("Date and time", "TO_DATE(text [, format])", "Converts text to a date: ISO layout (2024-03-31) by default, or with format codes.", "TO_DATE('31/03/2024', 'DD/MM/YYYY')", "2024-03-31"),
+    "ADD_DAYS": ("Date and time", "ADD_DAYS(date, days)", "Adds days to a date (use a negative number to go back).", "ADD_DAYS(TO_DATE('2024-01-30'), 3)", "2024-02-02"),
+    "IIF": ("Conditional", "IIF(condition, if_true, if_false)", "Chooses between two values. Only the chosen branch is calculated.", "IIF(5 >= 3, 'big', 'small')", "'big'"),
+    "COALESCE": ("Empty values", "COALESCE(a, b [, ...])", "The first value that is not empty.", "COALESCE(NULL, NULL, 7)", "7"),
+    "NULLIF": ("Empty values", "NULLIF(a, b)", "Empty when a equals b, otherwise a.", "NULLIF(5, 5)", "NULL"),
+    "ISNULL": ("Empty values", "ISNULL(value)", "True when the value is empty.", "ISNULL(NULL)", "TRUE"),
 }
 
 OPERATOR_DOCS = [
@@ -468,13 +469,39 @@ OPERATOR_DOCS = [
     ("Compare", "=  <>  <  <=  >  >=", "An empty value compared with anything is unknown, which counts as not true."),
     ("Logic", "AND  OR  NOT", "Combine conditions."),
     ("Empty", "IS NULL  IS NOT NULL", "Test for an empty value: PHONE IS NULL"),
-    ("Syntax", "'text'  $parameter", "Text goes in single quotes (write '' for a quote inside). $name reads a mapping parameter."),
+    ("Syntax", "'text'  $parameter", "Text goes in single quotes (write '' for a quote inside). $name reads a mapping parameter. $RUN_START and $RUN_DATE hold when the run started (UTC)."),
 ]
 
-CATEGORY_ORDER = ["String", "Number", "Date and time", "Conversion", "Conditional", "Empty values"]
+CATEGORY_ORDER = ["String", "Number", "Math", "Date and time", "Conversion", "Checks", "Conditional", "Empty values", "Encoding", "Errors"]
+
+
+def display(v):
+    """How a value is written in the documentation examples."""
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, str):
+        return "'" + v.replace("'", "''") + "'"
+    if isinstance(v, Decimal):
+        return format(v, "f")
+    if isinstance(v, datetime):
+        return v.isoformat(sep=" ")
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, float):
+        return repr(v)
+    return str(v)
 
 
 def describe_functions():
     """[{name, category, signature, description, example}] in a friendly order, for the designer."""
-    rows = [{"name": n, "category": d[0], "signature": d[1], "description": d[2], "example": d[3]} for n, d in FUNCTION_DOCS.items()]
+    rows = [{"name": n, "category": d[0], "signature": d[1], "description": d[2], "example": d[3] if d[4] is None else f"{d[3]} = {d[4]}"} for n, d in FUNCTION_DOCS.items()]
     return sorted(rows, key=lambda r: (CATEGORY_ORDER.index(r["category"]), r["name"]))
+
+
+# The extended library (about 80 more functions). Imported last because it builds on everything above.
+from . import functions_ext as _ext  # noqa: E402
+
+_ext.register(FUNCTIONS, FUNCTION_DOCS)
+AbortRun = _ext.AbortRun
