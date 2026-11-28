@@ -1,6 +1,7 @@
 """Pipeline specification: structural validation, graph checks and field propagation."""
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_multi import MULTI_OPS
@@ -8,6 +9,7 @@ from .pg_ops import PG_OPS
 
 ALL_OPS = {**OPS, **PG_OPS, **MULTI_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
+RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
 _ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -42,6 +44,9 @@ def _resolve_params(spec, overrides, errors):
         if not name or typ not in TYPES:
             errors.append(f"parameter {name!r}: needs a name and a type from {TYPES}")
             continue
+        if name in RESERVED_PARAMS:
+            errors.append(f"parameter name {name} is reserved: the engine sets it (the time the run started, UTC)")
+            continue
         declared[name] = typ
         if "default" in p:
             try:
@@ -59,6 +64,8 @@ def _resolve_params(spec, overrides, errors):
     for name in declared:
         if name not in values:
             errors.append(f"parameter {name} has no default and no value was supplied")
+    started = datetime.now(timezone.utc).replace(tzinfo=None)
+    values["RUN_START"], values["RUN_DATE"] = started, started.date()
     return values
 
 

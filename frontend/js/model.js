@@ -14,7 +14,7 @@ export const NODE_TYPES = {
   filter: { label: "Filter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flt",
     defaults: () => ({ condition: "" }) },
   expression: { label: "Expression", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "exp",
-    defaults: () => ({ outputs: [{ name: "", expr: "", type: "" }] }) },
+    defaults: () => ({ ports: [] }) },
   joiner: { label: "Joiner", group: "Transformations", inPorts: [{ name: "left", max: 1 }, { name: "right", max: 1 }], outputs: 1, color: "#3a6ea5", prefix: "join",
     defaults: () => ({ join_type: "inner", conditions: [{ left: "", right: "" }], right_prefix: "right_" }) },
   aggregator: { label: "Aggregator", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "agg",
@@ -53,9 +53,37 @@ export function cleanConfig(type, config) {
   if (c.strategy !== "truncate_load") delete c.confirm_truncate;
   if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
+  if (Array.isArray(c.ports)) {
+    c.ports = c.ports.filter((p) => p && p.name).map((p) => {
+      const q = { name: p.name };
+      if (p.variable) q.variable = true;                     // a variable is never input or output
+      else { if (p.input) q.input = true; if (p.output) q.output = true; }
+      const calculated = p.variable || !p.input;              // a variable always calculates, whatever stale flags it carries
+      if (calculated && p.expr) q.expr = p.expr;             // an input port has no expression of its own
+      if (calculated && p.type) q.type = p.type;
+      return q;
+    });
+  }
   if (Array.isArray(c.group_by)) c.group_by = c.group_by.filter(Boolean);
   if (Array.isArray(c.aggregates)) c.aggregates = c.aggregates.filter((a) => a && (a.name || a.field)).map((a) => dropEmpty(a.function === "count_all" ? { name: a.name, function: a.function } : a));
-  return dropEmpty(c);
+  const cleaned = dropEmpty(c);
+  if (Array.isArray(config && config.ports) && !cleaned.ports) cleaned.ports = [];   // an empty port list is still the port style
+  return cleaned;
+}
+
+/** Turns an older expression node (every incoming field passes through, outputs are added) into the port table. */
+export function legacyToPorts(config, incoming) {
+  const outputs = ((config && config.outputs) || []).filter((o) => o && o.name);
+  if (!incoming || !incoming.length) return { ok: false, reason: "The incoming fields are not known yet: connect this node's input and wait a moment." };
+  const clash = outputs.map((o) => o.name).filter((n) => incoming.includes(n));
+  if (clash.length) return { ok: false, reason: `These outputs replace an incoming field of the same name: ${clash.join(", ")}. Rename them first, then convert.` };
+  const ports = incoming.map((f) => ({ name: f, input: true, output: true }));
+  for (const o of outputs) {
+    const p = { name: o.name, output: true, expr: o.expr || "" };
+    if (o.type) p.type = o.type;
+    ports.push(p);
+  }
+  return { ok: true, ports };
 }
 
 export function fromSpec(spec) {
@@ -205,7 +233,14 @@ export function summary(node) {
     case "csv_source": return c.path ? cut(c.path) : "choose a file";
     case "pg_source": return c.object ? cut(c.object) : c.query ? "SQL query" : "choose a table";
     case "filter": return c.condition ? cut(c.condition) : "add a condition";
-    case "expression": { const n = (c.outputs || []).filter((o) => o.name).length; return n ? `${n} output field${n > 1 ? "s" : ""}` : "add output fields"; }
+    case "expression": {
+      if (Array.isArray(c.ports)) {
+        const out = c.ports.filter((p) => p.output).length, vars = c.ports.filter((p) => p.variable).length;
+        return out || vars ? `${out} out${vars ? ` · ${vars} var` : ""}` : "add ports";
+      }
+      const n = (c.outputs || []).filter((o) => o.name).length;
+      return n ? `${n} output field${n > 1 ? "s" : ""}` : "add output fields";
+    }
     case "joiner": { const k = (c.conditions || []).filter((x) => x.left && x.right).map((x) => `${x.left}=${x.right}`).join(", "); return k ? `${c.join_type || "inner"} on ${cut(k, 16)}` : "add join conditions"; }
     case "aggregator": { const g = (c.group_by || []).length, n = (c.aggregates || []).filter((a) => a.name).length; return n || g ? `${g ? `group by ${g} · ` : ""}${n} value${n === 1 ? "" : "s"}` : "add aggregates"; }
     case "sorter": { const k = (c.keys || []).filter((x) => x.field).map((x) => x.field).join(", "); return k ? cut(`by ${k}`) : "add sort keys"; }
