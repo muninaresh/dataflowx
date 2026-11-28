@@ -16,7 +16,6 @@ from pathlib import Path
 
 from . import expression as ex
 
-_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 TYPES = ("string", "integer", "decimal", "float", "boolean", "date", "timestamp")
 
 
@@ -233,113 +232,12 @@ class FilterOp(Op):
 
 
 class ExpressionOp(Op):
-    """Calculates fields. Two configuration styles are understood:
-
-    ports (current): an explicit list of ports, each flagged input, output and/or variable (like Informatica).
-        input + output, no expression  -> passes the incoming value through
-        input only                     -> readable by expressions, not passed on
-        output + expression            -> a computed field that leaves the node
-        variable + expression          -> an internal helper: later ports can use it, it never leaves the node
-      Expressions may use input ports and any port ABOVE them in the list. Only output ports leave the node.
-    outputs (older mappings): every incoming field passes through and each output is added. Still supported so that
-      saved and published mappings keep running.
-    """
     kind = "expression"
 
     def out_fields(self, in_fields):
-        if "ports" in self.config:
-            return self._port_fields(in_fields)
-        return self._legacy_fields(in_fields)
-
-    # ----------------------------------------------------------- ports
-    def _port_fields(self, in_fields):
-        self.mode = "ports"
-        ports = self.config.get("ports")
-        if not isinstance(ports, list):
-            raise self.err("config.ports must be a list of ports")
-        msgs, seen = [], set()
-        flags = []
-        for p in ports:
-            if not isinstance(p, dict) or not p.get("name") or not isinstance(p.get("name"), str):
-                msgs.append("every port needs a name")
-                flags.append(None)
-                continue
-            flags.append((p["name"], bool(p.get("input")), bool(p.get("output")), bool(p.get("variable")), p))
-        inputs = [f[0] for f in flags if f and f[1] and not f[3]]
-        for f in flags:
-            if not f:
-                continue
-            name, inp, out, var, p = f
-            if name in seen:
-                msgs.append(f"port {name!r} is defined twice")
-            seen.add(name)
-            if var and (inp or out):
-                msgs.append(f"port {name!r} is a variable, so it cannot also be input or output: expose it through an output port")
-            elif not (inp or out or var):
-                msgs.append(f"port {name!r}: tick Input, Output or Variable")
-            if inp and not var:
-                if name not in in_fields:
-                    msgs.append(f"input port {name!r} is not an incoming field")
-                if p.get("expr"):
-                    msgs.append(f"input port {name!r} cannot have an expression: untick Input to calculate it")
-            elif (out or var) and not p.get("expr"):
-                msgs.append(f"{'variable' if var else 'output'} port {name!r} needs an expression")
-            if (out or var) and not inp:
-                if not _NAME_RE.match(name):
-                    msgs.append(f"port name {name!r} is not valid (letters, digits and underscore, not starting with a digit)")
-                if p.get("type") is not None and p["type"] not in TYPES:
-                    msgs.append(f"port {name}: type {p['type']!r} is not one of {TYPES}")
-        available, later, self.steps = set(inputs), {f[0] for f in flags if f and (f[2] or f[3]) and not f[1]}, []
-        for f in flags:
-            if not f:
-                continue
-            name, inp, out, var, p = f
-            if not (out or var) or inp or not p.get("expr"):
-                continue
-            try:
-                ast = ex.parse(p["expr"])
-            except ex.ExpressionError as exc:
-                msgs.append(f"port {name}: {exc}")
-                later.discard(name)
-                continue
-            for used in sorted(ex.fields_in(ast) - available):
-                if used == name:
-                    msgs.append(f"port {name} cannot use itself: a variable does not remember the previous row")
-                elif used in later:
-                    msgs.append(f"port {name} uses {used!r} before it is defined: move {used!r} above it")
-                else:
-                    msgs.append(f"port {name} uses unknown field {used!r}: add it as an input port")
-            later.discard(name)
-            msgs += [f"port {name} uses undeclared parameter ${x}" for x in sorted(ex.params_in(ast) - set(self.ctx["params"]))]
-            self.steps.append((name, ast, p.get("type")))
-            available.add(name)
-        if not any(f and f[2] for f in flags):
-            msgs.append("no output ports: tick Output on at least one port, or nothing leaves this node")
-        if msgs:
-            raise SpecError([f"[{self.id}] {m}" for m in msgs])
-        self.inputs = inputs
-        self.out_names = [f[0] for f in flags if f[2]]
-        return list(self.out_names)
-
-    def _port_process(self, rows):
-        good, rejected = [], []
-        for row in rows:
-            scope = {n: row[n] for n in self.inputs}
-            try:
-                for name, ast, typ in self.steps:
-                    scope[name] = _coerce(ex.evaluate(ast, scope, self.ctx["params"]), typ)
-            except ex.EvalError as exc:
-                rejected.append((row, "EXPRESSION_ERROR", f"{name}: {exc}"))
-                continue
-            good.append({n: scope[n] for n in self.out_names})
-        return Batch(good, rejected, 0)
-
-    # ----------------------------------------------------------- older style
-    def _legacy_fields(self, in_fields):
-        self.mode = "legacy"
         outputs = self.config.get("outputs")
         if not isinstance(outputs, list) or not outputs:
-            raise self.err("config.ports (or the older config.outputs) must be a non-empty list")
+            raise self.err("config.outputs must be a non-empty list")
         available, fields, self.compiled, msgs = set(in_fields), list(in_fields), [], []
         for out in outputs:
             name = out.get("name")
@@ -364,7 +262,7 @@ class ExpressionOp(Op):
             raise SpecError([f"[{self.id}] {m}" for m in msgs])
         return fields
 
-    def _legacy_process(self, rows):
+    def process(self, rows):
         good, rejected = [], []
         for row in rows:
             new = dict(row)
@@ -376,9 +274,6 @@ class ExpressionOp(Op):
                 continue
             good.append(new)
         return Batch(good, rejected, 0)
-
-    def process(self, rows):
-        return self._port_process(rows) if self.mode == "ports" else self._legacy_process(rows)
 
 
 class CsvTarget(Op):

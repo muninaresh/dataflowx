@@ -1,9 +1,11 @@
-// The mapping designer: palette, free canvas (pan, zoom, drag, link), properties, validate, save, publish, run.
+// The mapping designer: left pane (mapping explorer + sources, transformations and targets), free canvas (top), properties panel (bottom, resizable), toolbar, (pan, zoom, drag, link), properties, validate, save, publish, run.
 import { h, s, mount, toast } from "./ui.js";
 import { get, post, put, ApiError } from "./api.js";
 import * as M from "./model.js";
 import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
+import { mappingExplorer } from "./explorer.js";
+import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
 
@@ -13,7 +15,8 @@ const closest = (el, cls) => {
   return null;
 };
 
-export async function designerPage(root, mappingId) {
+export async function designerPage(root, routeParams) {
+  const mappingId = Array.isArray(routeParams) ? routeParams[0] : routeParams;   // the router passes the captured parts as a list
   const data = await get(`/mappings/${mappingId}`);
   let conns = [];
   try { conns = await get(`/connections?workspace_id=${data.workspace_id}`); } catch { /* viewers may not list connections */ }
@@ -123,6 +126,8 @@ export async function designerPage(root, mappingId) {
     } else if (d.kind === "connect") {
       const a = M.getNode(st.model, d.from), p = toCanvas(ev.clientX, ev.clientY);
       gTemp.replaceChildren(s("path", { class: "edge temp", d: curve(portOut(a), p) }));
+    } else if (d.kind === "split") {
+      setRatio(ratioFromPointer(ev.clientY, workspace.getBoundingClientRect()));
     }
   };
   const onUp = (ev) => {
@@ -130,6 +135,7 @@ export async function designerPage(root, mappingId) {
     st.drag = null;
     if (!d) return;
     if (d.kind === "move" && d.moved) touch();
+    if (d.kind === "split") { workspace.classList.remove("resizing"); saveRatio(st.ratio); }
     if (d.kind === "connect") {
       gTemp.replaceChildren();
       const target = closest(document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null, "port-in");
@@ -184,7 +190,7 @@ export async function designerPage(root, mappingId) {
 
   // ---------- toolbar and palette ----------
   const toolbar = h("div", { class: "toolbar" });
-  const panel = h("aside", { class: "panel" });
+  const panel = h("section", { class: "panel", "data-role": "properties-panel", "aria-label": "Transformation properties" });
 
   function touch() { st.dirty = true; renderToolbar(); renderCanvas(); scheduleAnalyze(); }
 
@@ -236,13 +242,14 @@ export async function designerPage(root, mappingId) {
       btn("Run published", "run-published", () => guard(() => run(false)), "go"));
   }
 
-  const palette = h("aside", { class: "palette" }, h("h3", {}, "Add to canvas"));
+  const palette = h("section", { class: "palette", "data-role": "palette" }, h("h3", {}, "Add to canvas"));
   for (const group of ["Sources", "Transformations", "Targets"]) {
-    palette.appendChild(h("h4", {}, group));
+    const box = h("div", { class: "palgroup" }, h("h4", {}, group));
     for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group)) {
-      palette.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
+      box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
         h("span", { class: `dot t-${type}` }), info.label));
     }
+    palette.appendChild(box);
   }
   function addFromPalette(type) {
     const r = svg.getBoundingClientRect();
@@ -252,7 +259,7 @@ export async function designerPage(root, mappingId) {
     st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
   }
 
-  // ---------- right panel ----------
+  // ---------- properties panel (below the canvas) ----------
   function renderPanel() {
     st.hooks = [];
     const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
@@ -290,13 +297,15 @@ export async function designerPage(root, mappingId) {
       if (!r.ok) { toast(r.reason, "error"); e.target.value = node.id; return; }
       st.sel = { kind: "node", id: e.target.value.trim() }; touch(); renderPanel();
     });
-    return h("div", {},
-      h("h3", {}, info.label),
-      h("label", { class: "field" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
+    return h("div", { class: "pnode" },
+      h("div", { class: "phead" },
+        h("h3", {}, info.label),
+        h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
+        h("span", { class: "spacer" }),
+        h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
       nodeForm(node, ctx),
-      fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null,
-      h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node"));
+      fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null);
   }
 
   // ---------- actions ----------
@@ -346,7 +355,30 @@ export async function designerPage(root, mappingId) {
     h("button", { class: "btn small", type: "button", "data-action": "zoom-out", on: { click: () => zoom(1 / 1.2) } }, "−"),
     h("button", { class: "btn small", type: "button", "data-action": "fit", on: { click: fit } }, "Fit"),
     h("button", { class: "btn small", type: "button", "data-action": "tidy", on: { click: () => { M.autoLayout(st.model, true); touch(); } } }, "Tidy layout"));
-  mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, palette, h("div", { class: "canvas-wrap" }, svg, controls), panel)));
+  // Three sections: Mapping Explorer (left); canvas (top right) above a resizable divider; properties panel (bottom right).
+  const explorer = mappingExplorer({ projectId: data.project_id, currentId: mappingId, isDisposed: () => disposed,
+    onNavigate: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } });
+  const splitter = h("div", { class: "splitter", role: "separator", "aria-orientation": "horizontal", tabindex: "0", "data-role": "splitter", title: "Drag to resize. Double-click to reset.", "aria-label": "Resize the properties panel" });
+  const workspace = h("div", { class: "dworkspace", "data-role": "workspace" },
+    h("section", { class: "dcanvas", "data-role": "canvas-section" }, h("div", { class: "canvas-wrap" }, svg, controls)),
+    splitter, panel);
+  st.ratio = loadRatio();
+  function setRatio(r) {
+    st.ratio = clampRatio(r);
+    panel.style.flexBasis = `${(st.ratio * 100).toFixed(1)}%`;
+    splitter.setAttribute("aria-valuenow", String(Math.round(st.ratio * 100)));
+    splitter.setAttribute("aria-valuemin", String(Math.round(SPLIT.min * 100)));
+    splitter.setAttribute("aria-valuemax", String(Math.round(SPLIT.max * 100)));
+  }
+  splitter.addEventListener("pointerdown", (ev) => { ev.preventDefault(); st.drag = { kind: "split" }; workspace.classList.add("resizing"); });
+  splitter.addEventListener("dblclick", () => { setRatio(SPLIT.fallback); saveRatio(st.ratio); });
+  splitter.addEventListener("keydown", (ev) => {
+    const to = { ArrowUp: st.ratio + SPLIT.step, ArrowDown: st.ratio - SPLIT.step, Home: SPLIT.max, End: SPLIT.min }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault(); setRatio(to); saveRatio(st.ratio);
+  });
+  setRatio(st.ratio);
+  mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, h("aside", { class: "sidebar", "data-role": "sidebar" }, explorer, palette), workspace)));
   fit(); renderToolbar(); renderCanvas(); renderPanel();
   runAnalyze();
 

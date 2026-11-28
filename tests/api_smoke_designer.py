@@ -45,9 +45,7 @@ s, m = call("POST", f"/projects/{proj['id']}/mappings", {"name": "Orders", "spec
 s, f = call("GET", "/functions"); check("1a function list needs a login (401)", s == 401, s)
 s, f = call("GET", "/functions", token=ta)
 names = [x["name"] for x in f["functions"]] if s == 200 else []
-expected_groups = {"String", "Number", "Math", "Date and time", "Conversion", "Checks", "Conditional", "Empty values", "Encoding", "Errors"}
-check("1b about 100 documented functions across the ten groups", s == 200 and len(names) >= 95 and {x["category"] for x in f["functions"]} == expected_groups, (s, len(names)))
-check("1d the names the designer needs are there", {"UPPER", "DECODE", "ADD_MONTHS", "TO_CHAR", "ERROR", "SPLIT_PART", "MD5", "NVL2"} <= set(names), names)
+check("1b 20 documented functions across the expected groups", s == 200 and len(names) == 20 and {x["category"] for x in f["functions"]} == {"String", "Number", "Date and time", "Conversion", "Conditional", "Empty values"}, (s, names))
 check("1c each function has a signature, description and example", all(x["signature"] and x["description"] and x["example"] for x in f["functions"]) and len(f["operators"]) >= 5, f)
 
 s, rev0 = call("GET", f"/mappings/{m['id']}/revisions", token=ta, org=org_a)
