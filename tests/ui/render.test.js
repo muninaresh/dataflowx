@@ -953,3 +953,184 @@ test("M9 designer: dragging a node and linking still work in the shorter canvas 
   assert.match(text(root()), /unsaved changes/);
   assert.equal(byAttr(sectionOf("properties-panel"), "data-role", "node-id").value, "flt_active");
 });
+
+// ---- the Expression node's port table
+const JOIN9 = ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS", "cust_CUSTOMER_ID", "CUSTOMER_NAME", "cust_STATUS", "BALANCE", "SIGNUP_DATE"];
+async function openOrders() {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Orders report", revision: 1, spec: JSON.parse(JSON.stringify(ordersSpec)), versions: [] };
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: {
+    src_orders: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], src_customers: ["CUSTOMER_ID", "CUSTOMER_NAME", "STATUS", "BALANCE", "SIGNUP_DATE"],
+    join_customers: JOIN9, exp_name: ["AMOUNT", "CUSTOMER"], agg_totals: ["CUSTOMER", "TOTAL_PAID", "ORDERS"] } };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 8, "orders report drawn"); await analyzed();
+  selectNode("exp_name");
+}
+const cards = () => allByClass(root(), "portcard");
+const cardNamed = (name) => cards().find((c) => c.attrs["data-port"] === name);
+const flagsOf = (card) => Object.fromEntries(findAll(card, (e) => e.attrs["data-flag"]).map((e) => [e.attrs["data-flag"], !!e.checked]));
+const badgeOf = (card) => text(find(card, (e) => e.classList.contains("kindbadge")));
+const tick = (card, flag, on) => { const box = find(card, (e) => e.attrs["data-flag"] === flag); box.checked = on; box.dispatch("change"); };
+const savedPorts = async () => { await act("save"); return calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_name").config.ports; };
+
+test("expression port table: every port shows its kind, name, flags, type and expression", async () => {
+  await openOrders();
+  assert.deepEqual(cards().map(badgeOf), ["pass-through", "input", "variable", "output"]);
+  assert.deepEqual(flagsOf(cardNamed("AMOUNT")), { input: true, output: true, variable: false });
+  assert.deepEqual(flagsOf(cardNamed("CUSTOMER_NAME")), { input: true, output: false, variable: false });
+  assert.deepEqual(flagsOf(cardNamed("v_clean")), { input: false, output: false, variable: true });
+  assert.deepEqual(flagsOf(cardNamed("CUSTOMER")), { input: false, output: true, variable: false });
+  // names: input ports choose from the incoming fields, calculated ports are typed
+  assert.equal(find(cardNamed("AMOUNT"), (e) => e.tagName === "select" && !e.classList.contains("ptype")).value, "AMOUNT");
+  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-name").value, "v_clean");
+  // the datatype that is selected is visible and its value is the real one; input ports cannot convert
+  assert.equal(find(cardNamed("CUSTOMER"), (e) => e.classList.contains("ptype")).value, "string");
+  assert.equal(find(cardNamed("v_clean"), (e) => e.classList.contains("ptype")).value, "");
+  assert.ok(find(cardNamed("AMOUNT"), (e) => e.classList.contains("ptype")).hasAttribute("disabled"));
+  // expressions only where there is something to calculate
+  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr").value, "TRIM(CUSTOMER_NAME)");
+  assert.equal(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(v_clean)");
+  assert.equal(find(cardNamed("AMOUNT"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
+  assert.match(text(cardNamed("AMOUNT")), /goes straight through/);
+  assert.match(text(cardNamed("CUSTOMER_NAME")), /does not leave this node/);
+});
+
+test("only output ports are listed as leaving the node; variables never are", async () => {
+  await openOrders();
+  const leaving = findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]);
+  assert.deepEqual(leaving, ["AMOUNT", "CUSTOMER"]);
+  const usable = findAll(find(root(), (e) => e.classList.contains("helper")), (e) => e.attrs["data-insert"]).map((e) => e.attrs["data-insert"]);
+  assert.deepEqual(usable, ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"]);        // everything an expression may use, in port order
+  const incoming = findAll(root(), (e) => e.attrs["data-add-port"]);
+  assert.equal(incoming.length, 9);
+  assert.deepEqual(incoming.filter((e) => e.classList.contains("added")).map((e) => e.attrs["data-add-port"]), ["AMOUNT", "CUSTOMER_NAME"]);
+});
+
+test("ticking flags keeps the port kinds consistent and saves the clean result", async () => {
+  await openOrders();
+  tick(cardNamed("CUSTOMER_NAME"), "output", true);                                      // input only -> pass-through
+  assert.equal(badgeOf(cardNamed("CUSTOMER_NAME")), "pass-through");
+  tick(cardNamed("v_clean"), "input", true);                                             // a variable becomes an input: it can no longer calculate
+  assert.equal(badgeOf(cardNamed("v_clean")), "input");
+  assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
+  tick(cardNamed("CUSTOMER"), "variable", true);                                         // an output becomes a variable: it stops leaving the node
+  assert.equal(badgeOf(cardNamed("CUSTOMER")), "variable");
+  assert.deepEqual(flagsOf(cardNamed("CUSTOMER")), { input: false, output: false, variable: true });
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["AMOUNT", "CUSTOMER_NAME"]);
+  tick(cardNamed("CUSTOMER"), "output", true);                                           // ...and ticking Output makes it a normal output again, not a variable
+  assert.equal(badgeOf(cardNamed("CUSTOMER")), "output");
+  const ports = await savedPorts();
+  assert.deepEqual(ports.map((p) => [p.name, !!p.input, !!p.output, !!p.variable, p.expr || ""]), [
+    ["AMOUNT", true, true, false, ""], ["CUSTOMER_NAME", true, true, false, ""], ["v_clean", true, false, false, ""], ["CUSTOMER", false, true, false, "UPPER(v_clean)"]]);
+});
+
+test("Add all incoming fields puts the missing ones above the calculated ports, once", async () => {
+  await openOrders();
+  click(byAttr(root(), "data-action", "add-incoming"));
+  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "ORDER_ID", "CUSTOMER_ID", "STATUS", "cust_CUSTOMER_ID", "cust_STATUS", "BALANCE", "SIGNUP_DATE", "v_clean", "CUSTOMER"]);
+  assert.ok(cards().slice(2, 9).every((c) => badgeOf(c) === "pass-through"));
+  click(byAttr(root(), "data-action", "add-incoming"));
+  assert.equal(cards().length, 11);
+  assert.match(text(document.getElementById("toasts")), /already a port/);
+  click(find(root(), (e) => e.attrs["data-add-port"] === "BALANCE"));                    // already there: clicking it again adds nothing
+  assert.equal(cards().length, 11);
+});
+
+test("ports can be reordered, and the order is what is saved", async () => {
+  await openOrders();
+  click(find(cardNamed("v_clean"), (e) => e.attrs["data-action"] === "port-down"));
+  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "CUSTOMER", "v_clean"]);
+  click(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-action"] === "port-up"));
+  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER", "CUSTOMER_NAME", "v_clean"]);
+  click(find(cardNamed("AMOUNT"), (e) => e.attrs["data-action"] === "port-up"));          // already first: nothing happens
+  assert.deepEqual((await savedPorts()).map((p) => p.name), ["AMOUNT", "CUSTOMER", "CUSTOMER_NAME", "v_clean"]);
+});
+
+test("a variable defined in the table can be used by the next port through click-to-insert", async () => {
+  await openOrders();
+  click(byAttr(root(), "data-action", "add-variable"));
+  const added = cards()[4];
+  assert.equal(badgeOf(added), "variable");
+  const nameBox = find(added, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "v_double"; nameBox.dispatch("input");
+  const expr = find(added, (e) => e.attrs["data-role"] === "port-expr"); expr.value = "AMOUNT * 2"; expr.dispatch("input");
+  click(byAttr(root(), "data-action", "add-output"));
+  const out = cards()[5];
+  const outName = find(out, (e) => e.attrs["data-role"] === "port-name"); outName.value = "double_amount"; outName.dispatch("input");
+  const outExpr = find(out, (e) => e.attrs["data-role"] === "port-expr"); outExpr.dispatch("focus"); outExpr.value = "";
+  const helper = find(root(), (e) => e.classList.contains("helper"));
+  assert.ok(byAttr(helper, "data-insert", "v_double"));                                 // the new variable is offered
+  assert.equal(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "v_double"), false);
+  click(byAttr(helper, "data-insert", "v_double"));
+  assert.equal(outExpr.value, "v_double");
+  click(byAttr(helper, "data-fn", "ROUND"));                                            // functions insert too
+  assert.equal(outExpr.value, "v_doubleROUND()");
+  outExpr.value = "ROUND(v_double, 1)"; outExpr.dispatch("input");
+  const ports = await savedPorts();
+  assert.deepEqual(ports.slice(4), [{ name: "v_double", variable: true, expr: "AMOUNT * 2" }, { name: "double_amount", output: true, expr: "ROUND(v_double, 1)" }]);
+  assert.ok(findAll(root(), (e) => e.attrs["data-leaving"]).some((e) => e.attrs["data-leaving"] === "double_amount"));
+});
+
+test("each port explains what is wrong with it", async () => {
+  await openOrders();
+  click(byAttr(root(), "data-action", "add-output"));                                   // no name, no expression
+  const blank = cards()[4];
+  assert.match(text(blank), /Give the port a name/);
+  const nameBox = find(blank, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "CUSTOMER"; nameBox.dispatch("input");
+  click(byAttr(root(), "data-action", "add-output"));                                   // re-rendering shows the new state
+  assert.match(text(cards()[4]), /Another port has this name/);
+  assert.match(text(cards()[5]), /Give the port a name/);
+  const none = cards()[5];
+  for (const f of ["input", "output", "variable"]) tick(none, f, false);
+  assert.match(text(cards()[5]), /Tick Input, Output or Variable/);
+  assert.equal(cards()[5].classList.contains("kind-unset"), true);
+  click(byAttr(root(), "data-action", "port-remove"));                                   // removing the first card works
+  assert.equal(cards().length, 5);
+  tick(find(root(), (e) => e.classList.contains("portcard") && e.attrs["data-port"] === "CUSTOMER_NAME"), "input", false);
+  assert.match(text(cardNamed("CUSTOMER_NAME")), /Tick Input, Output or Variable/);
+});
+
+test("a new Expression node starts empty and says how to begin; its empty list is saved", async () => {
+  await openDesigner(); await analyzed();
+  click(find(root(), (e) => e.attrs["data-add"] === "expression"));
+  assert.match(text(root()), /No ports yet/);
+  assert.ok(byAttr(root(), "data-action", "add-incoming") && byAttr(root(), "data-action", "add-variable") && byAttr(root(), "data-action", "add-output") && byAttr(root(), "data-action", "add-input"));
+  assert.equal(byAttr(root(), "data-action", "convert-ports"), undefined);               // nothing to convert on a new node
+  click(byAttr(root(), "data-action", "add-incoming"));                                  // not connected yet
+  assert.match(text(document.getElementById("toasts")), /not known yet/);
+  await act("save");
+  const node = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.type === "expression" && n.id === "exp_1");
+  assert.deepEqual(node.config, { ports: [] });
+});
+
+test("an older expression node offers conversion, which keeps every field and calculation", async () => {
+  await openDesigner(); await analyzed();
+  selectNode("exp_derive");
+  assert.match(text(root()), /older layout/);
+  const legacyType = findAll(root(), (e) => e.tagName === "select" && text(e).includes("(any)"))[0];
+  assert.equal(legacyType.value, "string");                                              // the selected datatype shows in the older editor too
+  click(byAttr(root(), "data-action", "convert-ports"));
+  assert.equal(byAttr(root(), "data-action", "convert-ports"), undefined);
+  assert.deepEqual(cards().map(badgeOf), ["pass-through", "pass-through", "pass-through", "output", "output"]);
+  assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"]);
+  assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.classList.contains("ptype")).value, "string");
+  assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.attrs["data-role"] === "port-expr").value, "UPPER(TRIM(CUSTOMER_NAME))");
+  await act("save");
+  const cfg = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "exp_derive").config;
+  assert.equal(cfg.outputs, undefined);
+  assert.equal(cfg.ports.length, 5);
+  assert.deepEqual(cfg.ports[3], { name: "NAME_UPPER", output: true, expr: "UPPER(TRIM(CUSTOMER_NAME))", type: "string" });
+});
+
+test("conversion is refused with a reason when an output replaces an incoming field", async () => {
+  await setup("#/mapping/m1");
+  const spec = JSON.parse(JSON.stringify(sampleSpec));
+  spec.nodes.find((n) => n.id === "exp_derive").config.outputs[1].name = "STATUS";       // STATUS is already an incoming field
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Clash", revision: 1, spec, versions: [] };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "drawn"); await analyzed();
+  selectNode("exp_derive");
+  click(byAttr(root(), "data-action", "convert-ports"));
+  assert.match(text(document.getElementById("toasts")), /replace an incoming field of the same name: STATUS/);
+  assert.ok(byAttr(root(), "data-action", "convert-ports"));                             // still the older layout
+  assert.equal(cards().length, 0);
+});

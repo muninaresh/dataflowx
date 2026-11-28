@@ -2,6 +2,14 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M10: expression ports (M8) on the M9 designer layout
+
+M10 is M8 (Expression node ports, 99 functions, port table, helper) combined with M9 (Mapping Explorer and sources,
+transformations and targets in the left pane, canvas on top, resizable properties panel below). M8's port table
+and helper now appear in the bottom panel, using the full width. The engine, API, database and node forms are exactly M8's;
+M10 only merges the files both versions had changed (`README.md`, `frontend/css/app.css`, `tests/ui/render.test.js`).
+Tests: 105 UI tests and 133 Python tests, all passing.
+
 ## Version M9: Mapping Designer layout (UI only)
 
 The designer is now three sections. Nothing in the engine, the API, the database, the node forms or the expression
@@ -34,7 +42,9 @@ One small fix on the way: the designer now reads the mapping id from the router'
 | `007_sessions.sql` and the sessions API: pinned version, parameter values, error overrides, run, history | Verified in a real browser |
 | Engine: Joiner (inner, left, right, full), Aggregator, Sorter, Union; branching; pull-based execution | Built; 77 Python tests (a deliberate-breakage check confirmed the tests catch regressions). Needs a real-browser look |
 | Designer: new nodes, named input ports (left/right), forms, orders sample | Verified in a real browser |
-| Designer: column pickers, target field-mapping grid, field and function helper, live field lists, run times (finished, duration) | Written; 73 JavaScript tests against a simulated browser. **Not yet seen in a real browser** |
+| Designer: column pickers, target field-mapping grid, field and function helper, live field lists, run times (finished, duration) | Verified in a real browser |
+| Expression node as a port table (Input / Output / Variable), older layout still runs and can be converted | Written; 88 JavaScript and 133 Python tests. **Not yet seen in a real browser** |
+| Function library: 99 functions in ten groups, every documented example checked by the tests | Written |
 | Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
@@ -56,6 +66,41 @@ The UI is plain JavaScript in `frontend/`; editing files there takes effect on b
 
 To try PostgreSQL: run `./db/setup_demo.sh`, add a connection (Connections > New: name `demo_pg`, host `postgres`, port 5432,
 database `dfx_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DEMO_PG`), then create a mapping from the PostgreSQL sample.
+
+## The Expression node: ports
+
+Every field in an Expression node is a **port**, flagged Input, Output and/or Variable:
+
+| Ticked | Kind | Meaning |
+|---|---|---|
+| Input + Output | pass-through | the incoming value goes straight through |
+| Input only | input | expressions can read it; it does not leave the node |
+| Output (with an expression) | output | a calculated field that leaves the node |
+| Variable (with an expression) | variable | an internal helper for the ports below it; it never leaves the node |
+
+Rules: ports are worked out **from top to bottom**. An expression can use any input port and any port **above** it.
+Only output ports leave the node, so the next node can never use a variable directly: expose it through an output port.
+A variable is recalculated for every row (it does not remember the previous row; running totals and "previous value"
+tricks are not supported yet). Each port shows its kind, its name, its flags, its datatype (the conversion applied to
+a calculated result) and its expression. *Add all incoming fields* creates the pass-through ports, and each port can
+be moved up or down. Mistakes are explained next to the port.
+
+Mappings built before this change keep running exactly as they did (every incoming field passes through and the listed
+fields are added). The designer shows an **older layout** notice with a *Convert to port table* button.
+
+## Functions (99)
+
+The designer lists every function by group with its signature, a description and a worked example; click one to insert
+it. The groups: String, Number, Math, Date and time, Conversion, Checks, Conditional, Empty values, Encoding, Errors.
+Highlights: `DECODE`, `IN`, `BETWEEN`, `NVL`/`NVL2`, `SPLIT_PART`, `INSTR`, `LIKE`, `ADD_MONTHS`, `ADD_TO_DATE`,
+`DATE_DIFF`, `TRUNC_DATE`, `TO_DATE`/`TO_TIMESTAMP`/`TO_CHAR` with format codes (`YYYY YY MM MON MONTH DD DY DAY HH24
+HH12 MI SS AM`), `CAST`, `IS_DATE`, `MD5`, `SHA256`, `BASE64_ENCODE`. `ERROR('message')` rejects the current row with your
+message; `ABORT('message')` stops the whole run and rolls the targets back. `NOW()` / `$RUN_START` and `CURRENT_DATE()` /
+`$RUN_DATE` are the time the run started (UTC) and are the same for every row; those two names cannot be used as parameter names.
+
+Not included, on purpose: regular expressions (Python cannot interrupt a bad pattern, so one could freeze the server;
+they return when runs execute in isolated workers with time limits), `LOOKUP` (its own transformation, coming), aggregate
+functions (use the Aggregator), and functions that keep state between rows.
 
 ## Designer help while you build
 

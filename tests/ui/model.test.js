@@ -186,3 +186,44 @@ test("every node type has input ports that match the engine", () => {
   assert.equal(M.inPortsOf("union")[0].max > 2, true);
   for (const t of ["filter", "expression", "aggregator", "sorter", "csv_target", "pg_target"]) assert.deepEqual(M.inPortsOf(t).map((p) => p.name), ["in"]);
 });
+
+test("a new Expression node uses ports, and an empty port list is kept so the engine can explain what is missing", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const e = M.addNode(m, "expression");
+  assert.deepEqual(e.config, { ports: [] });
+  assert.deepEqual(M.toSpec(m).nodes[0].config, { ports: [] });
+  assert.equal(M.summary(e), "add ports");
+});
+
+test("cleanConfig keeps the port rules: a variable is never input or output, an input has no expression", () => {
+  const c = M.cleanConfig("expression", { ports: [
+    { name: "a", input: true, output: true, expr: "left over", type: "string" },        // pass-through: expression and type are dropped
+    { name: "b", input: true, output: false },
+    { name: "v", variable: true, input: true, output: true, expr: "a + 1", type: "" },  // variable wins over stale flags
+    { name: "o", output: true, input: false, expr: "v * 2", type: "integer" },
+    { name: "", output: true, expr: "nameless" }] });
+  assert.deepEqual(c.ports, [
+    { name: "a", input: true, output: true }, { name: "b", input: true },
+    { name: "v", variable: true, expr: "a + 1" }, { name: "o", output: true, expr: "v * 2", type: "integer" }]);
+});
+
+test("summary counts outputs and variables", () => {
+  assert.equal(M.summary({ type: "expression", config: { ports: [{ name: "a", input: true, output: true }, { name: "v", variable: true }, { name: "o", output: true }] } }), "2 out · 1 var");
+  assert.equal(M.summary({ type: "expression", config: { ports: [{ name: "a", input: true }] } }), "add ports");
+  assert.equal(M.summary({ type: "expression", config: { outputs: [{ name: "x" }] } }), "1 output field");     // older style still reads well
+});
+
+test("converting an older expression node makes every incoming field a pass-through and keeps the calculated fields", () => {
+  const r = M.legacyToPorts({ outputs: [{ name: "NAME_UP", expr: "UPPER(NAME)", type: "string" }, { name: "TIER", expr: "IIF(B > 1, 'a', 'b')", type: "" }, { name: "", expr: "ignored" }] }, ["ID", "NAME", "B"]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.ports, [
+    { name: "ID", input: true, output: true }, { name: "NAME", input: true, output: true }, { name: "B", input: true, output: true },
+    { name: "NAME_UP", output: true, expr: "UPPER(NAME)", type: "string" }, { name: "TIER", output: true, expr: "IIF(B > 1, 'a', 'b')" }]);
+});
+
+test("converting is refused, with a reason, when fields are unknown or an output replaces an incoming field", () => {
+  assert.match(M.legacyToPorts({ outputs: [] }, []).reason, /not known yet/);
+  const clash = M.legacyToPorts({ outputs: [{ name: "NAME", expr: "UPPER(NAME)" }] }, ["ID", "NAME"]);
+  assert.equal(clash.ok, false);
+  assert.match(clash.reason, /replace an incoming field of the same name: NAME/);
+});
