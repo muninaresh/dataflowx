@@ -1,5 +1,6 @@
 // Renders validation and run results.
 import { h, fmtTime, fmtDuration } from "./ui.js";
+import { statLabel } from "./forms.js";
 
 const STATUS_TEXT = { succeeded: "Succeeded", succeeded_with_warnings: "Succeeded with warnings", failed: "Failed", running: "Running" };
 export const badge = (status) => h("span", { class: `badge ${status}` }, STATUS_TEXT[status] || status);
@@ -41,6 +42,11 @@ export function runResult(result, onNode, showStatus = true) {
     box.appendChild(h("h4", {}, "Rows per node"));
     box.appendChild(table(["Node", "In", "Out", "Rejected", "Filtered", "Written", "Balanced"],
       orderedNodes(result).map(([id, n]) => [id, n.rows_in, n.rows_out, n.rejected, n.filtered, n.written, n.balanced ? "✓" : "✗"])));
+  }
+  const detailRows = orderedNodes(result).flatMap(([id, n]) => Object.entries(n.details || {}).filter(([, v]) => v !== null && v !== undefined && typeof v !== "object").map(([k, v]) => [id, statLabel(k), v]));
+  if (detailRows.length) {
+    box.appendChild(h("h4", {}, "Transformation statistics"));
+    box.appendChild(table(["Node", "Statistic", "Value"], detailRows));
   }
   if (result.targets && Object.keys(result.targets).length) {
     box.appendChild(h("h4", {}, "Targets"));

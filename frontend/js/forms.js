@@ -281,6 +281,65 @@ function mappingGrid(ctx, node) {
   return box;
 }
 
+
+/** Friendly names for the statistics an operator reports (run results and the node form). */
+const STAT_LABELS = {
+  rows_checked: "Rows checked", rows_kept: "Rows kept", rows_removed: "Rows removed (NULL found)", rows_routed: "Rows sent to the rejected output",
+  hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
+};
+export function statLabel(key) {
+  if (STAT_LABELS[key]) return STAT_LABELS[key];
+  const m = /^nulls_in_(.+)$/.exec(key);
+  if (m) return `NULL values in ${m[1]}`;
+  const t = key.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Choose fields from the incoming ones: click to add or remove. `ordered` also lists the choice with up / down / remove (order matters for a hash).
+ *  Without known incoming fields (input not linked yet) it falls back to a comma separated text box. `list` is edited in place. */
+function columnPicker(ctx, list, onChange, { ordered = false } = {}) {
+  const box = h("div", { class: "colpick", "data-role": "column-picker" });
+  let seen = JSON.stringify(ctx.fields("in"));
+  const set = (next) => { list.splice(0, list.length, ...next); onChange(); render(); };
+  const render = () => {
+    const incoming = ctx.fields("in");
+    const missing = incoming.length ? list.filter((c) => !incoming.includes(c)) : [];
+    const move = (i, d) => { const next = list.slice(); const j = i + d; if (j < 0 || j >= next.length) return; [next[i], next[j]] = [next[j], next[i]]; set(next); };
+    box.replaceChildren(...[
+      incoming.length ? h("div", { class: "mapbar" },
+        h("button", { class: "btn small", type: "button", "data-action": "select-all", on: { click: () => set(incoming.slice()) } }, "Select all incoming fields"),
+        h("button", { class: "btn small", type: "button", "data-action": "clear-columns", on: { click: () => set([]) } }, "Clear")) : null,
+      incoming.length
+        ? h("div", { class: "colchips" }, incoming.map((f) => h("button", {
+          class: `chip${list.includes(f) ? " on" : ""}`, type: "button", "data-col": f, "aria-pressed": list.includes(f) ? "true" : "false", title: list.includes(f) ? "Click to remove" : "Click to add",
+          on: { click: () => set(list.includes(f) ? list.filter((x) => x !== f) : [...list, f]) } }, f)))
+        : h("div", {}, textInput(list.join(", "), (v) => { list.splice(0, list.length, ...v.split(",").map((x) => x.trim()).filter(Boolean)); onChange(); }, { placeholder: "field names, separated by commas", "data-role": "column-text" }),
+          h("small", { class: "help" }, "Connect this node's input to choose from its fields.")),
+      ordered && list.length ? h("ol", { class: "orderlist", "data-role": "column-order" }, list.map((c, i) => h("li", { "data-col": c },
+        h("span", { class: "chip static" }, c),
+        h("button", { class: "x", type: "button", title: "Earlier", "data-action": "col-up", on: { click: () => move(i, -1) } }, "↑"),
+        h("button", { class: "x", type: "button", title: "Later", "data-action": "col-down", on: { click: () => move(i, 1) } }, "↓"),
+        h("button", { class: "x", type: "button", title: "Remove", "data-action": "col-remove", on: { click: () => set(list.filter((_, k) => k !== i)) } }, "×")))) : null,
+      missing.length ? h("p", { class: "warn", "data-role": "missing-columns" }, `Not available upstream: ${missing.join(", ")}`) : null,
+    ].filter(Boolean));
+  };
+  render();
+  ctx.onFields(() => { const now = JSON.stringify(ctx.fields("in")); if (now !== seen) { seen = now; render(); } });
+  return box;
+}
+
+const numberText = (value, onValue, attrs = {}) => textInput(value ?? "", (v) => onValue(v.trim() === "" ? undefined : Number(v)), { inputmode: "numeric", ...attrs });
+
+/** What the last run reported for this node (rows checked, removed, per column NULL counts ...). */
+function lastRunStats(ctx, node) {
+  const st = ctx.lastStats ? ctx.lastStats(node) : null;
+  if (!st) return null;
+  const rows = [["Rows in", st.rows_in], ["Rows out", st.rows_out], ["Filtered (discarded)", st.filtered], ["Rejected (counted as errors)", st.rejected],
+    ...Object.entries(st.details || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [statLabel(k), v])];
+  return h("div", { class: "statsbox", "data-role": "node-stats" }, h("h4", {}, "Last run"),
+    h("table", { class: "grid" }, h("tbody", {}, rows.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, String(v)))))));
+}
+
 export function nodeForm(node, ctx) {
   const c = node.config;
   const t = ctx.touch;
@@ -405,6 +464,67 @@ export function nodeForm(node, ctx) {
         rows: c.keys, columns: [{ key: "field", pick: pick("in", "field") }, { key: "order", options: [["asc", "ascending"], ["desc", "descending"]] }, { key: "nulls", options: [["last", "empty last"], ["first", "empty first"]] }],
         onChange: t, addLabel: "+ add sort field", blank: () => ({ field: "", order: "asc", nulls: "last" }),
       }), "Sorting holds every row in memory. Rows with equal keys keep their order.")];
+      break;
+    }
+    case "hash_key": {
+      if (!Array.isArray(c.columns)) c.columns = [];
+      if (!Array.isArray(c.exclude)) c.exclude = [];
+      const row = c.scope === "row";
+      body = [
+        h("div", { class: "optgrid" },
+          field("Output field", textInput(c.output, (v) => { c.output = v; t(); }, { placeholder: "HASH_KEY", "data-role": "hash-output" }), "A new field; it must not already exist upstream."),
+          field("Output datatype", selectInput(c.type || "string", [["string", "string (hash as hex text)"], ["integer", "integer (first 63 bits of the hash)"]], (v) => { c.type = v; if (v !== "string") delete c.length; t(); ctx.refreshPanel(); }),
+            c.type === "integer" ? "A whole number is shorter but collisions become possible on very large data." : "64 hex characters with SHA-256."),
+          field("Hash", selectInput(row ? "row" : "columns", [["columns", "Selected fields (deterministic key)"], ["row", "Entire row (row-level hash)"]], (v) => { c.scope = v; t(); ctx.refreshPanel(); }),
+            row ? "Every incoming field, in name order, so the hash does not depend on the order of the fields. Use it to detect changed rows."
+              : "Only the fields you choose, in the order you list them. Use it as a repeatable business key.")),
+        row
+          ? field("Leave out of the hash (optional)", columnPicker(ctx, c.exclude, t), "For example load dates or other audit fields that should not make two rows different.")
+          : field("Fields to hash", columnPicker(ctx, c.columns, t, { ordered: true }), "The same values always give the same key. The order of this list is part of the key."),
+        h("details", { class: "advanced" }, h("summary", {}, "More options"),
+          h("div", { class: "optgrid" },
+            field("Algorithm", selectInput(c.algorithm || "sha256", [["sha256", "SHA-256 (default)"], ["sha384", "SHA-384"], ["sha512", "SHA-512"]], (v) => { c.algorithm = v; t(); })),
+            field("Empty (NULL) values", selectInput(c.null_handling || "marker", [["marker", "NULL is different from empty text"], ["empty", "NULL counts as empty text"]], (v) => { c.null_handling = v; t(); })),
+            field("Salt (optional)", textInput(c.salt ?? "", (v) => { c.salt = v; t(); }, { placeholder: "none" }), "Text put in front of the values. The same salt must be used wherever the key is recomputed."),
+            c.type === "integer" ? null : field("Keep the first … characters", numberText(c.length, (v) => { c.length = v; t(); }, { placeholder: "all" }), "From 8 to 128; shorter keys collide sooner."),
+            h("div", { class: "field" },
+              checkInput(c.trim === true, (v) => { c.trim = v; t(); }, "Ignore spaces at the start and end of text"),
+              checkInput(c.case_sensitive === false, (v) => { c.case_sensitive = !v; t(); }, "Ignore upper / lower case"))),
+          h("p", { class: "help" }, "Numbers are compared by value (1, 1.0 and 1.00 give the same key), dates as 2024-03-31, text exactly as written. The expression function HASH_KEY(a, b, ...) gives the same key with the default options.")),
+      ];
+      break;
+    }
+    case "surrogate_key": {
+      const text = c.type === "string";
+      body = [
+        h("div", { class: "optgrid" },
+          field("Output field", textInput(c.output, (v) => { c.output = v; t(); }, { placeholder: "SURROGATE_KEY", "data-role": "sk-output" }), "A new field; it must not already exist upstream."),
+          field("Output datatype", selectInput(c.type || "integer", [["integer", "integer"], ["string", "string (prefix + number)"]], (v) => { c.type = v; if (v !== "string") { delete c.prefix; delete c.width; } t(); ctx.refreshPanel(); })),
+          field("Start at", numberText(c.start ?? 1, (v) => { c.start = v; t(); }, { placeholder: "1" })),
+          field("Increase by", numberText(c.step ?? 1, (v) => { c.step = v; t(); }, { placeholder: "1" }), "Cannot be 0; a negative number counts down."),
+          text ? field("Prefix", textInput(c.prefix ?? "", (v) => { c.prefix = v; t(); }, { placeholder: "CUST-" })) : null,
+          text ? field("Zero-pad to width", numberText(c.width, (v) => { c.width = v; t(); }, { placeholder: "none" }), "For example 5 gives 00042.") : null),
+        h("p", { class: "help" }, "Every row that leaves this node gets the next number, in the order the rows arrive, so there are no gaps. The numbers start again at the start value in every run and are NOT the same for the same row in another run: for a repeatable key use the Hash Key transformation."),
+      ];
+      break;
+    }
+    case "remove_null_rows": {
+      if (!Array.isArray(c.columns)) c.columns = [];
+      const mode = c.rejected_rows || "discard", linked = ctx.outLinks ? ctx.outLinks("rejected") : 0;
+      body = [
+        field("Fields to check for NULL", columnPicker(ctx, c.columns, t), "Only these fields are looked at; every field still passes through."),
+        h("div", { class: "optgrid" },
+          field("Remove a row when", selectInput(c.remove_when || "any", [["any", "Any selected field is NULL"], ["all", "All selected fields are NULL"]], (v) => { c.remove_when = v; t(); }),
+            (c.remove_when || "any") === "all" ? "A row with at least one value in the selected fields stays." : "A row stays only when every selected field has a value."),
+          field("Removed rows", selectInput(mode, [["discard", "Discard (counted as filtered)"], ["route", "Send to the “rejected” output"], ["reject", "Count as rejected rows of the run"]], (v) => { c.rejected_rows = v; t(); ctx.refreshPanel(); }),
+            mode === "route" ? "Drag from this node's lower “rejected” dot to another node, for example a target file."
+              : mode === "reject" ? "They appear in the run's rejected rows and reject file (code NULL_ROW) and follow the mapping's error policy and error limit."
+                : "They are dropped. Their number is shown in the run statistics."),
+          h("div", { class: "field" }, checkInput(c.blank_as_null === true, (v) => { c.blank_as_null = v; t(); }, "Treat empty or blank text as NULL"))),
+        mode === "route" && !linked ? h("p", { class: "warn", "data-role": "route-unlinked" }, "The “rejected” output is not linked yet: link it to a node, or choose another option for removed rows.") : null,
+        mode !== "route" && linked ? h("p", { class: "warn", "data-role": "route-ignored" }, "The “rejected” output is linked but removed rows are not sent there. Choose “Send to the rejected output”.") : null,
+        lastRunStats(ctx, node),
+      ].filter(Boolean);
       break;
     }
     case "union":

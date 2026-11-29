@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 10, "every source, transformation and target is in the left pane");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 13, "every source, transformation and target is in the left pane");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +862,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "csv_target", "pg_target"];
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "csv_target", "pg_target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -1341,6 +1341,148 @@ test("M10 Filter and the older Expression layout keep their own helper with the 
   assert.ok(byAttr(root(), "data-fn", "UPPER") && byAttr(root(), "data-fn", "ROUND"));
   assert.match(text(root()), /Functions \(4\)/);
   assert.equal(byAttr(root(), "data-role", "fn-search"), undefined, "the plain helper stays as it was");
+});
+
+// ---------------------------------------------------------------- Hash Key, Surrogate Key, Remove Null Rows
+const dragLink = (fromNode, fromPort, toNode, toPort = "in") => {
+  const out = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === fromNode && (e.attrs["data-out-port"] || "out") === fromPort)[0];
+  const target = findAll(nodes().find((n) => n.attrs["data-node"] === toNode), (e) => e.classList.contains("port-in") && e.attrs["data-port"] === toPort)[0];
+  document.elementFromPoint = () => target;
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: out, clientX: 0, clientY: 0 });
+  dom.win.dispatch("pointerup", { clientX: 10, clientY: 10 });
+};
+const addNode = (type) => click(find(root(), (e) => e.attrs["data-add"] === type));
+const reselect = (id) => { selectNode("flt_active"); selectNode(id); };   // rebuilds the form so it sees the fields that arrive now
+const chip = (col) => findAll(root(), (e) => e.attrs["data-col"] === col && e.classList.contains("chip") && e.tagName === "button")[0];
+const selectHavingOption = (value) => findAll(root(), (e) => e.tagName === "select" && e.childNodes.some((o) => o.value === value))[0];
+const choose = (value) => { const sel = selectHavingOption(value); sel.value = value; sel.dispatch("change"); };
+const savedSpec = async () => { await act("save"); return calls.filter((c) => c.method === "PUT").pop().body.spec; };
+
+test("Remove Null Rows has two output ports; linking the rejected one switches the node to route mode and is saved as node.rejected", async () => {
+  await openDesigner(); await analyzed();
+  addNode("remove_null_rows"); addNode("csv_target");
+  const outs = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "rmnull_1");
+  assert.deepEqual(outs.map((o) => o.attrs["data-out-port"]), ["out", "rejected"]);
+  assert.ok(find(nodes().find((n) => n.attrs["data-node"] === "rmnull_1"), (e) => e.classList.contains("plabel") && text(e) === "rejected"), "the second port is labelled");
+  assert.equal(findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "flt_active").length, 1, "other nodes keep a single unlabelled output");
+  dragLink("flt_active", "out", "rmnull_1");
+  dragLink("rmnull_1", "rejected", "tgt_1");
+  assert.equal(allByClass(root(), "edge").length, 5);
+  assert.equal(allByClass(root(), "edge").filter((e) => e.classList.contains("rejected")).length, 1);
+  assert.match(text(document.getElementById("toasts")), /routes the removed rows/);
+  const spec = await savedSpec();
+  assert.ok(spec.edges.some((e) => e.from === "rmnull_1.rejected" && e.to === "tgt_1.in"));
+  assert.ok(spec.edges.some((e) => e.from === "flt_active.out" && e.to === "rmnull_1.in"));
+  assert.equal(spec.nodes.find((n) => n.id === "rmnull_1").config.rejected_rows, "route");
+  assert.ok(spec.edges.every((e) => /\.(out|rejected)$/.test(e.from)), "every link says which output it leaves");
+});
+
+test("deleting a selected rejected link removes only that link and warns that route mode is now unlinked", async () => {
+  await openDesigner(); await analyzed();
+  addNode("remove_null_rows"); addNode("csv_target");
+  dragLink("flt_active", "out", "rmnull_1");
+  dragLink("rmnull_1", "out", "tgt_1");
+  dragLink("rmnull_1", "rejected", "tgt_1");        // refused: tgt_1 takes one input only
+  assert.match(text(document.getElementById("toasts")), /already has an input/);
+  assert.equal(allByClass(root(), "edge").length, 5);
+});
+
+test("Remove Null Rows form: pick fields, any / all, blank as NULL, what happens to removed rows, with link warnings", async () => {
+  await openDesigner(); await analyzed();
+  addNode("remove_null_rows"); addNode("csv_target");
+  dragLink("flt_active", "out", "rmnull_1");
+  reselect("rmnull_1");
+  assert.deepEqual(findAll(root(), (e) => e.classList.contains("chip") && e.attrs["data-col"] && e.tagName === "button").map((c) => c.attrs["data-col"]), ["CUSTOMER_ID", "STATUS", "BALANCE"]);
+  click(chip("STATUS")); click(chip("BALANCE"));
+  assert.equal(chip("STATUS").attrs["aria-pressed"], "true");
+  click(chip("STATUS")); assert.equal(chip("STATUS").attrs["aria-pressed"], "false");
+  click(chip("STATUS"));
+  choose("all");
+  const blank = findAll(root(), (e) => e.tagName === "input" && e.attrs.type === "checkbox")[0];
+  blank.checked = true; blank.dispatch("change");
+  choose("route");                                                                         // not linked yet
+  assert.ok(byAttr(root(), "data-role", "route-unlinked"), "route without a link is flagged");
+  dragLink("rmnull_1", "rejected", "tgt_1");
+  reselect("rmnull_1");
+  assert.equal(byAttr(root(), "data-role", "route-unlinked"), undefined);
+  choose("discard");
+  assert.ok(byAttr(root(), "data-role", "route-ignored"), "a linked rejected output with discard is flagged");
+  choose("route");
+  const cfg = (await savedSpec()).nodes.find((n) => n.id === "rmnull_1").config;
+  assert.deepEqual(cfg, { columns: ["BALANCE", "STATUS"], remove_when: "all", rejected_rows: "route", blank_as_null: true });
+});
+
+test("Hash Key form: ordered field list, entire-row scope, options, and the saved config follows the scope", async () => {
+  await openDesigner(); await analyzed();
+  addNode("hash_key");
+  dragLink("flt_active", "out", "hash_1");
+  reselect("hash_1");
+  assert.equal(byAttr(root(), "data-role", "hash-output").value, "HASH_KEY");
+  click(chip("STATUS")); click(chip("CUSTOMER_ID"));
+  const order = () => findAll(byAttr(root(), "data-role", "column-order"), (e) => e.tagName === "li").map((li) => li.attrs["data-col"]);
+  assert.deepEqual(order(), ["STATUS", "CUSTOMER_ID"]);
+  click(findAll(byAttr(root(), "data-role", "column-order"), (e) => e.attrs["data-action"] === "col-up")[1]);
+  assert.deepEqual(order(), ["CUSTOMER_ID", "STATUS"], "the order of the list is the order of the hash");
+  click(findAll(byAttr(root(), "data-role", "column-order"), (e) => e.attrs["data-action"] === "col-remove")[1]);
+  assert.deepEqual(order(), ["CUSTOMER_ID"]);
+  let cfg = (await savedSpec()).nodes.find((n) => n.id === "hash_1").config;
+  assert.deepEqual(cfg, { output: "HASH_KEY", type: "string", scope: "columns", columns: ["CUSTOMER_ID"], algorithm: "sha256", null_handling: "marker" });
+  choose("row");                                                                           // entire row: the list becomes "leave out"
+  assert.match(text(root()), /Leave out of the hash/);
+  click(chip("BALANCE"));
+  choose("integer");
+  cfg = (await savedSpec()).nodes.find((n) => n.id === "hash_1").config;
+  assert.equal(cfg.scope, "row"); assert.deepEqual(cfg.exclude, ["BALANCE"]); assert.equal(cfg.type, "integer");
+  assert.equal(cfg.columns, undefined, "the engine refuses a column list with the entire-row scope");
+});
+
+test("Hash Key without a linked input offers a text box for the field names", async () => {
+  await openDesigner();
+  addNode("hash_key");
+  const box = byAttr(root(), "data-role", "column-text");
+  assert.ok(box);
+  box.value = "A, B ,C"; box.dispatch("input");
+  const cfg = (await savedSpec()).nodes.find((n) => n.id === "hash_1").config;
+  assert.deepEqual(cfg.columns, ["A", "B", "C"]);
+});
+
+test("Surrogate Key form: numbers are saved as numbers, prefix and width only for string keys", async () => {
+  await openDesigner();
+  addNode("surrogate_key");
+  assert.equal(byAttr(root(), "data-role", "sk-output").value, "SURROGATE_KEY");
+  assert.ok(!findAll(root(), (e) => e.attrs && e.attrs.placeholder === "CUST-").length, "no prefix for an integer key");
+  const start = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "1")[0];
+  start.value = "100"; start.dispatch("input");
+  const step = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "1")[1];
+  step.value = "-5"; step.dispatch("input");
+  choose("string");
+  const prefix = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "CUST-")[0];
+  assert.ok(prefix, "prefix appears for a string key");
+  prefix.value = "C-"; prefix.dispatch("input");
+  const cfg = (await savedSpec()).nodes.find((n) => n.id === "sk_1").config;
+  assert.deepEqual(cfg, { output: "SURROGATE_KEY", type: "string", start: 100, step: -5, prefix: "C-" });
+  choose("integer");
+  assert.deepEqual((await savedSpec()).nodes.find((n) => n.id === "sk_1").config, { output: "SURROGATE_KEY", type: "integer", start: 100, step: -5 });
+});
+
+test("run results list each transformation's statistics, and the canvas and form show removed rows", async () => {
+  await openDesigner(); await analyzed();
+  addNode("remove_null_rows");
+  dragLink("flt_active", "out", "rmnull_1");
+  overrides["POST /mappings/m1/run"] = { execution_id: "e7", status: "succeeded", revision: 2, version: null, result: { status: "succeeded", duration_ms: 5, balanced: true, rejected_total: 0,
+    node_order: ["src_customers", "flt_active", "rmnull_1"],
+    nodes: { src_customers: { type: "csv_source", rows_in: 8, rows_out: 8, rejected: 0, filtered: 0, written: 0, balanced: true },
+      flt_active: { type: "filter", rows_in: 8, rows_out: 8, rejected: 0, filtered: 0, written: 0, balanced: true },
+      rmnull_1: { type: "remove_null_rows", rows_in: 8, rows_out: 4, rejected: 0, filtered: 4, written: 0, balanced: true,
+        details: { rows_checked: 8, rows_kept: 4, rows_removed: 4, rows_routed: 0, nulls_in_STATUS: 3, nulls_in_BALANCE: 2 } } }, targets: {}, rejects_sample: [] } };
+  await act("run-draft");
+  const results = text(root());
+  assert.match(results, /Transformation statistics/);
+  assert.match(results, /Rows removed \(NULL found\)/); assert.match(results, /NULL values in STATUS/); assert.match(results, /NULL values in BALANCE/);
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "rmnull_1")), /removed 4/);
+  click(byAttr(root(), "data-tab", "node"));
+  reselect("rmnull_1");
+  assert.match(text(byAttr(root(), "data-role", "node-stats")), /Rows removed \(NULL found\)4/);
 });
 
 // ---------------------------------------------------------------- M12: compact ports, datatypes, reordering, one leaving list, badges

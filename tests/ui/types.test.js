@@ -83,3 +83,17 @@ test("upstreamPgSources finds table sources above a node, not SQL overrides, onc
     N("j", "joiner"), N("f", "filter")], [E("p1", "j", "left"), E("p2", "j", "right"), E("j", "f")]);
   assert.deepEqual(upstreamPgSources(m, "f").map((n) => n.id), ["p1"]);
 });
+
+test("Hash Key, Surrogate Key and Remove Null Rows pass types through and add their own field", () => {
+  const model = M([N("s", "csv_source", { schema: { ID: "integer", AMT: "decimal" } }), N("n", "remove_null_rows", { columns: ["ID"] }),
+    N("h", "hash_key", { output: "K", type: "string" }), N("hi", "hash_key", { output: "KI", type: "integer" }), N("k", "surrogate_key", { output: "SK" }),
+    N("ks", "surrogate_key", { output: "SKS", type: "string" })],
+  [E("s", "n"), { from: "n", to: "h", toPort: "in" }, E("h", "hi"), E("hi", "k"), E("k", "ks")]);
+  const fields = { s: ["ID", "AMT", "NAME"], n: ["ID", "AMT", "NAME"], h: ["ID", "AMT", "NAME", "K"], hi: ["ID", "AMT", "NAME", "K", "KI"], k: ["ID", "AMT", "NAME", "K", "KI", "SK"], ks: [] };
+  assert.deepEqual(nodeOutputTypes(model, "n", fields, {}), { ID: "integer", AMT: "decimal", NAME: "string" });
+  assert.equal(nodeOutputTypes(model, "h", fields, {}).K, "string");
+  assert.equal(nodeOutputTypes(model, "hi", fields, {}).KI, "integer");
+  assert.equal(nodeOutputTypes(model, "k", fields, {}).SK, "integer");
+  assert.equal(nodeOutputTypes(model, "ks", fields, {}).SKS, "string");
+  assert.equal(nodeOutputTypes(model, "ks", fields, {}).AMT, "decimal", "types from the source survive the whole chain");
+});

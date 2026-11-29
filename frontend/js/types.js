@@ -6,6 +6,8 @@
 //   Union           the types of the first input
 //   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix
 //   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
+//   Remove Null Rows  passes every field through unchanged (on both outputs)
+//   Hash Key, Surrogate Key  pass every field through and add the new field: string or integer, as chosen
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
 import { upstreamsOf, getNode } from "./model.js";
@@ -55,6 +57,11 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       }
       case "filter": case "sorter": Object.assign(out, up()); break;
       case "union": Object.assign(out, up()); break;
+      case "remove_null_rows": Object.assign(out, up()); break;
+      case "hash_key": case "surrogate_key":
+        Object.assign(out, up());
+        if (c.output) out[c.output] = c.type === "string" || c.type === "integer" ? c.type : (node.type === "hash_key" ? "string" : "integer");
+        break;
       case "joiner": {
         const left = up("left"), right = up("right"), prefix = c.right_prefix ?? "right_";
         for (const n of names || [...Object.keys(left), ...Object.keys(right)]) {

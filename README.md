@@ -2,6 +2,45 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M13: Hash Key, Surrogate Key and Remove Null Rows
+
+Three new transformations (palette group "Transformations"). They plug into the existing designer, the expression engine,
+the runner and the node form framework; existing mappings behave exactly as before.
+
+**Hash Key** (`hash_key`): a deterministic fingerprint (SHA-256 by default; SHA-384 and SHA-512 are available).
+| Setting | Meaning |
+|---|---|
+| `output`, `type` | The new field and its datatype: `string` (hex text, optionally cut with `length` 8 to 128) or `integer` (the first 63 bits, never negative). |
+| `scope: "columns"` | Hash only the fields in `columns`, **in the order you list them**: a repeatable business key. |
+| `scope: "row"` | Hash **every** incoming field (minus `exclude`), in field-name order, so reordering the fields does not change the hash: a row-level hash for change detection. |
+| `null_handling` | `marker` (default: NULL is different from empty text) or `empty` (NULL counts as empty text). |
+| `trim`, `case_sensitive`, `salt`, `algorithm` | Optional normalisation, a salt put in front of the values, and the algorithm. |
+
+The same values always give the same hash in every run. Rules (engine/hashing.py): values are compared by their canonical text,
+not their Python type, so 1, 1.0, 1.00 and the text "1" give the same hash; numbers have no trailing zeros; dates are
+`2024-03-31`, timestamps ISO in UTC; booleans `true`/`false`; each value is length-prefixed so ("ab","c") never equals ("a","bc").
+Text that only looks like a number (`"1.50"`) is not reformatted: convert it upstream. The expression function
+`HASH_KEY(a, b, ...)` gives exactly the same key as this node with default options.
+
+**Surrogate Key** (`surrogate_key`): a running number, kept separate from the hash key on purpose. `output`, `type` (`integer`, or `string`
+with `prefix` and zero-padded `width`), `start` (default 1) and `step` (default 1, not 0). Rows get the next number in arrival order with no
+gaps; numbering restarts every run, so it is **not** repeatable: use Hash Key when the same row must always get the same key.
+
+**Remove Null Rows** (`remove_null_rows`): `columns` to check, `remove_when` `any` (default) or `all` of them NULL, and
+`blank_as_null` to treat empty or blank text as NULL. What happens to removed rows is `rejected_rows`:
+- `discard` (default): dropped and counted as Filtered.
+- `route`: sent out of the node's second output, **rejected** (drag from the lower dot; the form switches to this mode when you link it). Any node can follow, for example a target file.
+- `reject`: counted as rejected rows of the run (code `NULL_ROW`): they appear in the reject file and follow the error policy and error limit.
+
+Statistics: the run results show a "Transformation statistics" table (rows checked, kept, removed, routed, and NULL values per checked
+column); the canvas node reads `in 7 · out 6 · removed 1`. Validation messages name the node: unknown or repeated fields, no fields chosen,
+`route` without a link on the rejected output, or a linked rejected output while rows are not routed.
+
+Engine change behind it: an operator may now have several named outputs (`output_ports`, `Batch.ports`, the runner's `SplitFanout`;
+links are written `node.rejected` in the spec). Try `samples/customer_keys.json` or the "keys" template in the designer.
+
+Tests: 154 UI tests (`cd tests/ui && node --test`) and 191 Python tests.
+
 ## Version M12: Expression UI clean-up (UI only)
 
 The engine, the functions and the expression checks are unchanged.
@@ -89,7 +128,7 @@ One small fix on the way: the designer now reads the mapping id from the router'
 | Designer: new nodes, named input ports (left/right), forms, orders sample | Verified in a real browser |
 | Designer: column pickers, target field-mapping grid, field and function helper, live field lists, run times (finished, duration) | Verified in a real browser |
 | Expression node as a port table (Input / Output / Variable), older layout still runs and can be converted | Written; 88 JavaScript and 133 Python tests. **Not yet seen in a real browser** |
-| Function library: 99 functions in ten groups, every documented example checked by the tests | Written |
+| Function library: 100 functions in ten groups, every documented example checked by the tests | Written |
 | Browser UI: Explore (projects), project work areas with a left panel, folders, canvas designer, connections, run history | Login, designer and run history **verified in a real browser**; the new navigation is written and tested against a simulated browser only (create organisation, project, mapping; save, validate, publish, run; run history). Connections page not yet exercised. 35 automated page tests. |
 
 ## Open the web UI
@@ -133,13 +172,13 @@ be moved up or down. Mistakes are explained next to the port.
 Mappings built before this change keep running exactly as they did (every incoming field passes through and the listed
 fields are added). The designer shows an **older layout** notice with a *Convert to port table* button.
 
-## Functions (99)
+## Functions (100)
 
 The designer lists every function by group with its signature, a description and a worked example; click one to insert
 it. The groups: String, Number, Math, Date and time, Conversion, Checks, Conditional, Empty values, Encoding, Errors.
 Highlights: `DECODE`, `IN`, `BETWEEN`, `NVL`/`NVL2`, `SPLIT_PART`, `INSTR`, `LIKE`, `ADD_MONTHS`, `ADD_TO_DATE`,
 `DATE_DIFF`, `TRUNC_DATE`, `TO_DATE`/`TO_TIMESTAMP`/`TO_CHAR` with format codes (`YYYY YY MM MON MONTH DD DY DAY HH24
-HH12 MI SS AM`), `CAST`, `IS_DATE`, `MD5`, `SHA256`, `BASE64_ENCODE`. `ERROR('message')` rejects the current row with your
+HH12 MI SS AM`), `CAST`, `IS_DATE`, `MD5`, `SHA256`, `HASH_KEY`, `BASE64_ENCODE`. `ERROR('message')` rejects the current row with your
 message; `ABORT('message')` stops the whole run and rolls the targets back. `NOW()` / `$RUN_START` and `CURRENT_DATE()` /
 `$RUN_DATE` are the time the run started (UTC) and are the same for every row; those two names cannot be used as parameter names.
 

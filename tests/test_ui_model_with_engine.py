@@ -35,6 +35,21 @@ console.log(JSON.stringify(M.toSpec(m)));
 """
 
 
+BUILD_KEYS = r"""
+import * as M from './frontend/js/model.js';
+const m = { base: { spec_version: '1.0' }, nodes: [], edges: [] };
+const s = M.addNode(m, 'csv_source'), n = M.addNode(m, 'remove_null_rows'), h = M.addNode(m, 'hash_key'), k = M.addNode(m, 'surrogate_key'), t = M.addNode(m, 'csv_target'), bad = M.addNode(m, 'csv_target');
+s.config = { path: 'customers.csv', schema: { CUSTOMER_ID: 'integer' } };
+n.config = { columns: ['BALANCE', 'STATUS', ''], remove_when: 'any', rejected_rows: 'route', blank_as_null: false };
+h.config = { output: 'ROW_KEY', type: 'string', scope: 'columns', columns: ['CUSTOMER_ID', 'STATUS'], exclude: ['junk'], algorithm: 'sha256', null_handling: 'marker', salt: '', length: '' };
+k.config = { output: 'SK', type: 'integer', start: '500', step: '10', prefix: 'ignored', width: '' };       // the form can hold text; the spec must hold numbers
+t.config = { path: 'out/keys_good.csv', strategy: 'truncate_load', confirm_truncate: true };
+bad.config = { path: 'out/keys_bad.csv', strategy: 'truncate_load', confirm_truncate: true };
+for (const [a, b, port, from] of [[s, n], [n, h], [h, k], [k, t], [n, bad, undefined, 'rejected']]) { const r = M.connect(m, a.id, b.id, port, from); if (!r.ok) throw new Error(r.reason); }
+console.log(JSON.stringify(M.toSpec(m)));
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CanvasModelWithEngine(unittest.TestCase):
     def test_spec_built_on_the_canvas_runs_in_the_engine(self):
@@ -66,6 +81,30 @@ class CanvasModelWithEngine(unittest.TestCase):
         self.assertEqual(lines[0], "CUSTOMER_NAME,TOTAL,N")
         self.assertEqual(lines[1], "gita menon,980.00,1")
         self.assertEqual(lines[2], "alice rao,349.50,2")
+        self.assertTrue(res["balanced"], res["nodes"])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hash_surrogate_and_null_row_nodes_built_on_the_canvas_run_in_the_engine(self):
+        from engine.runner import run_spec
+        out = subprocess.run(["node", "--input-type=module", "-e", BUILD_KEYS], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        spec = json.loads(out)
+        self.assertIn({"from": "rmnull_1.rejected", "to": "tgt_2.in"}, spec["edges"])     # the second output survives into the spec
+        self.assertIn({"from": "rmnull_1.out", "to": "hash_1.in"}, spec["edges"])
+        cfg = {n["id"]: n["config"] for n in spec["nodes"]}
+        self.assertEqual(cfg["hash_1"], {"output": "ROW_KEY", "type": "string", "scope": "columns", "columns": ["CUSTOMER_ID", "STATUS"], "algorithm": "sha256", "null_handling": "marker"})
+        self.assertEqual(cfg["sk_1"], {"output": "SK", "type": "integer", "start": 500, "step": 10})
+        self.assertEqual(cfg["rmnull_1"]["columns"], ["BALANCE", "STATUS"])
+        tmp = Path(tempfile.mkdtemp())
+        shutil.copy(ROOT / "samples" / "customers.csv", tmp / "customers.csv")
+        res = run_spec(spec, None, str(tmp))
+        self.assertEqual(res["status"], "succeeded", res)
+        good = (tmp / "out" / "keys_good.csv").read_text().splitlines()
+        bad = (tmp / "out" / "keys_bad.csv").read_text().splitlines()
+        self.assertEqual(len(good) - 1, 7)
+        self.assertEqual(len(bad) - 1, 1)                                                 # customer 6 has no BALANCE
+        self.assertTrue(bad[1].startswith("6,farhan ali"))
+        self.assertTrue(good[0].endswith(",ROW_KEY,SK") and good[1].endswith(",500") and good[2].endswith(",510"))
+        self.assertEqual(res["nodes"]["rmnull_1"]["details"]["rows_routed"], 1)
         self.assertTrue(res["balanced"], res["nodes"])
         shutil.rmtree(tmp, ignore_errors=True)
 

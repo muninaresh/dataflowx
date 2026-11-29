@@ -41,7 +41,12 @@ export async function designerPage(root, routeParams) {
 
   const applyView = () => gView.setAttribute("transform", `translate(${view.tx} ${view.ty}) scale(${view.k})`);
   const toCanvas = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.tx) / view.k, y: (cy - r.top - view.ty) / view.k }; };
-  const portOut = (n) => ({ x: n.x + W, y: n.y + H / 2 });
+  const outY = (n, port = "out") => {
+    const ports = M.outPortsOf(n.type);
+    const i = Math.max(0, ports.indexOf(port));
+    return n.y + (H * (i + 1)) / (ports.length + 1);
+  };
+  const portOut = (n, port = "out") => ({ x: n.x + W, y: outY(n, port) });
   const inY = (n, port) => {
     const ports = M.inPortsOf(n.type);
     const i = Math.max(0, ports.findIndex((p) => p.name === port));
@@ -54,7 +59,7 @@ export async function designerPage(root, routeParams) {
     for (const e of edgeEls) {
       const a = M.getNode(st.model, e.from), b = M.getNode(st.model, e.to);
       if (!a || !b) continue;
-      const d = curve(portOut(a), portIn(b, e.toPort));
+      const d = curve(portOut(a, e.fromPort), portIn(b, e.toPort));
       e.path.setAttribute("d", d); e.hit.setAttribute("d", d);
     }
   }
@@ -65,18 +70,20 @@ export async function designerPage(root, routeParams) {
     const errs = M.errorsByNode(st.validation && st.validation.errors);
     const stats = st.run && st.run.result && st.run.result.nodes || {};
     for (const e of st.model.edges) {
-      const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to && st.sel.port === e.toPort;
-      const path = s("path", { class: `edge${sel ? " selected" : ""}` });
-      const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to, "data-port": e.toPort });
+      const fromPort = M.fromPortOf(e);
+      const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to && st.sel.port === e.toPort && (st.sel.fromPort || "out") === fromPort;
+      const path = s("path", { class: `edge${sel ? " selected" : ""}${fromPort === "rejected" ? " rejected" : ""}` });
+      const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to, "data-port": e.toPort, "data-from-port": fromPort });
       gEdges.appendChild(path); gEdges.appendChild(hit);
-      edgeEls.push({ from: e.from, to: e.to, toPort: e.toPort, path, hit });
+      edgeEls.push({ from: e.from, to: e.to, toPort: e.toPort, fromPort, path, hit });
     }
     for (const n of st.model.nodes) {
       const info = M.typeInfo(n.type);
       const bad = errs[n.id];
       const sel = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const stat = stats[n.id];
-      const line3 = stat ? `in ${stat.rows_in} · out ${stat.rows_out}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}${stat.written ? ` · written ${stat.written}` : ""}` : info.label;
+      const removed = stat && stat.details && stat.details.rows_removed;
+      const line3 = stat ? `in ${stat.rows_in} · out ${stat.rows_out}${removed ? ` · removed ${removed}` : ""}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}${stat.written ? ` · written ${stat.written}` : ""}` : info.label;
       const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width: W, height: H, rx: 8 }),
         s("rect", { class: "stripe", width: 6, height: H, rx: 3, fill: info.color }),
@@ -90,7 +97,12 @@ export async function designerPage(root, routeParams) {
         g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: py, r: 7, "data-node": n.id, "data-port": p.name }));
         if (ports.length > 1) g.appendChild(s("text", { class: "plabel", x: -11, y: py - 8, "text-anchor": "end" }, p.name));
       });
-      if (info.outputs > 0) g.appendChild(s("circle", { class: "port port-out", cx: W, cy: H / 2, r: 7, "data-node": n.id }));
+      const outs = M.outPortsOf(n.type);
+      outs.forEach((p) => {
+        const py = outY(n, p) - n.y;
+        g.appendChild(s("circle", { class: `port port-out${p === "rejected" ? " port-rejected" : ""}`, cx: W, cy: py, r: 7, "data-node": n.id, "data-out-port": p }));
+        if (outs.length > 1) g.appendChild(s("text", { class: "plabel", x: W + 11, y: py - 8, "text-anchor": "start" }, p));
+      });
       gNodes.appendChild(g);
       nodeEls.set(n.id, g);
     }
@@ -104,13 +116,13 @@ export async function designerPage(root, routeParams) {
     if (svg.focus) svg.focus();
     const out = closest(ev.target, "port-out"), nodeG = closest(ev.target, "node"), hit = closest(ev.target, "edge-hit");
     if (out) {
-      st.drag = { kind: "connect", from: out.getAttribute("data-node") };
+      st.drag = { kind: "connect", from: out.getAttribute("data-node"), fromPort: out.getAttribute("data-out-port") || "out" };
     } else if (nodeG) {
       const id = nodeG.getAttribute("data-node"), n = M.getNode(st.model, id), p = toCanvas(ev.clientX, ev.clientY);
       st.drag = { kind: "move", id, dx: p.x - n.x, dy: p.y - n.y, moved: false };
       if (!(st.sel && st.sel.kind === "node" && st.sel.id === id)) select({ kind: "node", id });
     } else if (hit) {
-      select({ kind: "edge", from: hit.getAttribute("data-from"), to: hit.getAttribute("data-to"), port: hit.getAttribute("data-port") });
+      select({ kind: "edge", from: hit.getAttribute("data-from"), to: hit.getAttribute("data-to"), port: hit.getAttribute("data-port"), fromPort: hit.getAttribute("data-from-port") || "out" });
     } else {
       st.drag = { kind: "pan", sx: ev.clientX, sy: ev.clientY, tx: view.tx, ty: view.ty };
       if (st.sel) select(null);
@@ -129,7 +141,7 @@ export async function designerPage(root, routeParams) {
       updateEdges();
     } else if (d.kind === "connect") {
       const a = M.getNode(st.model, d.from), p = toCanvas(ev.clientX, ev.clientY);
-      gTemp.replaceChildren(s("path", { class: "edge temp", d: curve(portOut(a), p) }));
+      gTemp.replaceChildren(s("path", { class: "edge temp", d: curve(portOut(a, d.fromPort), p) }));
     } else if (d.kind === "split") {
       setRatio(ratioFromPointer(ev.clientY, workspace.getBoundingClientRect()));
     }
@@ -144,8 +156,16 @@ export async function designerPage(root, routeParams) {
       gTemp.replaceChildren();
       const target = closest(document.elementFromPoint ? document.elementFromPoint(ev.clientX, ev.clientY) : null, "port-in");
       if (target) {
-        const r = M.connect(st.model, d.from, target.getAttribute("data-node"), target.getAttribute("data-port"));
-        if (r.ok) touch(); else toast(r.reason, "error");
+        const r = M.connect(st.model, d.from, target.getAttribute("data-node"), target.getAttribute("data-port"), d.fromPort || "out");
+        if (r.ok) {
+          const from = M.getNode(st.model, d.from);
+          if (d.fromPort === "rejected" && from && from.type === "remove_null_rows" && from.config.rejected_rows !== "route") {
+            from.config.rejected_rows = "route";    // a linked rejected output only makes sense when rows are routed
+            toast("Remove Null Rows now routes the removed rows to this link", "info");
+            renderPanel();
+          }
+          touch();
+        } else toast(r.reason, "error");
       }
     }
   };
@@ -188,7 +208,14 @@ export async function designerPage(root, routeParams) {
   function deleteSelection() {
     const sel = st.sel;
     if (!sel) return;
-    if (sel.kind === "node") M.removeNode(st.model, sel.id); else M.removeEdge(st.model, sel.from, sel.to, sel.port);
+    if (sel.kind === "node") M.removeNode(st.model, sel.id);
+    else {
+      M.removeEdge(st.model, sel.from, sel.to, sel.port, sel.fromPort || "out");
+      const from = M.getNode(st.model, sel.from);
+      if ((sel.fromPort || "out") === "rejected" && from && from.type === "remove_null_rows" && from.config.rejected_rows === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === "rejected")) {
+        toast("The rejected output is no longer linked: set “Removed rows” to Discard or Count as rejected, or link it again.", "info");
+      }
+    }
     st.sel = null; touch(); renderPanel();
   }
 
@@ -318,7 +345,7 @@ export async function designerPage(root, routeParams) {
     const sel = st.sel;
     if (!sel) return h("p", { class: "help" }, "Click a node to edit it. Drag from a node's right dot to another node's left dot to link them. Drag the background to pan, scroll to zoom. Delete removes the selection.");
     if (sel.kind === "edge") {
-      return h("div", {}, h("p", {}, `Link: ${sel.from} → ${sel.to}${M.inPortsOf((M.getNode(st.model, sel.to) || {}).type || "").length > 1 ? ` (${sel.port})` : ""}`), h("button", { class: "btn", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete link"));
+      return h("div", {}, h("p", {}, `Link: ${sel.from}${sel.fromPort && sel.fromPort !== "out" ? ` (${sel.fromPort})` : ""} → ${sel.to}${M.inPortsOf((M.getNode(st.model, sel.to) || {}).type || "").length > 1 ? ` (${sel.port})` : ""}`), h("button", { class: "btn", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete link"));
     }
     const node = M.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That node no longer exists.");
@@ -331,6 +358,8 @@ export async function designerPage(root, routeParams) {
       loadTargetColumns: async () => { await loadTargetColumns(node); },
       editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
+      outLinks: (port) => st.model.edges.filter((e) => e.from === node.id && M.fromPortOf(e) === port).length,   // links leaving this node's output port
+      lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
     if (node.type === "pg_target" && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {

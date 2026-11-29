@@ -4,10 +4,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .ops import OPS, SpecError, TYPES, cast_value
+from .ops_keys import KEY_OPS
 from .ops_multi import MULTI_OPS
 from .pg_ops import PG_OPS
 
-ALL_OPS = {**OPS, **PG_OPS, **MULTI_OPS}
+ALL_OPS = {**OPS, **PG_OPS, **MULTI_OPS, **KEY_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -26,6 +27,8 @@ class Plan:
     sources: list = field(default_factory=list)
     targets: list = field(default_factory=list)
     inputs: dict = field(default_factory=dict)   # node -> {port: [upstream node ids]}
+    links: dict = field(default_factory=dict)    # node -> {port: [(upstream node id, its output port)]}
+    outputs: dict = field(default_factory=dict)  # node -> {output port: [downstream node ids]}
 
 
 def _node_of(endpoint):
@@ -109,6 +112,8 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     parents = {nid: [] for nid in ops}
     children = {nid: [] for nid in ops}
     inputs = {nid: {} for nid in ops}
+    links = {nid: {} for nid in ops}
+    outputs = {nid: {} for nid in ops}
     for e in edges:
         a, b = _node_of(e.get("from")), _node_of(e.get("to"))
         if a not in ops or b not in ops:
@@ -117,8 +122,11 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         if a == b:
             errors.append(f"edge connects node {a!r} to itself")
             continue
-        if _port_of(e.get("from"), "out") != "out":
-            errors.append(f"[{a}] has only an 'out' output, not {_port_of(e.get('from'), 'out')!r}")
+        from_port = _port_of(e.get("from"), "out")
+        if from_port not in ops[a].output_ports:
+            outs = list(ops[a].output_ports)
+            errors.append(f"[{a}] has only an 'out' output, not {from_port!r}" if outs == ["out"]
+                          else f"[{a}] has no output {from_port!r}; its outputs are {outs}")
             continue
         ports = ops[b].input_ports
         default_port = next(iter(ports)) if len(ports) == 1 else None
@@ -127,6 +135,8 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             errors.append(f"[{b}] has no input port {port!r}" + (f"; its inputs are {sorted(ports)}" if ports else " (it takes no input)"))
             continue
         inputs[b].setdefault(port, []).append(a)
+        links[b].setdefault(port, []).append((a, from_port))
+        outputs[a].setdefault(from_port, []).append(b)
         children[a].append(b)
         parents[b].append(a)
 
@@ -139,8 +149,11 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             elif n < needed:
                 errors.append(f"[{nid}] has no input connected" if len(op.input_ports) == 1 and needed == 1
                               else f"[{nid}] needs {'an input' if needed == 1 else f'at least {needed} inputs'} on port {port!r}")
+        op.linked_outputs = frozenset(outputs[nid])
         if not op.is_target and not children[nid]:
             errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
+        elif not op.is_target and "out" not in outputs[nid]:
+            errors.append(f"[{nid}] its 'out' output is not linked; every branch must end in a target")
 
     # topological order (Kahn); a leftover node means a cycle
     indeg = {nid: len(set(parents[nid])) for nid in ops}
@@ -191,6 +204,10 @@ def build_plan(spec, data_root, overrides=None, connections=None):
                 errors.append(f"[{nid}] the settings are not valid ({type(exc).__name__}: {exc})")
                 fields[nid] = None
 
+    for nid in order:
+        if fields.get(nid) is not None:
+            errors.extend(ops[nid].link_errors())
+
     if settings.get("rejects_path"):
         try:
             from .ops import resolve_path
@@ -202,4 +219,4 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         failure = SpecError(errors)
         failure.fields = fields  # what could still be worked out; the designer uses it to offer field names while you edit
         raise failure
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs)
