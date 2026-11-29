@@ -4,7 +4,7 @@
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
 import { COLUMN_TYPES, legacyToPorts } from "./model.js";
-import { kindOf, KIND_HELP, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
+import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
 export function field(label, input, help) {
   return h("label", { class: "field" }, h("span", { class: "flabel" }, label), input, help ? h("small", { class: "help" }, help) : null);
@@ -102,11 +102,17 @@ function expressionHelper(ctx, outgoingNames) {
 function portTable(ctx, node, ed, onChange) {
   const c = node.config;
   const box = h("div", { class: "ports" });
-  let checkCells = [];
+  let checkCells = [], typeCells = [], moved = null;
+  const buttons = new Map(), rows = new Map();
+  // Input and pass-through ports show the ORIGINAL incoming datatype (read-only). Calculated ports choose a datatype, or "auto" to keep the expression's own.
   const typeSelect = (p) => {
-    const sel = selectInput(p.type || "", [["", "(keep as calculated)"], ...COLUMN_TYPES.map((t) => [t, t])], (v) => { p.type = v; onChange(); });
+    const dt = portDatatype(ctx, node, p);
+    const sel = p.input && !p.variable
+      ? selectInput(dt.type || "", [[dt.type || "", dt.label]], () => {})
+      : selectInput(p.type || "", [["", "auto"], ...COLUMN_TYPES.map((t) => [t, t])], (v) => { p.type = v; onChange(); });
     sel.setAttribute("class", "ptype");
-    if (p.input) sel.setAttribute("disabled", "");
+    sel.setAttribute("title", dt.title);
+    if (p.input && !p.variable) sel.setAttribute("disabled", "");
     return sel;
   };
   const flag = (p, key, letter, title, apply) => h("label", { class: "flag", title }, h("input", { type: "checkbox", "data-flag": key, checked: !!p[key], on: { change: (e) => { apply(e.target.checked); render(); onChange(); } } }), letter);
@@ -118,6 +124,14 @@ function portTable(ctx, node, ed, onChange) {
       hasDraft(ed, p) ? h("small", { class: "warn", "data-role": "port-draft" }, "✎ Unconfirmed changes in the Expression tab") : null,
     ].filter(Boolean));
   };
+  // Up and Down move the port exactly one place, found by the port itself (never by a position remembered from an earlier drawing).
+  const move = (p, delta, dir) => {
+    const from = c.ports.indexOf(p), to = from + delta;
+    if (from < 0 || to < 0 || to >= c.ports.length) return;
+    [c.ports[from], c.ports[to]] = [c.ports[to], c.ports[from]];
+    moved = { p, dir };
+    render(); onChange();
+  };
   const card = (p, i) => {
     const kind = kindOf(p);
     const nameCtl = p.input && !p.variable
@@ -126,24 +140,29 @@ function portTable(ctx, node, ed, onChange) {
     const cell = h("div", { class: "pc-check" });
     checkCells.push([cell, p, i]);
     fillCheck(cell, p, i);
-    return h("div", { class: `portcard kind-${kind}`, "data-port": p.name || "" },
-      h("span", { class: "kindbadge pc-kind", title: KIND_HELP[kind] }, kind),
+    const typeCell = h("div", { class: "pc-type" }, typeSelect(p));
+    if (p.input && !p.variable) typeCells.push([typeCell, p]);
+    const up = h("button", { class: "x", type: "button", title: "Move up one place", "aria-label": `Move ${p.name || "port"} up`, "data-action": "port-up", disabled: i === 0, on: { click: () => move(p, -1, "up") } }, "↑");
+    const down = h("button", { class: "x", type: "button", title: "Move down one place", "aria-label": `Move ${p.name || "port"} down`, "data-action": "port-down", disabled: i === c.ports.length - 1, on: { click: () => move(p, 1, "down") } }, "↓");
+    buttons.set(p, { up, down });
+    const row = h("div", { class: `portcard kind-${kind}`, "data-port": p.name || "" },
+      badge(kind, "pc-kind"),
       h("div", { class: "pc-name" }, nameCtl),
       h("div", { class: "pc-flags" },
         flag(p, "input", "I", "Input: reads the incoming field of this name", (on) => { p.input = on; if (on) { p.variable = false; p.expr = ""; p.type = ""; ed.drafts.delete(p); ed.checks.delete(p); } }),
         flag(p, "output", "O", "Output: the field leaves this node", (on) => { p.output = on; if (on) p.variable = false; }),
         flag(p, "variable", "V", "Variable: internal helper, never leaves this node", (on) => { p.variable = on; if (on) { p.input = false; p.output = false; } })),
-      h("div", { class: "pc-type" }, typeSelect(p)),
+      typeCell,
       isCalculated(p)
         ? h("div", { class: "pc-expr" },
           h("button", { class: `exprprev${p.expr ? "" : " empty"}`, type: "button", "data-role": "port-expr-preview", title: "Open this port's Expression tab", on: { click: () => openEditor(p) } }, p.expr || "(no expression yet: click to write one)"),
           h("button", { class: "btn small", type: "button", "data-action": "edit-expression", on: { click: () => openEditor(p) } }, "Expression…"))
-        : h("small", { class: "help pc-expr" }, KIND_HELP[kind]),
+        : h("small", { class: "pc-expr note", "data-role": "port-note", title: KIND_HELP[kind] }, SHORT_NOTE[kind] || ""),
       cell,
-      h("div", { class: "pc-actions" },
-        h("button", { class: "x", type: "button", title: "Move up", "data-action": "port-up", on: { click: () => { if (i > 0) { [c.ports[i - 1], c.ports[i]] = [c.ports[i], c.ports[i - 1]]; render(); onChange(); } } } }, "↑"),
-        h("button", { class: "x", type: "button", title: "Move down", "data-action": "port-down", on: { click: () => { if (i < c.ports.length - 1) { [c.ports[i + 1], c.ports[i]] = [c.ports[i], c.ports[i + 1]]; render(); onChange(); } } } }, "↓"),
-        h("button", { class: "x", type: "button", title: "Remove", "data-action": "port-remove", on: { click: () => { ed.drafts.delete(p); ed.checks.delete(p); c.ports.splice(i, 1); render(); onChange(); } } }, "×")));
+      h("div", { class: "pc-actions" }, up, down,
+        h("button", { class: "x", type: "button", title: "Remove", "data-action": "port-remove", on: { click: () => { ed.drafts.delete(p); ed.checks.delete(p); c.ports.splice(c.ports.indexOf(p), 1); render(); onChange(); } } }, "×")));
+    rows.set(p, row);
+    return row;
   };
   const add = (port) => { c.ports.push(port); render(); onChange(); };
   const addAllIncoming = () => {
@@ -155,7 +174,7 @@ function portTable(ctx, node, ed, onChange) {
     render(); onChange();
   };
   const render = () => {
-    checkCells = [];
+    checkCells = []; typeCells = []; buttons.clear(); rows.clear();
     box.replaceChildren(
       ...(c.ports.length
         ? [h("div", { class: "porthdr", "aria-hidden": "true" }, ["Type", "Port name", "I / O / V", "Datatype", "Expression", "Checks", ""].map((t) => h("span", {}, t))), ...c.ports.map(card)]
@@ -165,38 +184,48 @@ function portTable(ctx, node, ed, onChange) {
         h("button", { class: "btn small", type: "button", "data-action": "add-input", on: { click: () => add({ name: "", input: true }) } }, "+ Input"),
         h("button", { class: "btn small", type: "button", "data-action": "add-variable", on: { click: () => add({ name: "", variable: true, expr: "" }) } }, "+ Variable"),
         h("button", { class: "btn small", type: "button", "data-action": "add-output", on: { click: () => add({ name: "", output: true, expr: "" }) } }, "+ Output")));
+    if (moved) {                                    // the row jumped: keep the keyboard on it, show where it went, and keep it in view
+      const row = rows.get(moved.p), b = buttons.get(moved.p);
+      if (row) {
+        row.classList.add("justmoved");
+        const want = moved.dir === "up" ? b.up : b.down, other = moved.dir === "up" ? b.down : b.up;
+        const target = want.hasAttribute("disabled") ? other : want;
+        if (target.focus) target.focus();
+        if (row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+      }
+      moved = null;
+    }
   };
   render();
   // The engine's latest answer or the incoming fields may change after a moment: refresh the check texts in place (never the inputs being typed in).
-  let seen = JSON.stringify([ctx.fields("in"), ctx.engineMessages ? ctx.engineMessages(node) : []]);
+  const signature = () => JSON.stringify([ctx.fields("in"), ctx.engineMessages ? ctx.engineMessages(node) : [], ctx.incomingTypes ? ctx.incomingTypes(node) : {}]);
+  let seen = signature();
   ctx.onFields(() => {
-    const now = JSON.stringify([ctx.fields("in"), ctx.engineMessages ? ctx.engineMessages(node) : []]);
+    const now = signature();
     if (now === seen) return;
     seen = now;
     checkCells.forEach(([cell, p, i]) => fillCheck(cell, p, i));
+    typeCells.forEach(([cell, p]) => cell.replaceChildren(typeSelect(p)));
   });
   box.rerender = render;
   return box;
 }
 
-/** Under the port table: incoming fields (click to add as a pass-through port) and what leaves the node. Functions, ports and system variables are in the Expression tab. */
+/** Under the port table: incoming fields (click to add as a pass-through port). What leaves the node is the designer's single "Fields leaving this node" section. */
 function portsHelper(ctx, node) {
   const c = node.config;
-  const incoming = h("div", { class: "chips" }), leaving = h("div", { class: "chips" });
+  const incoming = h("div", { class: "chips" });
   const fill = () => {
     const have = new Set(c.ports.filter((p) => p.input).map((p) => p.name)), inc = ctx.fields("in");
     incoming.replaceChildren(...(inc.length ? inc.map((n) => h("button", {
       class: `chip${have.has(n) ? " added" : ""}`, type: "button", "data-add-port": n, title: have.has(n) ? "Already a port" : "Add as a pass-through port",
       on: { click: () => { if (!have.has(n)) { const firstComputed = c.ports.findIndex((p) => !p.input); c.ports.splice(firstComputed < 0 ? c.ports.length : firstComputed, 0, { name: n, input: true, output: true }); ctx.touch(); ctx.refreshPanel(); } } },
     }, n)) : [h("small", { class: "help" }, "Connect this node's input to see its incoming fields.")]));
-    const out = c.ports.filter((p) => p.output && p.name).map((p) => p.name);
-    leaving.replaceChildren(...(out.length ? out.map((n) => h("span", { class: "chip static", "data-leaving": n }, n)) : [h("small", { class: "help" }, "none yet: tick Output on a port")]));
   };
   fill();
   ctx.onFields(fill);
   const el = h("div", { class: "helper" },
-    h("h4", {}, "Incoming fields (click to add as a pass-through port)"), incoming,
-    h("h4", {}, "Leaving this node"), leaving);
+    h("h4", {}, "Incoming fields (click to add as a pass-through port)"), incoming);
   el.refresh = fill;
   return el;
 }
@@ -304,13 +333,24 @@ export function nodeForm(node, ctx) {
         const ed = (ctx.editorState && ctx.editorState(node)) || newEditorState();
         const helper = portsHelper(ctx, node);
         const edited = c.ports.some((p) => hasDraft(ed, p));
-        const tab = (k, label) => h("button", { class: `subtab${ed.view === k ? " active" : ""}`, type: "button", role: "tab", "data-subtab": k, "aria-selected": ed.view === k ? "true" : "false",
-          on: { click: () => { if (ed.view !== k) { ed.view = k; if (k === "expression" && ctx.ensurePanelShare) ctx.ensurePanelShare(0.5); ctx.refreshPanel(); } } } }, label, k === "expression" && edited ? " ✎" : "");
+        const NEEDS_PORT = "Needs an Output or Variable port: input and pass-through ports have no expression.";
+        let hasCalculated = c.ports.some(isCalculated);
+        if (!hasCalculated && ed.view === "expression") ed.view = "ports";       // nothing left that takes an expression
+        const tabButtons = {};
+        // The Expression tab follows the ports as they change (a port gets or loses its expression without redrawing the panel).
+        const syncTabs = () => {
+          hasCalculated = c.ports.some(isCalculated);
+          const b = tabButtons.expression;
+          if (hasCalculated) { b.removeAttribute("disabled"); b.removeAttribute("title"); } else { b.setAttribute("disabled", ""); b.setAttribute("title", NEEDS_PORT); }
+        };
+        const tab = (k, label) => (tabButtons[k] = h("button", { class: `subtab${ed.view === k ? " active" : ""}`, type: "button", role: "tab", "data-subtab": k, "aria-selected": ed.view === k ? "true" : "false",
+          disabled: k === "expression" && !hasCalculated, title: k === "expression" && !hasCalculated ? NEEDS_PORT : null,
+          on: { click: () => { if (k === "expression" && !hasCalculated) return; if (ed.view !== k) { ed.view = k; if (k === "expression" && ctx.ensurePanelShare) ctx.ensurePanelShare(0.5); ctx.refreshPanel(); } } } }, label, k === "expression" && edited ? " ✎" : ""));
         body = [h("div", { class: "exprwork" },
           h("div", { class: "subtabs", role: "tablist" }, tab("ports", "Ports"), tab("expression", "Expression")),
           ...(ed.view === "expression" ? [expressionEditor({ ctx, node, ed })] : [
             h("p", { class: "help porthelp" }, "Each port is Input, Output and/or Variable. Ports are worked out from top to bottom: an expression can use any input port and any port above it. Variables are internal; only Output ports leave this node. Open a port's Expression tab to write its expression."),
-            portTable(ctx, node, ed, () => { t(); helper.refresh(); }), helper]))];
+            portTable(ctx, node, ed, () => { t(); helper.refresh(); syncTabs(); }), helper]))];
       } else {
         if (!Array.isArray(c.outputs)) c.outputs = [];
         const helper = expressionHelper(ctx, (incoming) => [...new Set([...incoming, ...c.outputs.map((o) => o.name).filter(Boolean)])]);

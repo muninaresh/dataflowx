@@ -982,7 +982,7 @@ const savedPorts = async () => { await act("save"); return calls.find((c) => c.m
 
 test("expression port table: every port shows its kind, name, flags, type and expression", async () => {
   await openOrders();
-  assert.deepEqual(cards().map(badgeOf), ["pass-through", "input", "variable", "output"]);
+  assert.deepEqual(cards().map(badgeOf), ["IN/OUT", "IN", "VAR", "OUT"]);
   assert.deepEqual(flagsOf(cardNamed("AMOUNT")), { input: true, output: true, variable: false });
   assert.deepEqual(flagsOf(cardNamed("CUSTOMER_NAME")), { input: true, output: false, variable: false });
   assert.deepEqual(flagsOf(cardNamed("v_clean")), { input: false, output: false, variable: true });
@@ -999,8 +999,10 @@ test("expression port table: every port shows its kind, name, flags, type and ex
   assert.equal(previewOf("v_clean"), "TRIM(CUSTOMER_NAME)");
   assert.equal(previewOf("CUSTOMER"), "UPPER(v_clean)");
   assert.equal(previewOf("AMOUNT"), undefined);
-  assert.match(text(cardNamed("AMOUNT")), /goes straight through/);
-  assert.match(text(cardNamed("CUSTOMER_NAME")), /does not leave this node/);
+  assert.equal(text(byAttr(cardNamed("AMOUNT"), "data-role", "port-note")), "pass-through");
+  assert.equal(text(byAttr(cardNamed("CUSTOMER_NAME"), "data-role", "port-note")), "input only");
+  assert.doesNotMatch(text(cardNamed("AMOUNT")) + text(cardNamed("CUSTOMER_NAME")), /goes straight|does not leave|Expressions can read/, "no sentence in the row");
+  assert.match(byAttr(cardNamed("AMOUNT"), "data-role", "port-note").attrs.title, /goes straight through/, "the full wording is still a tooltip");
 });
 
 test("only output ports are listed as leaving the node; variables never are", async () => {
@@ -1016,16 +1018,16 @@ test("only output ports are listed as leaving the node; variables never are", as
 test("ticking flags keeps the port kinds consistent and saves the clean result", async () => {
   await openOrders();
   tick(cardNamed("CUSTOMER_NAME"), "output", true);                                      // input only -> pass-through
-  assert.equal(badgeOf(cardNamed("CUSTOMER_NAME")), "pass-through");
+  assert.equal(badgeOf(cardNamed("CUSTOMER_NAME")), "IN/OUT");
   tick(cardNamed("v_clean"), "input", true);                                             // a variable becomes an input: it can no longer calculate
-  assert.equal(badgeOf(cardNamed("v_clean")), "input");
+  assert.equal(badgeOf(cardNamed("v_clean")), "IN");
   assert.equal(find(cardNamed("v_clean"), (e) => e.attrs["data-role"] === "port-expr"), undefined);
   tick(cardNamed("CUSTOMER"), "variable", true);                                         // an output becomes a variable: it stops leaving the node
-  assert.equal(badgeOf(cardNamed("CUSTOMER")), "variable");
+  assert.equal(badgeOf(cardNamed("CUSTOMER")), "VAR");
   assert.deepEqual(flagsOf(cardNamed("CUSTOMER")), { input: false, output: false, variable: true });
   assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["AMOUNT", "CUSTOMER_NAME"]);
   tick(cardNamed("CUSTOMER"), "output", true);                                           // ...and ticking Output makes it a normal output again, not a variable
-  assert.equal(badgeOf(cardNamed("CUSTOMER")), "output");
+  assert.equal(badgeOf(cardNamed("CUSTOMER")), "OUT");
   const ports = await savedPorts();
   assert.deepEqual(ports.map((p) => [p.name, !!p.input, !!p.output, !!p.variable, p.expr || ""]), [
     ["AMOUNT", true, true, false, ""], ["CUSTOMER_NAME", true, true, false, ""], ["v_clean", true, false, false, ""], ["CUSTOMER", false, true, false, "UPPER(v_clean)"]]);
@@ -1035,7 +1037,7 @@ test("Add all incoming fields puts the missing ones above the calculated ports, 
   await openOrders();
   click(byAttr(root(), "data-action", "add-incoming"));
   assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "ORDER_ID", "CUSTOMER_ID", "STATUS", "cust_CUSTOMER_ID", "cust_STATUS", "BALANCE", "SIGNUP_DATE", "v_clean", "CUSTOMER"]);
-  assert.ok(cards().slice(2, 9).every((c) => badgeOf(c) === "pass-through"));
+  assert.ok(cards().slice(2, 9).every((c) => badgeOf(c) === "IN/OUT"));
   click(byAttr(root(), "data-action", "add-incoming"));
   assert.equal(cards().length, 11);
   assert.match(text(document.getElementById("toasts")), /already a port/);
@@ -1057,7 +1059,7 @@ test("a variable defined in the table can be used by the next port through the E
   await openOrders();
   click(byAttr(root(), "data-action", "add-variable"));
   const added = cards()[4];
-  assert.equal(badgeOf(added), "variable");
+  assert.equal(badgeOf(added), "VAR");
   const nameBox = find(added, (e) => e.attrs["data-role"] === "port-name"); nameBox.value = "v_double"; nameBox.dispatch("input");
   openExpr(added); typeFormula("AMOUNT * 2"); await validateNow(); click(okBtn());
   assert.equal(cards().length, 5, "OK returns to the port table");
@@ -1066,7 +1068,7 @@ test("a variable defined in the table can be used by the next port through the E
   const outName = find(out, (e) => e.attrs["data-role"] === "port-name"); outName.value = "double_amount"; outName.dispatch("input");
   openExpr(cards()[5]);
   click(byAttr(root(), "data-pick", "ports"));
-  assert.equal(findAll(root(), (e) => e.attrs["data-leaving"]).length, 0, "the leaving list belongs to the Ports tab");
+  assert.equal(findAll(root(), (e) => e.attrs["data-role"] === "leaving").length, 1, "one single 'Fields leaving this node' section, in every tab");
   click(byAttr(root(), "data-insert", "v_double"));                                       // the new variable is offered, and inserts
   assert.equal(formula().value, "v_double");
   click(byAttr(root(), "data-pick", "functions"));
@@ -1118,7 +1120,7 @@ test("an older expression node offers conversion, which keeps every field and ca
   assert.equal(legacyType.value, "string");                                              // the selected datatype shows in the older editor too
   click(byAttr(root(), "data-action", "convert-ports"));
   assert.equal(byAttr(root(), "data-action", "convert-ports"), undefined);
-  assert.deepEqual(cards().map(badgeOf), ["pass-through", "pass-through", "pass-through", "output", "output"]);
+  assert.deepEqual(cards().map(badgeOf), ["IN/OUT", "IN/OUT", "IN/OUT", "OUT", "OUT"]);
   assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"]);
   assert.equal(find(cardNamed("NAME_UPPER"), (e) => e.classList.contains("ptype")).value, "string");
   assert.equal(text(find(cardNamed("NAME_UPPER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(TRIM(CUSTOMER_NAME))");
@@ -1155,13 +1157,13 @@ test("M10 bottom pane: each port shows its name, type and checks, and has an Exp
   assert.deepEqual(["ports", "expression"].map((k) => !!subtab(k)), [true, true]);
   assert.ok(subtab("ports").classList.contains("active"));
   assert.deepEqual(cards().map((c) => c.attrs["data-port"]), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"], "every port name is listed");
-  assert.deepEqual(cards().map(badgeOf), ["pass-through", "input", "variable", "output"], "with its type");
+  assert.deepEqual(cards().map(badgeOf), ["IN/OUT", "IN", "VAR", "OUT"], "with its short type label");
   assert.ok(cards().every((c) => byAttr(c, "data-role", "port-ok")), "and a check result");
   click(subtab("expression"));
   const switcher = allByClass(panel, "exportitem");
   assert.deepEqual(switcher.map((e) => e.attrs["data-expr-port"]), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"], "all ports are visible in the Expression tab as well");
   assert.equal(text(byAttr(panel, "data-role", "expr-port-name")), "v_clean", "the first port with an expression is selected");
-  assert.equal(text(byAttr(panel, "data-role", "expr-port-type")), "Variable");
+  assert.equal(text(byAttr(panel, "data-role", "expr-port-type")), "VAR");
   assert.match(text(byAttr(panel, "data-role", "expr-port-checks")), /No problems found/);
 });
 
@@ -1179,8 +1181,9 @@ test("M10 Expression tab: opening a port shows ITS expression; switching ports k
   assert.equal(formula().value, "UPPER(TRIM(v_clean))", "the first draft is still there");
   click(byAttr(root(), "data-expr-port", "v_clean"));
   assert.equal(formula().value, "TRIM(UPPER(CUSTOMER_NAME))", "and so is the second");
-  click(byAttr(root(), "data-expr-port", "AMOUNT"));                                      // an input port has no expression to edit
-  assert.equal(formula(), undefined); assert.match(text(byAttr(root(), "data-role", "expr-none")), /no expression/);
+  click(byAttr(root(), "data-expr-port", "AMOUNT"));                                      // a pass-through port has no expression: it cannot be selected
+  assert.ok(byAttr(root(), "data-expr-port", "AMOUNT").hasAttribute("disabled"));
+  assert.equal(formula().attrs["data-port"], "v_clean", "the selection did not move");
   click(subtab("ports"));                                                                 // to the table and back: drafts survive, nothing was saved
   assert.match(text(byAttr(root(), "data-port", "CUSTOMER")), /Unconfirmed changes/);
   assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(v_clean)");
@@ -1303,14 +1306,24 @@ test("M10 Cancel: discards this port's draft after asking, and returns to the Po
   click(byAttr(root(), "data-action", "expr-cancel"));                                    // nothing edited: no question asked
 });
 
-test("M10 Expression tab: a node with no ports explains what to do, and the panel opens taller for editing", async () => {
+test("M10 Expression tab: disabled until some port takes an expression; the panel then opens taller for editing", async () => {
   await openDesigner(); await analyzed();
   click(find(root(), (e) => e.attrs["data-add"] === "expression"));
+  assert.ok(subtab("expression").hasAttribute("disabled"), "a node with no ports has nothing to write an expression for");
+  assert.match(subtab("expression").attrs.title, /Output or Variable port/);
+  click(subtab("expression")); assert.ok(subtab("ports").classList.contains("active"), "clicking it does nothing");
+  click(byAttr(root(), "data-action", "add-input"));
+  assert.ok(subtab("expression").hasAttribute("disabled"), "an input-only port needs no expression");
+  click(byAttr(root(), "data-action", "add-output"));
+  assert.ok(!subtab("expression").hasAttribute("disabled"), "an output port does");
+  assert.equal(sectionOf("properties-panel").style.flexBasis, "40.0%");
   click(subtab("expression"));
-  assert.match(text(sectionOf("properties-panel")), /no ports yet/);
   assert.equal(sectionOf("properties-panel").style.flexBasis, "50.0%", "the divider gives the editor room");
   click(subtab("ports")); sectionOf("splitter").dispatch("keydown", { key: "Home" });    // a bigger panel is never shrunk
   click(subtab("expression")); assert.equal(sectionOf("properties-panel").style.flexBasis, "80.0%");
+  click(subtab("ports"));                                                                 // un-making the only calculated port closes the editor tab again
+  tick(cards().find((c) => badgeOf(c) === "OUT"), "output", false);
+  assert.ok(subtab("expression").hasAttribute("disabled"));
 });
 
 test("M10 Expression tab: draft expressions survive selecting another node and coming back", async () => {
@@ -1328,4 +1341,135 @@ test("M10 Filter and the older Expression layout keep their own helper with the 
   assert.ok(byAttr(root(), "data-fn", "UPPER") && byAttr(root(), "data-fn", "ROUND"));
   assert.match(text(root()), /Functions \(4\)/);
   assert.equal(byAttr(root(), "data-role", "fn-search"), undefined, "the plain helper stays as it was");
+});
+
+// ---------------------------------------------------------------- M12: compact ports, datatypes, reordering, one leaving list, badges
+const lastSaved = async () => { await act("save"); return calls.filter((c) => c.method === "PUT").pop().body.spec.nodes.find((n) => n.id === "exp_name").config.ports; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (fn, label) => { for (let i = 0; i < 80; i++) { if (fn()) return; await sleep(50); } throw new Error(`timed out waiting for: ${label}`); };   // the designer re-checks about half a second after an edit
+const ptype = (name) => find(cardNamed(name), (e) => e.classList.contains("ptype"));
+const namesNow = () => cards().map((c) => (find(c, (e) => e.attrs["data-role"] === "port-name") || find(c, (e) => e.tagName === "select")).value);
+
+test("M12 datatypes: input and pass-through ports show the original incoming datatype, never '(keep as calculated)'", async () => {
+  await openOrders();
+  assert.doesNotMatch(text(sectionOf("properties-panel")), /keep as calculated/);
+  assert.equal(ptype("AMOUNT").value, "decimal"); assert.equal(text(ptype("AMOUNT")), "decimal");          // pass-through, declared decimal in the CSV schema
+  assert.ok(ptype("AMOUNT").hasAttribute("disabled")); assert.match(ptype("AMOUNT").attrs.title, /Incoming datatype: decimal/);
+  assert.equal(ptype("CUSTOMER_NAME").value, "string"); assert.ok(ptype("CUSTOMER_NAME").hasAttribute("disabled"));   // input only, an unlisted CSV column is text
+  // calculated ports: choose a datatype, or "auto" (keep the expression's own)
+  assert.equal(ptype("CUSTOMER").value, "string"); assert.ok(!ptype("CUSTOMER").hasAttribute("disabled"));
+  assert.equal(ptype("v_clean").value, ""); assert.equal(text(find(ptype("v_clean"), (e) => e.tagName === "option")), "auto");
+  assert.deepEqual(findAll(ptype("v_clean"), (e) => e.tagName === "option").map((o) => o.value), ["", "string", "integer", "decimal", "float", "boolean", "date", "timestamp"]);
+  // a new input port picked from an incoming field shows that field's datatype
+  click(byAttr(root(), "data-action", "add-incoming"));
+  assert.equal(ptype("BALANCE").value, "decimal"); assert.equal(ptype("SIGNUP_DATE").value, "date"); assert.equal(ptype("ORDER_ID").value, "integer");
+  assert.equal(ptype("cust_CUSTOMER_ID").value, "integer", "a renamed right-hand field keeps its datatype");
+  // choosing a datatype for a calculated port is unchanged: it is saved as before
+  const sel = ptype("v_clean"); sel.value = "decimal"; sel.dispatch("change");
+  assert.equal((await savedPorts()).find((p) => p.name === "v_clean").type, "decimal");
+});
+
+test("M12 datatypes: an unknown incoming type says so, and the Expression tab shows the types of the ports a formula uses", async () => {
+  await openOrders();
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], { ...expFields, join_customers: [...JOIN9, "EXTRA"] });
+  click(byAttr(root(), "data-action", "add-input"));                                      // a new input port whose field is not chosen yet
+  const fresh = find(cards()[4], (e) => e.classList.contains("ptype"));
+  assert.ok(fresh.hasAttribute("disabled")); assert.equal(text(fresh), "unknown"); assert.match(fresh.attrs.title, /not known yet/);
+  openExpr("CUSTOMER");
+  typeFormula("UPPER(v_clean) || CUSTOMER_NAME || 'AMOUNT'");
+  const refs = findAll(byAttr(root(), "data-role", "expr-refs"), (e) => e.attrs["data-ref"]).map((e) => text(e));
+  assert.deepEqual(refs, ["CUSTOMER_NAME · string", "v_clean · auto"], "ports used in the formula, with their datatype (text in quotes is not a port)");
+  click(byAttr(root(), "data-pick", "ports"));
+  assert.match(text(byAttr(root(), "data-insert", "AMOUNT")), /AMOUNT\s*decimal/);
+  assert.match(byAttr(root(), "data-insert", "AMOUNT").attrs.title, /decimal/);
+  assert.match(text(byAttr(root(), "data-expr-port", "AMOUNT")), /decimal/, "the port list of the Expression tab shows datatypes too");
+});
+
+test("M12 reordering: Up and Down move a port exactly one place, keep its whole configuration, and respect the ends", async () => {
+  await openOrders();
+  const before = JSON.stringify(await lastSaved());
+  const btn = (name, dir) => find(cardNamed(name), (e) => e.attrs["data-action"] === `port-${dir}`);
+  assert.ok(btn("AMOUNT", "up").hasAttribute("disabled"), "the first port cannot move up");
+  assert.ok(btn("CUSTOMER", "down").hasAttribute("disabled"), "the last port cannot move down");
+  assert.ok(!btn("AMOUNT", "down").hasAttribute("disabled") && !btn("CUSTOMER", "up").hasAttribute("disabled"));
+  click(btn("AMOUNT", "up")); click(btn("CUSTOMER", "down"));                              // pressing a disabled end button changes nothing
+  assert.deepEqual(namesNow(), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"]);
+  click(btn("CUSTOMER_NAME", "down"));                                                    // exactly one place
+  assert.deepEqual(namesNow(), ["AMOUNT", "v_clean", "CUSTOMER_NAME", "CUSTOMER"]);
+  click(btn("CUSTOMER_NAME", "down"));
+  assert.deepEqual(namesNow(), ["AMOUNT", "v_clean", "CUSTOMER", "CUSTOMER_NAME"]);
+  assert.ok(btn("CUSTOMER_NAME", "down").hasAttribute("disabled"), "it is now last: no more Down");
+  assert.ok(!btn("CUSTOMER", "down").hasAttribute("disabled") && !btn("CUSTOMER", "up").hasAttribute("disabled"));
+  click(btn("CUSTOMER_NAME", "up"));                                                      // and back up, one place
+  assert.deepEqual(namesNow(), ["AMOUNT", "v_clean", "CUSTOMER_NAME", "CUSTOMER"]);
+  assert.ok(cardNamed("CUSTOMER_NAME").classList.contains("justmoved"), "the moved row is marked so you can see where it went");
+  click(btn("CUSTOMER_NAME", "up"));
+  assert.deepEqual(namesNow(), ["AMOUNT", "CUSTOMER_NAME", "v_clean", "CUSTOMER"]);      // the original order is restored
+  assert.equal(JSON.stringify(await lastSaved()), before, "after moving back, the saved ports are identical: nothing was lost on the way");
+  // the model order is what is saved, with every expression, flag and datatype attached to its own port
+  click(btn("v_clean", "down"));
+  const saved = await lastSaved();
+  assert.deepEqual(saved.map((p) => p.name), ["AMOUNT", "CUSTOMER_NAME", "CUSTOMER", "v_clean"]);
+  assert.deepEqual(saved[2], { name: "CUSTOMER", output: true, expr: "UPPER(v_clean)", type: "string" });
+  assert.deepEqual(saved[3], { name: "v_clean", variable: true, expr: "TRIM(CUSTOMER_NAME)" });
+});
+
+test("M12 reordering: a port that now uses a later one is flagged by the engine's own message, and moving it back clears it", async () => {
+  await openOrders();
+  const btn = (name, dir) => find(cardNamed(name), (e) => e.attrs["data-action"] === `port-${dir}`);
+  click(btn("v_clean", "down"));                                                          // CUSTOMER (UPPER(v_clean)) is now above v_clean
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer(["[exp_name] port CUSTOMER uses 'v_clean' before it is defined: move 'v_clean' above it"], { ...expFields, exp_name: null });
+  await waitFor(() => byAttr(cardNamed("CUSTOMER"), "data-role", "port-problem"), "the engine's message appears next to the port");
+  assert.match(text(byAttr(cardNamed("CUSTOMER"), "data-role", "port-problem")), /before it is defined/);
+  assert.equal(text(find(cardNamed("CUSTOMER"), (e) => e.attrs["data-role"] === "port-expr-preview")), "UPPER(v_clean)", "the expression itself is untouched");
+  click(btn("v_clean", "up"));
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], expFields);
+  await waitFor(() => !byAttr(cardNamed("CUSTOMER"), "data-role", "port-problem"), "the message goes away");
+});
+
+test("M12 reordering: drafts and the selected port survive a move", async () => {
+  await openOrders();
+  openExpr("CUSTOMER"); typeFormula("UPPER(TRIM(v_clean))");
+  click(subtab("ports"));
+  click(find(cardNamed("v_clean"), (e) => e.attrs["data-action"] === "port-up"));        // the table is redrawn; the draft belongs to the port, not to a row
+  assert.match(text(byAttr(root(), "data-port", "CUSTOMER")), /Unconfirmed changes/);
+  click(subtab("expression"));
+  assert.equal(formula().value, "UPPER(TRIM(v_clean))");
+});
+
+test("M12 leaving fields: exactly one section, listing the Output ports, kept current as ports change", async () => {
+  await openOrders();
+  const sections = () => findAll(root(), (e) => /leaving this node/i.test(e.tagName === "h4" ? text(e) : ""));
+  assert.equal(sections().length, 1); assert.equal(text(sections()[0]), "Fields leaving this node");
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["AMOUNT", "CUSTOMER"], "variables and input-only ports never leave");
+  tick(cardNamed("CUSTOMER_NAME"), "output", true);
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["AMOUNT", "CUSTOMER_NAME", "CUSTOMER"], "follows the table at once");
+  tick(cardNamed("AMOUNT"), "output", false);
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-leaving"]).map((e) => e.attrs["data-leaving"]), ["CUSTOMER_NAME", "CUSTOMER"]);
+  click(subtab("expression")); assert.equal(sections().length, 1, "also in the Expression tab: still one");
+  click(subtab("ports")); for (const n of ["CUSTOMER_NAME", "CUSTOMER"]) tick(cardNamed(n), "output", false);
+  assert.match(text(byAttr(root(), "data-role", "leaving")), /none yet/);
+  pick("flt_paid"); assert.equal(sections().length, 1, "other nodes show the same single section, from the engine's field list");
+});
+
+test("M12 port types: short labels and badge colours; no row is coloured by its type", async () => {
+  await openOrders();
+  const kinds = { "IN/OUT": "kb-pass-through", IN: "kb-input", VAR: "kb-variable", OUT: "kb-output" };
+  for (const c of cards()) { const b = find(c, (e) => e.classList.contains("kindbadge")); assert.ok(b.classList.contains(kinds[text(b)]), `${text(b)} badge class`); }
+  assert.deepEqual(allByClass(root(), "kindbadge").map(text).filter((t, i, a) => a.indexOf(t) === i).sort(), ["IN", "IN/OUT", "OUT", "VAR"]);
+  click(subtab("expression"));
+  const sw = allByClass(root(), "exportitem").map((e) => text(find(e, (x) => x.classList.contains("kindbadge"))));
+  assert.deepEqual(sw, ["IN/OUT", "IN", "VAR", "OUT"], "the Expression tab's port list uses the same labels");
+  assert.equal(text(byAttr(root(), "data-role", "expr-port-type")), "VAR");
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "exp_name")), /2 OUT · 1 VAR/, "and so does the node on the canvas");
+  assert.ok(allByClass(root(), "kindbadge").every((b) => b.attrs.title && b.attrs.title.length > 12), "the full wording is the tooltip");
+});
+
+test("M12 styling: type colours live on the badges only", async () => {
+  const css = readFileSync(path.join(here, "..", "..", "frontend", "css", "app.css"), "utf8");
+  for (const k of ["input", "output", "pass-through", "variable"]) assert.match(css, new RegExp(`\\.kb-${k}\\s*\\{[^}]*background`), `badge colour for ${k}`);
+  assert.doesNotMatch(css, /\.(portcard|exportitem|portchip)\.kind-[a-z-]+\s*\{/, "no per-type rule on a row, list item or chip");
+  assert.doesNotMatch(css, /\.portcard\s*\{[^}]*border-left/, "no coloured row edge");
+  const bg = [...css.matchAll(/\.kb-([a-z-]+)\s*\{\s*background:\s*(#[0-9a-f]{6})/g)].map((m) => m[2]);
+  assert.equal(new Set(bg).size, bg.length, "each type has its own colour");
 });

@@ -2,6 +2,19 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M12: Expression UI clean-up (UI only)
+
+The engine, the functions and the expression checks are unchanged.
+
+- **Compact port notes.** Pass-through and input-only ports show a short note ("pass-through", "input only"); the longer explanation is a tooltip.
+- **Expression tab only when needed.** Ports that take no expression are greyed out in the port list, and the Expression tab is disabled until some port is calculated (an output or variable with its own formula).
+- **Original datatypes.** Input and pass-through ports show the incoming datatype instead of "(keep as calculated)". The expression editor lists the datatype of every port a formula uses. Types come from the CSV schema, PostgreSQL table metadata and the engine's own rules (join, aggregate and so on). They are display only and never saved. A PostgreSQL SQL override has no known types and shows "unknown".
+- **Reordering.** Up and Down move a port exactly one place; the first port cannot go up and the last cannot go down. Formulas and drafts move with their port, and the engine's own message flags a formula that now uses a port defined later.
+- **One output list.** Only "Fields leaving this node" remains, listing every output port.
+- **Badge colours, not row colours.** IN blue, OUT orange, IN/OUT teal, VAR purple, used everywhere in the Expression UI. The canvas summary reads "N OUT · M VAR".
+
+Tests: 139 UI tests (`cd tests/ui && node --test`) and 135 Python tests.
+
 ## Version M10: expression ports (M8) on the M9 designer layout
 
 M10 is M8 (Expression node ports, 99 functions, port table, helper) combined with M9 (Mapping Explorer and sources,

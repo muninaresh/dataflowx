@@ -1,0 +1,115 @@
+// Incoming datatypes for the designer (display only: the engine is not involved and nothing here is saved in the mapping).
+// The engine reports field NAMES per node; the types are worked out here from what is declared, following the engine's own rules:
+//   CSV source      the declared column types; every unlisted column is read as text (string)
+//   PostgreSQL table  the table's column types (loaded from the connection); a SQL override has no known types
+//   Filter, Sorter  pass every field through unchanged
+//   Union           the types of the first input
+//   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix
+//   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
+//   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
+// A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
+import { upstreamsOf, getNode } from "./model.js";
+
+/** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
+export function pgToEngineType(dataType) {
+  const t = String(dataType || "").toLowerCase();
+  if (!t) return null;
+  if (["integer", "bigint", "smallint", "int", "int2", "int4", "int8", "serial", "bigserial"].includes(t)) return "integer";
+  if (["numeric", "decimal", "money"].includes(t)) return "decimal";
+  if (["real", "double precision", "float", "float4", "float8"].includes(t)) return "float";
+  if (t === "boolean" || t === "bool") return "boolean";
+  if (t === "date") return "date";
+  if (t.startsWith("timestamp")) return "timestamp";
+  return "string";
+}
+
+export const sourceKey = (config) => `${(config && config.connection) || ""}|${(config && config.object) || ""}`;
+
+/**
+ * Output types of one node: {fieldName: type}.
+ * fields: {nodeId: [names] | null} from the engine's analysis; sourceCols: {"connection|schema.table": {column: type}}.
+ */
+export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Map(), busy = new Set()) {
+  if (memo.has(nodeId)) return memo.get(nodeId);
+  if (busy.has(nodeId)) return {};                                    // a cycle is reported elsewhere: never loop here
+  busy.add(nodeId);
+  const node = getNode(model, nodeId), out = {};
+  const c = (node && node.config) || {};
+  const names = (fields && fields[nodeId]) || null;
+  const up = (port = "in") => {
+    const link = upstreamsOf(model, nodeId).find((l) => l.port === port);
+    return link ? nodeOutputTypes(model, link.from, fields, sourceCols, memo, busy) : {};
+  };
+  const keep = (from, list) => { for (const n of list) if (from[n]) out[n] = from[n]; };
+  if (node) {
+    switch (node.type) {
+      case "csv_source": {
+        const schema = c.schema || {};
+        for (const n of names || Object.keys(schema)) out[n] = schema[n] || "string";
+        break;
+      }
+      case "pg_source": {
+        const cols = (!c.query && sourceCols && sourceCols[sourceKey(c)]) || null;
+        if (cols) for (const n of names || Object.keys(cols)) { const t = cols[n] || cols[String(n).toLowerCase()]; if (t) out[n] = t; }
+        break;
+      }
+      case "filter": case "sorter": Object.assign(out, up()); break;
+      case "union": Object.assign(out, up()); break;
+      case "joiner": {
+        const left = up("left"), right = up("right"), prefix = c.right_prefix ?? "right_";
+        for (const n of names || [...Object.keys(left), ...Object.keys(right)]) {
+          if (left[n]) out[n] = left[n];
+          else if (right[n]) out[n] = right[n];
+          else if (String(n).startsWith(prefix) && right[String(n).slice(prefix.length)]) out[n] = right[String(n).slice(prefix.length)];
+        }
+        break;
+      }
+      case "aggregator": {
+        const incoming = up();
+        keep(incoming, c.group_by || []);
+        for (const a of c.aggregates || []) {
+          if (!a || !a.name) continue;
+          const src = incoming[a.field];
+          if (a.function === "count" || a.function === "count_all") out[a.name] = "integer";
+          else if (a.function === "avg") out[a.name] = src === "float" ? "float" : "decimal";
+          else if (src) out[a.name] = src;                              // sum, smallest, largest
+        }
+        break;
+      }
+      case "expression": {
+        const incoming = up();
+        if (Array.isArray(c.ports)) {
+          for (const p of c.ports) {
+            if (!p || !p.name || !p.output) continue;
+            if (p.input) { if (incoming[p.name]) out[p.name] = incoming[p.name]; } else if (p.type) out[p.name] = p.type;
+          }
+        } else {                                                        // the older layout: everything passes through, the listed outputs are added
+          Object.assign(out, incoming);
+          for (const o of c.outputs || []) if (o && o.name && o.type) out[o.name] = o.type;
+        }
+        break;
+      }
+      default: break;
+    }
+  }
+  busy.delete(nodeId);
+  memo.set(nodeId, out);
+  return out;
+}
+
+/** Types of the fields arriving at an Expression node's input. */
+export function incomingTypes(model, nodeId, fields, sourceCols) {
+  const link = upstreamsOf(model, nodeId).find((l) => l.port === "in");
+  return link ? nodeOutputTypes(model, link.from, fields, sourceCols) : {};
+}
+
+/** Every PostgreSQL table source above a node (so the designer knows which table columns to load). */
+export function upstreamPgSources(model, nodeId, seen = new Set()) {
+  if (seen.has(nodeId)) return [];
+  seen.add(nodeId);
+  const found = [];
+  const node = getNode(model, nodeId);
+  if (node && node.type === "pg_source" && !(node.config || {}).query) found.push(node);
+  for (const l of upstreamsOf(model, nodeId)) found.push(...upstreamPgSources(model, l.from, seen));
+  return found;
+}

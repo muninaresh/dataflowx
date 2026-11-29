@@ -236,7 +236,7 @@ export function summary(node) {
     case "expression": {
       if (Array.isArray(c.ports)) {
         const out = c.ports.filter((p) => p.output).length, vars = c.ports.filter((p) => p.variable).length;
-        return out || vars ? `${out} out${vars ? ` · ${vars} var` : ""}` : "add ports";
+        return out || vars ? `${out} OUT${vars ? ` · ${vars} VAR` : ""}` : "add ports";
       }
       const n = (c.outputs || []).filter((o) => o.name).length;
       return n ? `${n} output field${n > 1 ? "s" : ""}` : "add output fields";
