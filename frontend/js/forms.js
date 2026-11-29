@@ -527,6 +527,75 @@ export function nodeForm(node, ctx) {
       ].filter(Boolean);
       break;
     }
+    case "pivot": {
+      if (!Array.isArray(c.group_by)) c.group_by = [];
+      if (!Array.isArray(c.pivot_values)) c.pivot_values = [];
+      const fn = c.function || "sum", counting = fn === "count_all", other = c.unexpected === "other";
+      const bulk = textArea("", () => {}, 3, { placeholder: "Q1, Q2, Q3, Q4   (comma or one per line)", "data-role": "pivot-bulk" });
+      const valuesBox = h("div", { "data-role": "pivot-values" });
+      const drawValues = () => valuesBox.replaceChildren(rowsEditor({
+        rows: c.pivot_values,
+        columns: [
+          { key: "value", pick: (v, set) => v === null ? h("span", { class: "eq" }, "(NULL key)") : textInput(v ?? "", set, { placeholder: "pivot value, e.g. Q1" }) },
+          { key: "column", placeholder: "column name (optional)" }],
+        onChange: t, addLabel: "+ add pivot value", blank: () => ({ value: "", column: "" }),
+      }));
+      drawValues();
+      const addBulk = () => {
+        const parts = bulk.value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+        const have = new Set(c.pivot_values.map((r) => String(r.value)));
+        for (const p of parts) if (!have.has(p)) { have.add(p); c.pivot_values.push({ value: p }); }
+        bulk.value = ""; t(); drawValues();
+      };
+      body = [
+        field("Group by (rows of the result)", columnPicker(ctx, c.group_by, t), "One output row per distinct combination of these fields. Leave empty for a single total row."),
+        h("div", { class: "optgrid" },
+          field("Pivot key (its values become columns)", fieldPicker(ctx, "in", c.pivot_key || "", (v) => { c.pivot_key = v; t(); }, "pivot key")),
+          field("Calculate", selectInput(fn, [["sum", "sum"], ["count", "count (not empty)"], ["count_all", "count rows"], ["min", "smallest"], ["max", "largest"], ["avg", "average"], ["first", "first value"], ["last", "last value"], ["single", "single value (duplicates are errors)"]], (v) => { c.function = v; if (v !== "sum" && v !== "count" && v !== "count_all" && c.missing === "zero") c.missing = "null"; t(); ctx.refreshPanel(); })),
+          counting ? null : field("Value field", fieldPicker(ctx, "in", c.value || "", (v) => { c.value = v; t(); }, "value field"))),
+        field("Pivot values (become the new columns)", h("div", {}, valuesBox,
+          h("div", { class: "mapbar" }, bulk,
+            h("button", { class: "btn small", type: "button", "data-action": "pivot-add-bulk", on: { click: addBulk } }, "Add these values"),
+            h("button", { class: "btn small", type: "button", "data-action": "pivot-add-null", on: { click: () => { if (!c.pivot_values.some((r) => r.value === null)) { c.pivot_values.push({ value: null, column: "NULL_KEY" }); t(); drawValues(); } } } }, "+ column for empty keys"))),
+          "The columns are fixed by this list, so the output layout never changes with the data. Leave the column name empty to use the value (Q1 → Q1, 2024 → V_2024)."),
+        h("div", { class: "optgrid" },
+          field("A pivot value that is not listed", selectInput(c.unexpected || "reject", [["reject", "Reject the row (code PIVOT_VALUE_UNEXPECTED)"], ["ignore", "Ignore it (counted as filtered)"], ["other", "Collect in an extra column"]], (v) => { c.unexpected = v; t(); ctx.refreshPanel(); })),
+          other ? field("Extra column name", textInput(c.other_column ?? "", (v) => { c.other_column = v; t(); }, { placeholder: "OTHER" })) : null,
+          field("Group without a row for a pivot value", selectInput(c.missing || "null", [["null", "Leave empty (NULL)"], ["zero", "Zero (sum and count only)"]], (v) => { c.missing = v; t(); }))),
+        h("div", { class: "field" },
+          checkInput(c.case_sensitive === false, (v) => { c.case_sensitive = !v; t(); }, "Ignore upper / lower case when matching pivot values"),
+          checkInput(c.trim === true, (v) => { c.trim = v; t(); }, "Ignore spaces at the start and end of the pivot key")),
+        h("p", { class: "help" }, "Empty values in the value field are ignored by sum, average, smallest, largest and count. Pivot keys match by value, so 2024 and \"2024\" are the same."),
+        lastRunStats(ctx, node),
+      ].filter(Boolean);
+      break;
+    }
+    case "unpivot": {
+      if (!Array.isArray(c.columns)) c.columns = [];
+      if (!c.labels || typeof c.labels !== "object") c.labels = {};
+      const types = ctx.incomingTypes ? ctx.incomingTypes(node) || {} : {};
+      const kinds = [...new Set(c.columns.map((n) => types[n]).filter(Boolean))];
+      const mixed = (c.value_type || "auto") === "auto" && kinds.length > 1;
+      const labelBox = h("div", { "data-role": "unpivot-labels" });
+      const drawLabels = () => labelBox.replaceChildren(...c.columns.map((n) => h("div", { class: "row" }, h("span", { class: "chip static" }, n),
+        textInput(c.labels[n] ?? "", (v) => { if (v === "") delete c.labels[n]; else c.labels[n] = v; t(); }, { placeholder: `label (default ${n})`, "data-label-for": n }))));
+      drawLabels();
+      body = [
+        field("Columns to turn into rows", columnPicker(ctx, c.columns, () => { t(); drawLabels(); ctx.refreshPanel(); }), "Each selected column becomes one output row per input row."),
+        h("div", { class: "optgrid" },
+          field("Name column (holds the old column name)", textInput(c.name_column ?? "", (v) => { c.name_column = v; t(); }, { placeholder: "ATTRIBUTE", "data-role": "unpivot-name" })),
+          field("Value column (holds the value)", textInput(c.value_column ?? "", (v) => { c.value_column = v; t(); }, { placeholder: "VALUE", "data-role": "unpivot-value" })),
+          field("Value datatype", selectInput(c.value_type || "auto", [["auto", "Keep as is (all columns must be alike)"], ...COLUMN_TYPES.map((x) => [x, `Convert to ${x}`])], (v) => { c.value_type = v; t(); ctx.refreshPanel(); })),
+          (c.value_type || "auto") === "auto" ? null : field("A value that cannot be converted", selectInput(c.convert_errors || "reject", [["reject", "Reject the row"], ["null", "Set the value to NULL"]], (v) => { c.convert_errors = v; t(); }))),
+        mixed ? h("p", { class: "warn", "data-role": "unpivot-mixed" }, `The selected columns have different datatypes (${kinds.join(", ")}). Choose a datatype to convert them to, otherwise rows are rejected.`) : null,
+        h("div", { class: "field" }, checkInput(c.include_nulls === true, (v) => { c.include_nulls = v; t(); }, "Keep rows for empty (NULL) values")),
+        c.columns.length ? h("details", { class: "advanced" }, h("summary", {}, "Names for the old columns (optional)"), labelBox,
+          h("p", { class: "help" }, "By default the name column holds the column's own name.")) : null,
+        h("p", { class: "help" }, "Every other incoming field is kept on each new row as an identifier."),
+        lastRunStats(ctx, node),
+      ].filter(Boolean);
+      break;
+    }
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;

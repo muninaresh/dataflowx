@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 13, "every source, transformation and target is in the left pane");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 15, "every source, transformation and target is in the left pane");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +862,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "csv_target", "pg_target"];
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "pivot", "unpivot", "csv_target", "pg_target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -1614,4 +1614,41 @@ test("M12 styling: type colours live on the badges only", async () => {
   assert.doesNotMatch(css, /\.portcard\s*\{[^}]*border-left/, "no coloured row edge");
   const bg = [...css.matchAll(/\.kb-([a-z-]+)\s*\{\s*background:\s*(#[0-9a-f]{6})/g)].map((m) => m[2]);
   assert.equal(new Set(bg).size, bg.length, "each type has its own colour");
+});
+
+test("Pivot form: fields, pivot values (typed and pasted), unexpected policy and count-rows hide the value field; saved in the spec", async () => {
+  await openDesigner(); await analyzed();
+  addNode("pivot");
+  dragLink("flt_active", "out", "pivot_1");
+  reselect("pivot_1");
+  click(chip("STATUS"));
+  assert.ok(byAttr(root(), "data-role", "pivot-values"));
+  const bulk = byAttr(root(), "data-role", "pivot-bulk");
+  bulk.value = "A, B\nA, C"; bulk.dispatch("input", { target: bulk });
+  click(byAttr(root(), "data-action", "pivot-add-bulk"));
+  click(byAttr(root(), "data-action", "pivot-add-null"));
+  choose("other");
+  assert.match(text(root()), /Extra column name/);
+  const spec = await savedSpec();
+  const c = spec.nodes.find((n) => n.id === "pivot_1").config;
+  assert.deepEqual(c.group_by, ["STATUS"]);
+  assert.deepEqual(c.pivot_values, [{ value: "A" }, { value: "B" }, { value: "C" }, { value: null, column: "NULL_KEY" }], "duplicates in the pasted list are dropped");
+  assert.equal(c.unexpected, "other");
+  choose("count_all");
+  assert.doesNotMatch(text(root()), /Value field/);
+});
+
+test("Unpivot form: choose columns, rename name / value columns, labels, mixed datatype warning; saved in the spec", async () => {
+  await openDesigner(); await analyzed();
+  addNode("unpivot");
+  dragLink("flt_active", "out", "unpiv_1");
+  reselect("unpiv_1");
+  click(chip("BALANCE")); click(chip("CUSTOMER_ID"));
+  assert.ok(byAttr(root(), "data-role", "unpivot-mixed"), "a number and an id of another type warn");
+  const name = byAttr(root(), "data-role", "unpivot-name"); name.value = "FIELD"; name.dispatch("input", { target: name });
+  const value = byAttr(root(), "data-role", "unpivot-value"); value.value = "AMOUNT"; value.dispatch("input", { target: value });
+  const spec = await savedSpec();
+  const c = spec.nodes.find((n) => n.id === "unpiv_1").config;
+  assert.deepEqual(c.columns, ["BALANCE", "CUSTOMER_ID"]);
+  assert.equal(c.name_column, "FIELD"); assert.equal(c.value_column, "AMOUNT");
 });

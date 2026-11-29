@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sample = (name) => JSON.parse(readFileSync(path.join(here, "..", "..", "samples", name), "utf8"));
 
 test("sample specs survive a round trip unchanged", () => {
-  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json"]) {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json"]) {
     const spec = sample(f);
     assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec, f);
   }
@@ -296,7 +296,7 @@ test("the same node can feed one target from both outputs of Remove Null Rows on
 });
 
 test("existing sample specs still round trip with no output port stored on any edge", () => {
-  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json"]) {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json"]) {
     const m = M.fromSpec(sample(f));
     assert.ok(m.edges.every((e) => e.fromPort === undefined), f);
   }
@@ -305,4 +305,25 @@ test("existing sample specs still round trip with no output port stored on any e
 test("the keys sample survives a round trip with its rejected link", () => {
   const spec = sample("customer_keys.json");
   assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec);
+});
+
+test("Pivot and Unpivot: defaults, cleaned config and summaries", () => {
+  const sum = (type, config) => M.summary({ type, config });
+  assert.deepEqual(M.outPortsOf("pivot"), ["out"]);
+  assert.deepEqual(M.outPortsOf("unpivot"), ["out"]);
+  assert.equal(M.addNode({ nodes: [], edges: [] }, "pivot").config.function, "sum");
+  assert.equal(M.addNode({ nodes: [], edges: [] }, "unpivot").config.name_column, "ATTRIBUTE");
+  const pv = M.cleanConfig("pivot", { group_by: ["A", ""], pivot_key: "Q", value: "V", function: "count_all", unexpected: "reject", other_column: "X",
+    pivot_values: [{ value: "Q1", column: "" }, { value: "" }, { value: null, column: "NOKEY" }, { value: "Q2", column: " Two " }] });
+  assert.deepEqual(pv.group_by, ["A"]);
+  assert.equal(pv.value, undefined, "count rows needs no value field");
+  assert.equal(pv.other_column, undefined, "the extra column only applies to unexpected = other");
+  assert.deepEqual(pv.pivot_values, [{ value: "Q1" }, { value: null, column: "NOKEY" }, { value: "Q2", column: "Two" }]);
+  const up = M.cleanConfig("unpivot", { columns: ["a", "b", ""], value_type: "auto", convert_errors: "null", include_nulls: false, labels: { a: "Alpha", b: "", z: "gone" }, id_columns: [] });
+  assert.deepEqual(up, { columns: ["a", "b"], value_type: "auto", labels: { a: "Alpha" } });
+  assert.equal(sum("pivot", { pivot_key: "" }), "choose the pivot key");
+  assert.equal(sum("pivot", { pivot_key: "Q", pivot_values: [] }), "add pivot values");
+  assert.equal(sum("pivot", { pivot_key: "Q", function: "sum", pivot_values: [{ value: "Q1" }, { value: "Q2" }] }), "sum · 2 columns by Q");
+  assert.equal(sum("unpivot", { columns: [] }), "choose columns to unpivot");
+  assert.equal(sum("unpivot", { columns: ["a", "b"], name_column: "K", value_column: "V" }), "2 columns → K, V");
 });
