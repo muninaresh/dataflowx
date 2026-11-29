@@ -208,7 +208,7 @@ test("cleanConfig keeps the port rules: a variable is never input or output, an 
 });
 
 test("summary counts outputs and variables", () => {
-  assert.equal(M.summary({ type: "expression", config: { ports: [{ name: "a", input: true, output: true }, { name: "v", variable: true }, { name: "o", output: true }] } }), "2 out · 1 var");
+  assert.equal(M.summary({ type: "expression", config: { ports: [{ name: "a", input: true, output: true }, { name: "v", variable: true }, { name: "o", output: true }] } }), "2 OUT · 1 VAR");
   assert.equal(M.summary({ type: "expression", config: { ports: [{ name: "a", input: true }] } }), "add ports");
   assert.equal(M.summary({ type: "expression", config: { outputs: [{ name: "x" }] } }), "1 output field");     // older style still reads well
 });

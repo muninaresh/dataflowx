@@ -16,7 +16,30 @@ export const KIND_HELP = {
   variable: "Variable: an internal helper for the ports below it. It never leaves this node: expose it through an output port.",
   unset: "Tick Input, Output or Variable.",
 };
-export const TYPE_WORD = { "pass-through": "Input + Output", input: "Input", output: "Output", variable: "Variable", unset: "Not set" };
+/** The short port-type labels used everywhere in the Expression UI. The long wording stays available as a tooltip (KIND_HELP). */
+export const BADGE_LABEL = { input: "IN", output: "OUT", "pass-through": "IN/OUT", variable: "VAR", unset: "—" };
+/** A compact coloured port-type badge (the colour is on the badge only, never on a whole row). */
+export const badge = (kind, extraClass = "", attrs = {}) => h("span", { class: `kindbadge kb-${kind}${extraClass ? ` ${extraClass}` : ""}`, title: KIND_HELP[kind], "data-kind": kind, ...attrs }, BADGE_LABEL[kind]);
+/** One short word for ports that only read or pass the incoming field, instead of a sentence in every row. */
+export const SHORT_NOTE = { "pass-through": "pass-through", input: "input only", unset: "" };
+
+/**
+ * The datatype to show for a port: input and pass-through ports show the ORIGINAL incoming type (ctx.incomingTypes), a calculated port
+ * its declared datatype, or "auto" when none is chosen (the expression's own result type is kept).
+ */
+export function portDatatype(ctx, node, p) {
+  if (p.input && !p.variable) {
+    const t = ctx.incomingTypes ? (ctx.incomingTypes(node) || {})[p.name] : null;
+    return { type: t || null, label: t || "unknown", source: "incoming", title: t ? `Incoming datatype: ${t}` : "The incoming datatype is not known yet (for example a SQL override, or an input that is not connected)." };
+  }
+  return { type: p.type || null, label: p.type || "auto", source: p.type ? "declared" : "auto", title: p.type ? `Result converted to ${p.type}` : "Auto: the result keeps the datatype the expression produces." };
+}
+
+/** Names of other ports that a formula mentions (a plain word match, text inside quotes ignored; the engine does the real parsing). */
+export function referencedPorts(text, ports, self) {
+  const words = new Set(String(text || "").replace(/'(?:[^']|'')*'/g, " ").match(/[A-Za-z_][A-Za-z0-9_]*/g) || []);
+  return ports.filter((q) => q !== self && q.name && words.has(q.name));
+}
 /** A port with an expression of its own: a calculated output or a variable. Input and pass-through ports only read the incoming field. */
 export const isCalculated = (p) => (p.output || p.variable) && !p.input;
 
@@ -118,10 +141,10 @@ export function operatorsBlock(ctx) {
 export function expressionEditor({ ctx, node, ed }) {
   const c = node.config;
   const box = h("div", { class: "exprtab", "data-role": "expression-tab" });
-  let formula = null, okBtn = null, resultEl = null, validateBtn = null, switcherEl = null;
+  let formula = null, okBtn = null, resultEl = null, validateBtn = null, switcherEl = null, refsEl = null;
 
   const current = () => {
-    if (!c.ports.includes(ed.port)) ed.port = c.ports.find(isCalculated) || c.ports[0] || null;
+    if (!c.ports.includes(ed.port) || !isCalculated(ed.port)) ed.port = c.ports.find(isCalculated) || null;
     return ed.port;
   };
   const draftOf = (p) => (ed.drafts.has(p) ? ed.drafts.get(p) : p.expr || "");
@@ -132,11 +155,21 @@ export function expressionEditor({ ctx, node, ed }) {
     const sel = current();
     switcherEl.replaceChildren(...c.ports.map((p, i) => {
       const kind = kindOf(p), problems = checksFor(ctx, node, i);
-      return h("button", { class: `exportitem kind-${kind}${p === sel ? " active" : ""}`, type: "button", role: "option", "aria-selected": p === sel ? "true" : "false",
-        "data-expr-port": p.name || "", title: problems[0] || KIND_HELP[kind], on: { click: () => { ed.port = p; draw(); } } },
-      h("span", { class: "kindbadge" }, kind), h("span", { class: "exname" }, p.name || "(unnamed)"),
+      const usable = isCalculated(p), dt = portDatatype(ctx, node, p);
+      return h("button", { class: `exportitem kind-${kind}${p === sel ? " active" : ""}`, type: "button", role: "option", "aria-selected": p === sel ? "true" : "false", disabled: !usable,
+        "data-expr-port": p.name || "", title: usable ? (problems[0] || KIND_HELP[kind]) : "No expression needed: this port only reads or passes the incoming field.", on: { click: () => { ed.port = p; draw(); } } },
+      badge(kind), h("span", { class: "exname" }, p.name || "(unnamed)"), h("span", { class: "ctype", title: dt.title }, dt.label),
       hasDraft(ed, p) ? h("span", { class: "edited", title: "Edited, not confirmed yet" }, "✎") : problems.length ? h("span", { class: "bad", title: problems[0] }, "⚠") : null);
     }));
+  }
+
+  // ---- datatypes of the other ports the formula uses: a reference while you choose the datatype of a new variable or output
+  function fillRefs(p) {
+    if (!refsEl) return;
+    const used = referencedPorts(draftOf(p), c.ports, p);
+    refsEl.replaceChildren(...(used.length
+      ? [h("small", { class: "help" }, "Datatypes of the ports used: "), ...used.map((q) => { const dt = portDatatype(ctx, node, q); return h("span", { class: "chip static", title: dt.title, "data-ref": q.name }, `${q.name} · ${dt.label}`); })]
+      : []));
   }
 
   // ---- centre: port name, type, checks, and the formula of the selected port
@@ -187,26 +220,25 @@ export function expressionEditor({ ctx, node, ed }) {
     const i = c.ports.indexOf(p), kind = kindOf(p), problems = checksFor(ctx, node, i);
     const head = h("div", { class: "exmeta-row" },
       h("div", { class: "exmeta" }, h("span", { class: "flabel" }, "Port name"), h("strong", { "data-role": "expr-port-name" }, p.name || "(unnamed)")),
-      h("div", { class: "exmeta" }, h("span", { class: "flabel" }, "Port type"), h("span", {}, h("span", { class: "kindbadge", "data-role": "expr-port-type" }, TYPE_WORD[kind]), p.type && isCalculated(p) ? h("small", { class: "help" }, ` result type: ${p.type}`) : null)),
+      h("div", { class: "exmeta" }, h("span", { class: "flabel" }, "Port type"), h("span", {}, badge(kind, "", { "data-role": "expr-port-type" }), h("small", { class: "help", title: portDatatype(ctx, node, p).title }, ` datatype: ${portDatatype(ctx, node, p).label}`))),
       h("div", { class: "exmeta grow" }, h("span", { class: "flabel" }, "Checks"),
         problems.length ? h("ul", { class: "errors tight", "data-role": "expr-port-checks" }, problems.map((m) => h("li", {}, m))) : h("span", { class: "good", "data-role": "expr-port-checks" }, "✓ No problems found")));
-    if (!isCalculated(p)) {
-      formula = okBtn = resultEl = validateBtn = null;
-      return h("div", { class: "excenter" }, head, h("p", { class: "help", "data-role": "expr-none" }, `${KIND_HELP[kind]} ${p.input ? "It has no expression: it reads the incoming field of the same name." : ""}`.trim()));
-    }
     formula = h("textarea", { class: "formula", rows: 6, spellcheck: "false", "data-role": "formula", "data-port": p.name || "", "aria-label": `Expression for ${p.name || "this port"}`,
       placeholder: "Write the expression, or insert functions, ports and system variables from the lists. Example: UPPER(TRIM(NAME))", value: draftOf(p) });
     formula.addEventListener("input", (e) => {
       ed.drafts.set(p, e.target.value);
       if (!hasDraft(ed, p)) ed.drafts.delete(p);
-      updateActions(); fillSwitcher();
+      updateActions(); fillSwitcher(); fillRefs(p);
     });
     formula.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); validate(); } });
     validateBtn = h("button", { class: "btn", type: "button", "data-action": "expr-validate", on: { click: validate } }, "Validate");
     okBtn = h("button", { class: "btn primary", type: "button", "data-action": "expr-ok", disabled: true, title: "Available once the expression has been validated", on: { click: confirmOk } }, "OK");
     resultEl = h("div", { class: "exresult", "data-role": "expr-result", role: "status", "aria-live": "polite" });
+    refsEl = h("div", { class: "exrefs", "data-role": "expr-refs" });
+    fillRefs(p);
     return h("div", { class: "excenter" }, head,
       h("label", { class: "field" }, h("span", { class: "flabel" }, `Expression for ${p.name || "this port"}`), formula),
+      refsEl,
       h("div", { class: "exbuttons" }, validateBtn, okBtn, h("button", { class: "btn", type: "button", "data-action": "expr-cancel", on: { click: cancel } }, "Cancel"),
         h("small", { class: "help" }, "Validate checks it with the engine. OK saves it to the port and returns to the Ports tab.")),
       resultEl);
@@ -220,7 +252,8 @@ export function expressionEditor({ ctx, node, ed }) {
     const portChip = (q, j) => {
       const ok = q !== p && (!isCalculated(q) || j < idx);
       return h("button", { class: `chip portchip kind-${kindOf(q)}`, type: "button", "data-insert": q.name, "data-port-kind": kindOf(q), disabled: !ok,
-        title: ok ? `Insert ${q.name}` : q === p ? "This is the port you are editing." : `${q.name} is defined below this port: move it above to use it.`, on: { click: () => insert(q.name) } }, q.name);
+        title: ok ? `Insert ${q.name} (${portDatatype(ctx, node, q).label})` : q === p ? "This is the port you are editing." : `${q.name} is defined below this port: move it above to use it.`, on: { click: () => insert(q.name) } },
+      q.name, h("span", { class: "ctype" }, portDatatype(ctx, node, q).label));
     };
     const portGroup = (title, kinds, empty) => {
       const mine = c.ports.map((q, j) => [q, j]).filter(([q]) => q.name && kinds.includes(kindOf(q)));
@@ -258,7 +291,7 @@ export function expressionEditor({ ctx, node, ed }) {
     const p = current();
     switcherEl = h("div", { class: "exports", role: "listbox", "aria-label": "Ports" });
     if (!p) {
-      box.replaceChildren(h("p", { class: "help" }, "This node has no ports yet. Add the incoming fields and an Output or Variable port on the Ports tab, then come back to write its expression."));
+      box.replaceChildren(h("p", { class: "help" }, "No port needs an expression yet. Add an Output or Variable port on the Ports tab, then come back to write its expression."));
       return;
     }
     fillSwitcher();

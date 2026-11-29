@@ -6,6 +6,7 @@ import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
 import { mappingExplorer } from "./explorer.js";
 import { newEditorState, interpretCheck } from "./expr_editor.js";
+import { incomingTypes, upstreamPgSources, pgToEngineType, sourceKey } from "./types.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
@@ -26,7 +27,7 @@ export async function designerPage(root, routeParams) {
   try { functions = await get("/functions"); } catch { /* the function list is a convenience */ }
 
   const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
-    live: { fields: {}, errors: [] }, hooks: [], targetCols: {}, colsTried: {} };
+    live: { fields: {}, errors: [] }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
   const editors = new WeakMap();   // per Expression node: open sub-tab, selected port and unconfirmed drafts (kept while you look at other nodes)
   const editorState = (node) => { if (!editors.has(node)) editors.set(node, newEditorState()); return editors.get(node); };
@@ -195,7 +196,7 @@ export async function designerPage(root, routeParams) {
   const toolbar = h("div", { class: "toolbar" });
   const panel = h("section", { class: "panel", "data-role": "properties-panel", "aria-label": "Transformation properties" });
 
-  function touch() { st.dirty = true; renderToolbar(); renderCanvas(); scheduleAnalyze(); }
+  function touch() { st.dirty = true; renderToolbar(); renderCanvas(); scheduleAnalyze(); if (st.refreshLeaving) st.refreshLeaving(); }
 
   // Field names at every node, worked out by the server from the UNSAVED mapping, so pickers always have current lists.
   function scheduleAnalyze(delay = 500) {
@@ -216,6 +217,22 @@ export async function designerPage(root, routeParams) {
     const link = M.upstreamsOf(st.model, nodeId).find((l) => l.port === port);
     return link ? st.live.fields[link.from] || [] : [];
   };
+  // Datatypes of PostgreSQL table sources, loaded once per table, so Expression ports can show the original incoming datatype.
+  async function loadSourceColumns(node) {
+    const c = node.config, key = sourceKey(c), id = connIds[c.connection];
+    if (st.srcColsTried[key] || !id || !/^[^.]+\.[^.]+$/.test(c.object || "")) return;
+    st.srcColsTried[key] = true;
+    const [schema, table] = c.object.split(".");
+    try {
+      const cols = await get(`/connections/${id}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
+      st.srcCols[key] = Object.fromEntries(cols.map((x) => [x.name, pgToEngineType(x.data_type)]).filter(([, t]) => t));
+    } catch { /* the datatype is a convenience: without it the port shows "unknown" */ }
+  }
+  function ensureSourceTypes(node) {
+    const todo = upstreamPgSources(st.model, node.id).filter((n) => !st.srcColsTried[sourceKey(n.config)]);
+    if (todo.length) Promise.all(todo.map(loadSourceColumns)).then(() => { if (!disposed) st.hooks.forEach((fn) => fn()); });
+  }
+
   // Validate in the Expression tab: the engine checks the whole DRAFT mapping (nothing is saved) with only this port's expression replaced,
   // and the answer is narrowed to this port. No second parser lives in the browser.
   async function checkExpression(node, port, text) {
@@ -274,7 +291,7 @@ export async function designerPage(root, routeParams) {
 
   // ---------- properties panel (below the canvas) ----------
   function renderPanel() {
-    st.hooks = [];
+    st.hooks = []; st.refreshLeaving = null;
     const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
       h("button", { class: `tab${st.tab === k ? " active" : ""}`, type: "button", "data-tab": k, on: { click: () => { st.tab = k; renderPanel(); } } }, label)));
     let body;
@@ -282,6 +299,19 @@ export async function designerPage(root, routeParams) {
     else if (st.tab === "results") body = renderResults(st.validation, st.run, (id) => { if (M.getNode(st.model, id)) select({ kind: "node", id }); });
     else body = propertiesBody();
     mount(panel, tabs, h("div", { class: "pbody" }, body));
+  }
+
+  // The ONE "Fields leaving this node" section. An Expression node with ports lists its Output ports (kept current as you edit);
+  // every other node lists the fields the engine worked out.
+  function leavingSection(node, fields) {
+    if (node.type === "expression" && Array.isArray(node.config.ports)) {
+      const names = () => node.config.ports.filter((p) => p.output && p.name).map((p) => p.name);
+      const box = h("div", { class: "chips" });
+      const fill = () => { const now = names(); box.replaceChildren(...(now.length ? now.map((n) => h("span", { class: "chip static", "data-leaving": n }, n)) : [h("small", { class: "help" }, "none yet: tick Output on a port")])); };
+      fill(); st.refreshLeaving = fill;
+      return h("div", { class: "fieldlist", "data-role": "leaving" }, h("h4", {}, "Fields leaving this node"), box);
+    }
+    return fields[node.id] ? h("div", { class: "fieldlist", "data-role": "leaving" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null;
   }
 
   function propertiesBody() {
@@ -299,13 +329,14 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
-      editorState, checkExpression, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
+      editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
     if (node.type === "pg_target" && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
+    if (node.type === "expression") ensureSourceTypes(node);
     const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
     const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
     idInput.addEventListener("change", (e) => {
@@ -322,7 +353,7 @@ export async function designerPage(root, routeParams) {
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
       nodeForm(node, ctx),
-      fields[node.id] ? h("div", { class: "fieldlist" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null);
+      leavingSection(node, fields));
   }
 
   // ---------- actions ----------

@@ -123,8 +123,7 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .row textarea { flex: 3; min-width: 0; } .row select { max-width: 40%; }
 .notice { background: #fff8e6; border: 1px solid #f0d58a; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; } .notice p { margin: 0 0 6px; font-size: 12px; }
 .ports { display: flex; flex-direction: column; gap: 8px; }
-.portcard { border: 1px solid var(--line); border-left: 4px solid #9aa5b5; border-radius: 8px; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
-.portcard.kind-pass-through { border-left-color: #2b7a78; } .portcard.kind-input { border-left-color: #7b8aa0; } .portcard.kind-output { border-left-color: #a5573a; } .portcard.kind-variable { border-left-color: #8a5bb5; background: #faf7fd; } .portcard.kind-unset { border-left-color: var(--bad); }
+.portcard { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
 .porthead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .pname { flex: 1; min-width: 120px; display: flex; } .pname > * { flex: 1; min-width: 0; }
 .kindbadge { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 10px; background: #eef0f3; color: var(--muted); white-space: nowrap; }
 .flag { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; font-size: 12px; cursor: pointer; } .ptype { width: 150px; max-width: 150px; }
@@ -136,7 +135,7 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
 .subtab { font: inherit; background: none; border: none; padding: 6px 12px; cursor: pointer; border-bottom: 2px solid transparent; color: var(--muted); } .subtab.active { color: var(--text); border-bottom-color: var(--brand); font-weight: 600; }
 
-.portcard, .porthdr { display: grid; grid-template-columns: 100px minmax(130px, 1fr) auto 150px minmax(170px, 1.6fr) minmax(150px, 1fr) auto; grid-template-areas: "kind name flags type expr check actions"; gap: 6px 10px; align-items: center; }
+.portcard, .porthdr { display: grid; grid-template-columns: 64px minmax(130px, 1fr) auto 150px minmax(170px, 1.6fr) minmax(150px, 1fr) auto; grid-template-areas: "kind name flags type expr check actions"; gap: 6px 10px; align-items: center; }
 .porthdr { padding: 0 8px 0 12px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .porthdr span:nth-child(1) { grid-area: kind; } .porthdr span:nth-child(2) { grid-area: name; } .porthdr span:nth-child(3) { grid-area: flags; } .porthdr span:nth-child(4) { grid-area: type; } .porthdr span:nth-child(5) { grid-area: expr; } .porthdr span:nth-child(6) { grid-area: check; }
 .pc-kind { grid-area: kind; justify-self: start; } .pc-name { grid-area: name; min-width: 0; } .pc-flags { grid-area: flags; display: flex; gap: 8px; } .pc-type { grid-area: type; min-width: 0; }
@@ -147,9 +146,8 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 
 .exgrid { display: grid; grid-template-columns: minmax(160px, 210px) minmax(300px, 1fr) minmax(260px, 380px); gap: 16px; align-items: start; }
 .exports { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow: auto; }
-.exportitem { display: flex; align-items: center; gap: 6px; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-left: 4px solid #9aa5b5; border-radius: 6px; background: #fff; cursor: pointer; }
+.exportitem { display: flex; align-items: center; gap: 6px; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
 .exportitem:hover { border-color: var(--brand); } .exportitem.active { background: #e3ecfa; border-color: var(--brand); }
-.exportitem.kind-pass-through { border-left-color: #2b7a78; } .exportitem.kind-output { border-left-color: #a5573a; } .exportitem.kind-variable { border-left-color: #8a5bb5; } .exportitem.kind-unset { border-left-color: var(--bad); }
 .exname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .edited { color: var(--warn); }
 .exmeta-row { display: flex; gap: 8px 24px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 8px; }
 .exmeta { display: flex; flex-direction: column; gap: 2px; } .exmeta.grow { flex: 1; min-width: 200px; } .errors.tight { margin: 0; }
@@ -159,10 +157,10 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .picktabs { display: flex; border-bottom: 1px solid var(--line); } .picktab { flex: 1; font: inherit; font-size: 12px; background: none; border: none; padding: 7px 6px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; } .picktab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--brand); }
 .pickbody { padding: 8px; overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; } .pickbody input[type=text] { margin-bottom: 2px; }
 .pgroup h5 { margin: 4px 0 4px; font-size: 12px; color: var(--muted); } .sysvar { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; margin-bottom: 6px; }
-.chip:disabled { opacity: .4; cursor: not-allowed; } .portchip.kind-variable { border-color: #cdb6e6; } .portchip.kind-output { border-color: #e2b8a6; }
+.chip:disabled { opacity: .4; cursor: not-allowed; }
 
 @media (max-width: 1100px) {
-  .portcard, .porthdr { grid-template-columns: 100px minmax(120px, 1fr) auto minmax(120px, 170px) auto; grid-template-areas: "kind name flags type actions" "expr expr expr check check"; }
+  .portcard, .porthdr { grid-template-columns: 64px minmax(120px, 1fr) auto minmax(120px, 170px) auto; grid-template-areas: "kind name flags type actions" "expr expr expr check check"; }
   .porthdr { display: none; }
   .exgrid { grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); } .exgrid .expicker { grid-column: 1 / -1; }
 }
@@ -174,3 +172,15 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .pnode.editing .phead { margin-top: 0; gap: 12px; align-items: center; } .pnode.editing .phead h3 { margin: 0; }
 .pnode.editing .idfield { flex-direction: row; align-items: center; width: auto; } .pnode.editing .idfield input { width: 200px; } .pnode.editing .idfield .help { display: none; }
 .pnode.editing .formula { min-height: 110px; }
+
+/* ---- M12: compact coloured port-type badges (the colour is on the badge only), notes, datatypes, reordering ---- */
+.kindbadge { display: inline-block; min-width: 44px; text-align: center; font-weight: 700; letter-spacing: .03em; }
+.kb-input { background: #dbeafe; color: #1e40af; } .kb-output { background: #ffedd5; color: #9a3412; }
+.kb-pass-through { background: #ccfbf1; color: #115e59; } .kb-variable { background: #ede9fe; color: #5b21b6; } .kb-unset { background: #fee2e2; color: var(--bad); }
+.note { color: var(--muted); font-style: italic; }
+.ctype { margin-left: auto; font: 11px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); } .chip .ctype { margin-left: 6px; }
+.exportitem:disabled, .subtab:disabled { opacity: .5; cursor: not-allowed; } .exportitem:disabled:hover { border-color: var(--line); }
+.x:disabled { opacity: .35; cursor: not-allowed; }
+.exrefs { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.portcard.justmoved { animation: dfx-moved 1.4s ease-out; }
+@keyframes dfx-moved { from { box-shadow: 0 0 0 3px #bcd0f0; background: #f2f6fd; } to { box-shadow: none; background: #fff; } }
