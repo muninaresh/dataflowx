@@ -62,6 +62,25 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         Object.assign(out, up());
         if (c.output) out[c.output] = c.type === "string" || c.type === "integer" ? c.type : (node.type === "hash_key" ? "string" : "integer");
         break;
+      case "pivot": {
+        const incoming = up(), fn = c.function || "sum", vt = incoming[c.value];
+        keep(incoming, c.group_by || []);
+        const t = fn === "count" || fn === "count_all" ? "integer" : fn === "avg" ? (vt === "float" ? "float" : "decimal") : vt;
+        const cols = names ? names.filter((n) => !(c.group_by || []).includes(n)) : [];
+        for (const n of cols) out[n] = n === c.other_column ? (t || undefined) : t;
+        for (const n of Object.keys(out)) if (!out[n]) delete out[n];
+        break;
+      }
+      case "unpivot": {
+        const incoming = up(), moved = c.columns || [];
+        const kept = c.id_columns && c.id_columns.length ? c.id_columns : Object.keys(incoming).filter((n) => !moved.includes(n));
+        keep(incoming, kept);
+        out[c.name_column || "ATTRIBUTE"] = "string";
+        const kinds = [...new Set(moved.map((m) => incoming[m]).filter(Boolean))];
+        const vt = c.value_type && c.value_type !== "auto" ? c.value_type : kinds.length === 1 ? kinds[0] : null;
+        if (vt) out[c.value_column || "VALUE"] = vt;
+        break;
+      }
       case "joiner": {
         const left = up("left"), right = up("right"), prefix = c.right_prefix ?? "right_";
         for (const n of names || [...Object.keys(left), ...Object.keys(right)]) {

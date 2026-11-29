@@ -1,0 +1,152 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_orders_pivot",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/orders_pivot_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_orders",
+      "type": "csv_source",
+      "config": {
+        "path": "orders.csv",
+        "schema": {
+          "ORDER_ID": "integer",
+          "CUSTOMER_ID": "integer",
+          "AMOUNT": "decimal"
+        }
+      }
+    },
+    {
+      "id": "pivot_status",
+      "type": "pivot",
+      "config": {
+        "group_by": [
+          "CUSTOMER_ID"
+        ],
+        "pivot_key": "STATUS",
+        "value": "AMOUNT",
+        "function": "sum",
+        "pivot_values": [
+          {
+            "value": "PAID",
+            "column": "PAID_AMOUNT"
+          },
+          {
+            "value": "REFUNDED",
+            "column": "REFUNDED_AMOUNT"
+          }
+        ],
+        "unexpected": "reject",
+        "missing": "zero"
+      }
+    },
+    {
+      "id": "tgt_wide",
+      "type": "csv_target",
+      "config": {
+        "path": "out/orders_by_status.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true,
+        "fields": [
+          {
+            "target": "CUSTOMER_ID",
+            "source": "CUSTOMER_ID"
+          },
+          {
+            "target": "PAID_AMOUNT",
+            "source": "PAID_AMOUNT"
+          },
+          {
+            "target": "REFUNDED_AMOUNT",
+            "source": "REFUNDED_AMOUNT"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unpiv_status",
+      "type": "unpivot",
+      "config": {
+        "columns": [
+          "PAID_AMOUNT",
+          "REFUNDED_AMOUNT"
+        ],
+        "id_columns": [
+          "CUSTOMER_ID"
+        ],
+        "name_column": "STATUS",
+        "value_column": "AMOUNT",
+        "labels": {
+          "PAID_AMOUNT": "PAID",
+          "REFUNDED_AMOUNT": "REFUNDED"
+        },
+        "value_type": "decimal"
+      }
+    },
+    {
+      "id": "tgt_long",
+      "type": "csv_target",
+      "config": {
+        "path": "out/orders_long.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true,
+        "fields": [
+          {
+            "target": "CUSTOMER_ID",
+            "source": "CUSTOMER_ID"
+          },
+          {
+            "target": "STATUS",
+            "source": "STATUS"
+          },
+          {
+            "target": "AMOUNT",
+            "source": "AMOUNT"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_orders.out",
+      "to": "pivot_status.in"
+    },
+    {
+      "from": "pivot_status.out",
+      "to": "tgt_wide.in"
+    },
+    {
+      "from": "pivot_status.out",
+      "to": "unpiv_status.in"
+    },
+    {
+      "from": "unpiv_status.out",
+      "to": "tgt_long.in"
+    }
+  ],
+  "layout": {
+    "src_orders": {
+      "x": 40,
+      "y": 120
+    },
+    "pivot_status": {
+      "x": 260,
+      "y": 120
+    },
+    "tgt_wide": {
+      "x": 480,
+      "y": 40
+    },
+    "unpiv_status": {
+      "x": 480,
+      "y": 200
+    },
+    "tgt_long": {
+      "x": 700,
+      "y": 200
+    }
+  }
+}

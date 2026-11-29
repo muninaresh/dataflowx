@@ -97,3 +97,18 @@ test("Hash Key, Surrogate Key and Remove Null Rows pass types through and add th
   assert.equal(nodeOutputTypes(model, "ks", fields, {}).SKS, "string");
   assert.equal(nodeOutputTypes(model, "ks", fields, {}).AMT, "decimal", "types from the source survive the whole chain");
 });
+
+test("Pivot and Unpivot propagate datatypes", () => {
+  const model = M([N("s", "csv_source", { schema: { REGION: "string", Q: "string", AMT: "decimal", N: "integer" } }),
+    N("p", "pivot", { group_by: ["REGION"], pivot_key: "Q", value: "AMT", function: "sum" }),
+    N("c", "pivot", { group_by: ["REGION"], pivot_key: "Q", value: "AMT", function: "count" }),
+    N("u", "unpivot", { columns: ["AMT", "N"], name_column: "K", value_column: "V", value_type: "float" }),
+    N("u2", "unpivot", { columns: ["AMT"], name_column: "K", value_column: "V" })],
+  [E("s", "p"), E("s", "c"), E("s", "u"), E("s", "u2")]);
+  const fields = { s: ["REGION", "Q", "AMT", "N"], p: ["REGION", "Q1", "Q2"], c: ["REGION", "Q1"], u: ["REGION", "Q", "K", "V"], u2: ["REGION", "Q", "N", "K", "V"] };
+  assert.deepEqual(nodeOutputTypes(model, "p", fields, {}), { REGION: "string", Q1: "decimal", Q2: "decimal" });
+  assert.equal(nodeOutputTypes(model, "c", fields, {}).Q1, "integer");
+  const u = nodeOutputTypes(model, "u", fields, {});
+  assert.equal(u.K, "string"); assert.equal(u.V, "float"); assert.equal(u.Q, "string");
+  assert.equal(nodeOutputTypes(model, "u2", fields, {}).V, "decimal");
+});

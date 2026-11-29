@@ -2,6 +2,38 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M14: Pivot and Unpivot
+
+Two reshaping transformations (palette group "Transformations"), built on the existing Aggregator helpers, the port and field
+framework and the reject accounting. Try `samples/orders_pivot.json` or the "pivot" template in the designer.
+
+**Pivot** (`pivot`): rows into columns. The new columns are fixed by `pivot_values`, so the output schema never depends on the data.
+| Setting | Meaning |
+|---|---|
+| `group_by` | Zero or more fields; one output row per combination (empty = one total row). |
+| `pivot_key`, `value`, `function` | The field whose values become columns, the field to calculate, and `sum`, `count`, `count_all`, `min`, `max`, `avg`, `first`, `last` or `single` (a duplicate is an error). |
+| `pivot_values` | `[{value, column?}]`: the values to turn into columns and their names (default: the value, `V_` in front when it starts with a digit). `value: null` is a column for empty keys. |
+| `unexpected` | A key that is not listed: `reject` (code `PIVOT_VALUE_UNEXPECTED`), `ignore` (counted as filtered) or `other` (summed into `other_column`). |
+| `missing` | A group without a row for a pivot value: `null` (default) or `zero` (sum / count only). |
+| `case_sensitive`, `trim` | How keys are matched. Keys match by value (2024 equals "2024"). |
+
+**Unpivot** (`unpivot`): columns into rows.
+| Setting | Meaning |
+|---|---|
+| `columns` | The columns to turn into rows. |
+| `id_columns` | Optional; fields to keep (default: every other field). |
+| `name_column`, `value_column`, `labels` | Output field names (defaults `ATTRIBUTE`, `VALUE`) and optional labels per old column. |
+| `value_type`, `convert_errors` | `auto` keeps the values and rejects a row whose columns hold different kinds of values; or convert to a datatype, a failed conversion rejects the row (`reject`) or becomes NULL (`null`). |
+| `include_nulls` | Keep rows for NULL values (default: dropped and counted in the details). |
+
+Validation errors name the node and the setting. Both nodes report balanced statistics and details (groups, pivoted rows, unexpected
+keys / values written, nulls skipped). Performance (this machine): pivot of 500,000 rows 1.5 s, unpivot of 200,000 x 5 columns 1.7 s.
+Pivot holds one small state per group x column; the `settings.max_buffered_rows` limit applies.
+
+Tests: `tests/test_reshape.py` (engine, validation, schema propagation, round trips, large input, sample), UI tests in
+`tests/ui`, and `tests/api_smoke_reshape.py` (needs the running stack; written but not run where this was built).
+Tests: 158 UI tests (`cd tests/ui && node --test`) and 233 Python tests.
+
 ## Version M13: Hash Key, Surrogate Key and Remove Null Rows
 
 Three new transformations (palette group "Transformations"). They plug into the existing designer, the expression engine,

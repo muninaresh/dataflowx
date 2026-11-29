@@ -27,6 +27,10 @@ export const NODE_TYPES = {
     defaults: () => ({ output: "SURROGATE_KEY", type: "integer", start: 1, step: 1 }) },
   remove_null_rows: { label: "Remove Null Rows", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "rejected"], color: "#3a6ea5", prefix: "rmnull",
     defaults: () => ({ columns: [], remove_when: "any", rejected_rows: "discard" }) },
+  pivot: { label: "Pivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "pivot",
+    defaults: () => ({ group_by: [], pivot_key: "", value: "", function: "sum", pivot_values: [], unexpected: "reject", missing: "null" }) },
+  unpivot: { label: "Unpivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "unpiv",
+    defaults: () => ({ columns: [], name_column: "ATTRIBUTE", value_column: "VALUE", value_type: "auto", convert_errors: "reject", include_nulls: false }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -43,6 +47,13 @@ export const inPortsOf = (type) => typeInfo(type).inPorts;
 export const outPortsOf = (type) => { const i = typeInfo(type); return i.outPorts || (i.outputs > 0 ? ["out"] : []); };
 /** The output port an edge leaves from (stored on the edge only when it is not the usual "out"). */
 export const fromPortOf = (edge) => edge.fromPort || "out";
+
+/** A pivot value row without an empty column name (the value itself may be null: that matches NULL keys). */
+function dropNullless(v) {
+  const out = { value: v.value };
+  if (v.column !== undefined && String(v.column).trim() !== "") out.column = String(v.column).trim();
+  return out;
+}
 
 function dropEmpty(obj) {
   const out = {};
@@ -84,6 +95,23 @@ export function cleanConfig(type, config) {
       if (c.salt === "" ) delete c.salt;
       for (const key of ["length", "start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
     }
+  }
+  if (type === "pivot") {
+    if (Array.isArray(c.pivot_values)) c.pivot_values = c.pivot_values.filter((v) => v && (v.value === null || (v.value !== undefined && String(v.value).trim() !== ""))).map((v) => dropNullless(v));
+    if (c.function === "count_all") delete c.value;
+    if (c.unexpected !== "other") delete c.other_column;
+  }
+  if (type === "unpivot") {
+    if (Array.isArray(c.columns)) c.columns = c.columns.filter(Boolean);
+    if (Array.isArray(c.id_columns)) c.id_columns = c.id_columns.filter(Boolean);
+    if (c.id_columns && !c.id_columns.length) delete c.id_columns;
+    if (c.labels && typeof c.labels === "object") {
+      const keep = {};
+      for (const [k, v] of Object.entries(c.labels)) if (c.columns && c.columns.includes(k) && v !== "" && v != null) keep[k] = v;
+      c.labels = keep;
+    }
+    if (c.value_type === "auto") delete c.convert_errors;
+    if (c.include_nulls !== true) delete c.include_nulls;
   }
   if (type === "surrogate_key") {
     for (const key of ["start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
@@ -285,6 +313,15 @@ export function summary(node) {
       if (!n) return "choose fields to check";
       const route = c.rejected_rows === "route" ? " · routed" : c.rejected_rows === "reject" ? " · rejected" : "";
       return `${c.remove_when === "all" ? "all" : "any"} of ${n} null${route}`;
+    }
+    case "pivot": {
+      const n = (c.pivot_values || []).filter((v) => v && (v.value === null || String(v.value ?? "").trim() !== "")).length;
+      if (!c.pivot_key) return "choose the pivot key";
+      return n ? cut(`${c.function || "sum"} · ${n} column${n === 1 ? "" : "s"} by ${c.pivot_key}`) : "add pivot values";
+    }
+    case "unpivot": {
+      const n = (c.columns || []).filter(Boolean).length;
+      return n ? cut(`${n} column${n === 1 ? "" : "s"} → ${c.name_column || "ATTRIBUTE"}, ${c.value_column || "VALUE"}`) : "choose columns to unpivot";
     }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
