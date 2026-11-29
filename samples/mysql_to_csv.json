@@ -1,0 +1,12 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_mysql_to_csv",
+  "nodes": [
+    { "id": "src", "type": "mysql_source",
+      "config": { "connection": "demo_mysql", "query": "SELECT customer_id, customer_name, balance, is_vip FROM dfx_mysql_demo.customers_src WHERE status = 'ACTIVE'" } },
+    { "id": "tgt", "type": "csv_target",
+      "config": { "path": "out/mysql_active_customers.csv", "strategy": "truncate_load", "confirm_truncate": true } }
+  ],
+  "edges": [ { "from": "src.out", "to": "tgt.in" } ],
+  "layout": { "src": { "x": 80, "y": 120 }, "tgt": { "x": 360, "y": 120 } }
+}

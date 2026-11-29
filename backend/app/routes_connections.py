@@ -1,4 +1,4 @@
-"""Connections: create, list, delete, test, browse and preview.
+"""Connections: create, edit, list, delete, test, browse and preview (PostgreSQL and MySQL).
 Browsing and previews run in this process for now (the 'cloud runtime'); later they run on the
 runtime agent so that customer data never has to leave the customer network."""
 import os
@@ -7,8 +7,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from engine.connectors import mysql as my
 from engine.connectors import postgres as pg
 from engine.secrets import resolve_secret
 
@@ -17,16 +18,48 @@ from .deps import Ctx, audit, current_ctx, require, tenant_tx
 router = APIRouter(prefix="/api/v1")
 
 
-class ConnectionIn(BaseModel):
+# One entry per supported database type: the connector module, its default port and its error formatter.
+CONNECTORS = {"postgres": pg, "mysql": my}
+DEFAULT_PORTS = {"postgres": 5432, "mysql": my.DEFAULT_PORT}
+_SHORT = {"postgres": lambda exc, cfg: pg.short_error(exc), "mysql": my.short_error}
+
+
+def _short(kind: str, exc: Exception, cfg: dict) -> str:
+    return _SHORT[kind](exc, cfg)
+
+
+class ConnectionSettings(BaseModel):
+    """Everything that describes where the data lives (no password: only a reference to one)."""
+    type: Literal["postgres", "mysql"] = "postgres"
+    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9._-]+$")
+    port: int | None = Field(default=None, ge=1, le=65535)            # default depends on the type: 5432 / 3306
+    database: str = Field(min_length=1, max_length=64)
+    user: str = Field(min_length=1, max_length=80)
+    sslmode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] | None = None
+    secret_ref: str | None = Field(default=None, pattern=r"^env:DFX_SECRET_[A-Z0-9_]{1,64}$")
+
+    @model_validator(mode="after")
+    def _by_type(self):
+        if self.port is None:
+            self.port = DEFAULT_PORTS[self.type]
+        if self.sslmode is None:
+            self.sslmode = "prefer" if self.type == "postgres" else "disable"
+        if self.type == "postgres":
+            if len(self.database) > 63 or len(self.user) > 63:
+                raise ValueError("database and user names are limited to 63 characters for PostgreSQL")
+        else:
+            problems = my.validate_config(self.config())
+            if problems:
+                raise ValueError("; ".join(problems))
+        return self
+
+    def config(self) -> dict:
+        return {"host": self.host, "port": self.port, "database": self.database, "user": self.user, "sslmode": self.sslmode}
+
+
+class ConnectionIn(ConnectionSettings):
     workspace_id: uuid.UUID
     name: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
-    type: Literal["postgres"] = "postgres"
-    host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9._-]+$")
-    port: int = Field(default=5432, ge=1, le=65535)
-    database: str = Field(min_length=1, max_length=63)
-    user: str = Field(min_length=1, max_length=63)
-    sslmode: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] = "prefer"
-    secret_ref: str | None = Field(default=None, pattern=r"^env:DFX_SECRET_[A-Z0-9_]{1,64}$")
 
 
 def _check_host(host: str) -> None:
@@ -89,13 +122,14 @@ def _use(ctx: Ctx, connection_id: uuid.UUID):
         raise HTTPException(422, str(exc))
 
 
-def _remote(fn, *args):
+def _remote(row, cfg, op, *args):
+    """Run one connector operation (list_schemas, get_columns ...) for the connection's own database type."""
     try:
-        return fn(*args)
+        return getattr(CONNECTORS[row["type"]], op)(cfg, *args)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     except Exception as exc:
-        raise HTTPException(502, f"database error: {pg.short_error(exc)}")
+        raise HTTPException(502, f"database error: {_short(row['type'], exc, cfg)}")
 
 
 @router.post("/connections", status_code=201)
@@ -105,7 +139,7 @@ def create_connection(body: ConnectionIn, ctx: Ctx = Depends(current_ctx)):
         _check_host(body.host)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    config = {"host": body.host, "port": body.port, "database": body.database, "user": body.user, "sslmode": body.sslmode}
+    config = body.config()
     with tenant_tx(ctx) as conn:
         try:
             from psycopg.types.json import Jsonb
@@ -145,42 +179,81 @@ def delete_connection(connection_id: uuid.UUID, ctx: Ctx = Depends(current_ctx))
         audit(conn, ctx.org_id, ctx.user_id, "connection.delete", "connection", row["id"], {"name": row["name"]})
 
 
+@router.post("/connections/test")
+def test_unsaved_connection(body: ConnectionSettings, ctx: Ctx = Depends(current_ctx)):
+    """Test settings BEFORE saving them (the Create form's Test button). Nothing is stored."""
+    require(ctx, "admin.users")
+    try:
+        _check_host(body.host)
+        cfg = {**body.config(), "type": body.type, "password": resolve_secret(body.secret_ref) if body.secret_ref else None}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    try:
+        return {"ok": True, **CONNECTORS[body.type].test(cfg)}
+    except Exception as exc:
+        return {"ok": False, "error": _short(body.type, exc, cfg)}
+
+
+@router.put("/connections/{connection_id}")
+def update_connection(connection_id: uuid.UUID, body: ConnectionSettings, ctx: Ctx = Depends(current_ctx)):
+    """Edit a connection's settings. Its name and type stay fixed: mappings refer to the name, and the type decides
+    which operators may use it."""
+    require(ctx, "admin.users")
+    row = _load(ctx, connection_id)
+    if body.type != row["type"]:
+        raise HTTPException(422, f"the type of a connection cannot be changed (it is {row['type']!r}); create a new connection instead")
+    try:
+        _check_host(body.host)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    from psycopg.types.json import Jsonb
+    with tenant_tx(ctx) as conn:
+        new = conn.execute("UPDATE connections SET config = %s, secret_ref = %s WHERE id = %s AND organization_id = %s "
+                           "RETURNING id, workspace_id, name, type, config, secret_ref, created_at",
+                           (Jsonb(body.config()), body.secret_ref, connection_id, ctx.org_id)).fetchone()
+        if not new:
+            raise HTTPException(404, "connection not found")
+        audit(conn, ctx.org_id, ctx.user_id, "connection.update", "connection", new["id"],
+              {"name": new["name"], "host": body.host, "database": body.database})
+    return _public(new)
+
+
 @router.post("/connections/{connection_id}/test")
 def test_connection(connection_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     row, cfg = _use(ctx, connection_id)
     try:
-        info = pg.test(cfg)
+        info = CONNECTORS[row["type"]].test(cfg)
         result = {"ok": True, **info}
     except Exception as exc:
-        result = {"ok": False, "error": pg.short_error(exc)}
+        result = {"ok": False, "error": _short(row["type"], exc, cfg)}
     _audit(ctx, "connection.test", row, {"ok": result["ok"]})
     return result
 
 
 @router.get("/connections/{connection_id}/schemas")
 def schemas(connection_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
-    _, cfg = _use(ctx, connection_id)
-    return _remote(pg.list_schemas, cfg)
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "list_schemas")
 
 
 @router.get("/connections/{connection_id}/objects")
-def objects(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=63), ctx: Ctx = Depends(current_ctx)):
-    _, cfg = _use(ctx, connection_id)
-    return _remote(pg.list_objects, cfg, schema)
+def objects(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=64), ctx: Ctx = Depends(current_ctx)):
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "list_objects", schema)
 
 
 @router.get("/connections/{connection_id}/columns")
-def columns(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=63),
-            table: str = Query(min_length=1, max_length=63), ctx: Ctx = Depends(current_ctx)):
-    _, cfg = _use(ctx, connection_id)
-    return _remote(pg.get_columns, cfg, schema, table)
+def columns(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=64),
+            table: str = Query(min_length=1, max_length=64), ctx: Ctx = Depends(current_ctx)):
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "get_columns", schema, table)
 
 
 @router.get("/connections/{connection_id}/preview")
-def preview(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=63),
-            table: str = Query(min_length=1, max_length=63), limit: int = Query(default=20, ge=1, le=100),
+def preview(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=64),
+            table: str = Query(min_length=1, max_length=64), limit: int = Query(default=20, ge=1, le=100),
             ctx: Ctx = Depends(current_ctx)):
     row, cfg = _use(ctx, connection_id)
-    names, rows = _remote(pg.preview, cfg, schema, table, limit)
+    names, rows = _remote(row, cfg, "preview", schema, table, limit)
     _audit(ctx, "connection.preview", row, {"object": f"{schema}.{table}", "rows": len(rows)})  # a data read: audited
     return {"columns": names, "rows": rows}

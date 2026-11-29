@@ -2,6 +2,30 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M15: MySQL connector
+
+MySQL (and MariaDB) as a second database connection type, with a Source and a Target node. It uses the same connection
+framework as PostgreSQL (secret references, workspace-scoped connections, audit, `DATAFLOWX_ALLOWED_DB_HOSTS`), the same
+node contract and the same error framework. Full details, file list and test results: **`docs/MYSQL_CONNECTOR.md`**.
+
+| Node | Config | Notes |
+|---|---|---|
+| `mysql_source` | `connection`, and exactly one of `object` (`database.table`) or `query` (a SELECT) | Read-only session, streamed in batches. In MySQL a schema is a database. |
+| `mysql_target` | `connection`, `object`, `strategy` (`append`, `truncate_load`, `upsert`), `keys`, `fields` | One transaction per run on InnoDB. Bad rows are rejected row by row (duplicate key, NULL, too long, wrong type). |
+
+Differences from PostgreSQL that the connector handles for you: `truncate_load` uses `DELETE FROM` (MySQL's `TRUNCATE` commits
+implicitly and cannot be rolled back); `upsert` is `ON DUPLICATE KEY UPDATE`, so the keys must match a PRIMARY or UNIQUE index (checked
+before the run); non-InnoDB tables are refused; the target session runs in strict mode so values are rejected instead of silently cut.
+
+Connections page: choose the type (default port 3306), **Test connection** works before saving, **Edit** changes host/port/database/user/SSL/password
+reference (name and type stay fixed). New endpoints: `POST /api/v1/connections/test`, `PUT /api/v1/connections/{id}`; the browse and preview
+endpoints now work for both types. Needs migration `008_mysql_connection_type` (`./db/migrate.sh`) and the `pymysql` + `cryptography` packages (in `backend/requirements.txt`).
+
+Try it: `docker compose --profile mysql up -d mysql` (loads `db/demo/mysql_setup_demo.sql`), create a connection `demo_mysql`
+(host `mysql`, database `dfx_mysql_demo`, user `dfx_demo_user`, password reference `env:DFX_SECRET_DEMO_MYSQL`), then run
+`samples/mysql_customer_load.json` (CSV to MySQL) or `samples/mysql_to_csv.json`, or use the "CSV to MySQL load" template.
+From the command line: `python -m engine.cli run samples/mysql_customer_load.json --connections samples/mysql_connections.example.json` (with `DFX_SECRET_DEMO_MYSQL` set).
+
 ## Version M14: Pivot and Unpivot
 
 Two reshaping transformations (palette group "Transformations"), built on the existing Aggregator helpers, the port and field
@@ -265,6 +289,7 @@ No database changes this time; the backend image contains the engine, so rebuild
 
     python3 -m unittest discover -s tests -t .      # Python: engine, security, utilities, canvas model against the engine
     node --test tests/ui/*.test.js                  # JavaScript: canvas model and page behaviour (needs Node 18+; optional)
+    python3 tests/e2e_mysql_real.py                 # MySQL against a REAL server (needs pymysql and DFX_E2E_ADMIN_PASSWORD; see docs/MYSQL_CONNECTOR.md)
 
 ## Connections and secrets
 
@@ -275,6 +300,7 @@ Set `DATAFLOWX_ALLOWED_DB_HOSTS=host1,host2` on any shared server to limit where
 Mappings refer to connections by name: `{"type": "pg_source", "config": {"connection": "demo_pg", "object": "public.customers_src"}}`.
 Target strategies: `append`, `truncate_load` (needs `confirm_truncate: true`), `upsert` (needs `keys`).
 A database target is loaded in one transaction: any database error fails the run and rolls it back.
+Connection types: `postgres` and `mysql` (see Version M15).
 
 ## Run the engine (no Docker needed; Python 3.12)
 

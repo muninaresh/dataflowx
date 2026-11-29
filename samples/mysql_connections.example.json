@@ -1,0 +1,11 @@
+{
+  "demo_mysql": {
+    "type": "mysql",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "database": "dfx_mysql_demo",
+    "user": "dfx_demo_user",
+    "sslmode": "disable",
+    "secret_ref": "env:DFX_SECRET_DEMO_MYSQL"
+  }
+}

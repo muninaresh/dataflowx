@@ -1,9 +1,10 @@
 // Screens: login, Explore (projects), project work areas (mappings, sessions, workflows, connections, run history).
 import { h, mount, toast, fmtTime, fmtDuration } from "./ui.js";
-import { get, post, del, api, session, ApiError } from "./api.js";
+import { get, post, put, del, api, session, ApiError } from "./api.js";
 import { field, textInput, selectInput } from "./forms.js";
 import { badge, executionDetail, runResult } from "./results.js";
 import { TEMPLATES } from "./templates.js";
+import { DB_TYPES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage } from "./connections.js";
 
 const go = (hash) => { window.location.hash = hash; };
 const reload = () => window.dispatchEvent(new Event("hashchange"));
@@ -219,40 +220,60 @@ function soonArea() {
 // Connections belong to the workspace, so every project of the workspace shares them.
 async function connectionsBody(workspace) {
   const conns = await get(`/connections?workspace_id=${workspace.id}`);
-  const f = { name: "", host: "", port: "5432", database: "", user: "", sslmode: "prefer", secret_ref: "" };
   const out = h("div", { class: "result" });
   const panel = h("div", {});
-  const previewForm = { schema: "public", table: "" };
-  const openForm = () => mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New PostgreSQL connection"),
-    h("div", { class: "form" },
-      field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "demo_pg" }), "Letters, digits, . _ -  — mappings refer to this name."),
-      field("Host", textInput("", (v) => { f.host = v; }, { placeholder: "postgres" })),
-      field("Port", textInput(f.port, (v) => { f.port = v; })),
-      field("Database", textInput("", (v) => { f.database = v; })),
-      field("User", textInput("", (v) => { f.user = v; })),
-      field("SSL mode", selectInput("prefer", ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"], (v) => { f.sslmode = v; })),
-      field("Password reference", textInput("", (v) => { f.secret_ref = v; }, { placeholder: "env:DFX_SECRET_DEMO_PG" }), "Must start with env:DFX_SECRET_ ."),
-      h("div", { class: "row" },
-        h("button", { class: "btn primary", type: "button", "data-action": "create-connection", on: { click: guarded(async () => {
-          await post("/connections", { workspace_id: workspace.id, name: f.name, host: f.host, port: Number(f.port), database: f.database, user: f.user, sslmode: f.sslmode, secret_ref: f.secret_ref || null });
-          toast("Connection created", "ok"); reload();
-        }) } }, "Create connection"),
-        h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")))));
+  const previewForm = { schema: "", table: "" };   // blank schema: PostgreSQL uses "public", MySQL the connection's own database
+  // One form for creating and editing, for every database type. An existing connection keeps its name and type.
+  const openForm = (existing = null, draft = null) => {
+    const editing = !!existing;
+    const f = draft || (editing ? fromRow(existing) : blankConnection("postgres"));
+    const result = h("div", { class: "result" });
+    const problems = () => connectionProblems(f, { creating: !editing });
+    const check = () => { const p = problems(); if (p.length) toast(p[0], "error"); return !p.length; };
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, editing ? `Edit ${typeLabel(f.type)} connection ${f.name}` : `New ${typeLabel(f.type)} connection`),
+      h("div", { class: "form" },
+        editing ? field("Type", h("p", { class: "help", "data-role": "conn-type" }, typeLabel(f.type)), "The type of a connection cannot be changed.")
+          : field("Type", selectInput(f.type, DB_TYPES, (v) => openForm(null, switchType(f, v)))),
+        editing ? field("Name", h("p", { class: "help" }, f.name), "The name cannot be changed: mappings refer to it.")
+          : field("Name", textInput(f.name, (v) => { f.name = v; }, { placeholder: NAME_EXAMPLE[f.type] }), "Letters, digits, . _ -  — mappings refer to this name."),
+        field("Host", textInput(f.host, (v) => { f.host = v; }, { placeholder: HOST_EXAMPLE[f.type] }), "Host name or IP address."),
+        field("Port", textInput(f.port, (v) => { f.port = v; }, { placeholder: DEFAULT_PORT[f.type] })),
+        field("Database", textInput(f.database, (v) => { f.database = v; })),
+        field("User", textInput(f.user, (v) => { f.user = v; })),
+        field("SSL mode", selectInput(f.sslmode, SSL_MODES[f.type], (v) => { f.sslmode = v; })),
+        field("Password reference", textInput(f.secret_ref, (v) => { f.secret_ref = v; }, { placeholder: `env:DFX_SECRET_${f.type === "mysql" ? "DEMO_MYSQL" : "DEMO_PG"}` }), "Must start with env:DFX_SECRET_ . The password itself is never stored here."),
+        h("div", { class: "row" },
+          h("button", { class: "btn", type: "button", "data-action": "test-new-connection", on: { click: guarded(async () => {
+            if (!check()) return;
+            const r = await post("/connections/test", connectionBody(f, { creating: false }));
+            mount(result, h("p", { class: r.ok ? "good" : "bad", "data-role": "form-test-result" }, testMessage(r)));
+          }) } }, "Test connection"),
+          h("button", { class: "btn primary", type: "button", "data-action": "create-connection", on: { click: guarded(async () => {
+            if (!check()) return;
+            if (editing) { await put(`/connections/${existing.id}`, connectionBody(f, { creating: false })); toast("Connection saved", "ok"); }
+            else { await post("/connections", connectionBody(f, { workspaceId: workspace.id })); toast("Connection created", "ok"); }
+            reload();
+          }) } }, editing ? "Save changes" : "Create connection"),
+          h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")),
+        result)));
+  };
   const body = [
-    h("p", { class: "help" }, `Connections belong to the workspace “${workspace.name}” and are shared by all its projects. A connection stores where the data lives plus a reference to its password (for example env:DFX_SECRET_DEMO_PG); the password itself is never stored here.`),
+    h("p", { class: "help" }, `Connections belong to the workspace “${workspace.name}” and are shared by all its projects. A connection stores where the data lives plus a reference to its password (for example env:DFX_SECRET_DEMO_PG); the password itself is never stored here. Supported: PostgreSQL and MySQL.`),
     panel,
     conns.length ? table(["Name", "Type", "Server", "Database", "User", "Password reference", ""], conns.map((c) => [c.name, c.type, `${c.config.host}:${c.config.port}`, c.config.database, c.config.user, c.secret_ref || "—",
       [h("button", { class: "btn small", type: "button", "data-action": "test", "data-conn": c.name, on: { click: guarded(async () => {
         const r = await post(`/connections/${c.id}/test`);
-        mount(out, h("p", { class: r.ok ? "good" : "bad" }, r.ok ? `✓ ${c.name}: connected to ${r.database} as ${r.current_user} (${r.server_version})` : `✗ ${c.name}: ${r.error}`));
+        mount(out, h("p", { class: r.ok ? "good" : "bad" }, testMessage(r, c.name)));
       }) } }, "Test"),
+      h("button", { class: "btn small", type: "button", "data-action": "edit", "data-conn": c.name, on: { click: () => openForm(c) } }, "Edit"),
       h("button", { class: "btn small", type: "button", "data-action": "preview", "data-conn": c.name, on: { click: guarded(async () => {
-        const r = await get(`/connections/${c.id}/preview?schema=${encodeURIComponent(previewForm.schema)}&table=${encodeURIComponent(previewForm.table)}&limit=20`);
-        mount(out, h("p", {}, `${c.name}: ${previewForm.schema}.${previewForm.table} (first ${r.rows.length} rows)`), table(r.columns, r.rows.map((row) => row.map((v) => (v === null ? "∅" : String(v))))));
+        const schema = previewForm.schema || (c.type === "mysql" ? c.config.database : "public");
+        const r = await get(`/connections/${c.id}/preview?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(previewForm.table)}&limit=20`);
+        mount(out, h("p", {}, `${c.name}: ${schema}.${previewForm.table} (first ${r.rows.length} rows)`), table(r.columns, r.rows.map((row) => row.map((v) => (v === null ? "∅" : String(v))))));
       }) } }, "Preview table"),
       h("button", { class: "btn small danger", type: "button", on: { click: guarded(async () => { if (window.confirm(`Delete connection ${c.name}?`)) { await del(`/connections/${c.id}`); reload(); } }) } }, "Delete")]]))
       : h("p", { class: "help" }, "No connections yet. Use New to create one."),
-    conns.length ? h("div", { class: "form inline" }, h("span", {}, "Preview uses: "), textInput(previewForm.schema, (v) => { previewForm.schema = v; }, { placeholder: "schema" }), textInput(previewForm.table, (v) => { previewForm.table = v; }, { placeholder: "table" })) : null,
+    conns.length ? h("div", { class: "form inline" }, h("span", {}, "Preview uses: "), textInput(previewForm.schema, (v) => { previewForm.schema = v; }, { placeholder: "schema / database" }), textInput(previewForm.table, (v) => { previewForm.table = v; }, { placeholder: "table" })) : null,
     out,
   ];
   return { body, actions: [newMenu([{ key: "connection", label: "New connection", onClick: openForm }])] };

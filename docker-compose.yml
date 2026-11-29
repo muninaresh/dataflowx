@@ -12,6 +12,19 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  mysql:                              # optional, only for trying the MySQL connector:  docker compose --profile mysql up -d mysql
+    image: mysql:8.4
+    profiles: ["mysql"]
+    environment:
+      MYSQL_ROOT_PASSWORD: dev_root_password_change_me   # development only
+    volumes:
+      - "mysqldata:/var/lib/mysql"
+      - "./db/demo/mysql_setup_demo.sql:/docker-entrypoint-initdb.d/01_demo.sql:ro"   # dedicated demo database dfx_mysql_demo
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
   backend:
     build: { context: ., dockerfile: backend/Dockerfile }
     environment:
@@ -20,6 +33,9 @@ services:
       DATABASE_URL: postgresql://dfx_app:${DFX_APP_PASSWORD:-dfx_app_dev_password}@postgres:5432/dataflowx
       DATAFLOWX_ALLOW_REGISTRATION: "true"   # development only
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
+      DFX_SECRET_DEMO_MYSQL: demo_password_mysql            # development only: demo MySQL user's password (secret_ref env:DFX_SECRET_DEMO_MYSQL)
+      DFX_SECRET_DEMO_MYSQL_RO: readonly_password_mysql     # development only: read-only demo user, for permission tests
+      DFX_SECRET_MYSQL_DEMO_PASSWORD: ${DFX_SECRET_MYSQL_DEMO_PASSWORD:?MySQL password secret is required}
     volumes:
       - "./samples:/data"
       - "./frontend:/app/frontend:ro"   # edit the UI without rebuilding
@@ -28,3 +44,4 @@ services:
       postgres: { condition: service_healthy }
 volumes:
   pgdata:
+  mysqldata:

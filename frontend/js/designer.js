@@ -6,7 +6,7 @@ import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
 import { mappingExplorer } from "./explorer.js";
 import { newEditorState, interpretCheck } from "./expr_editor.js";
-import { incomingTypes, upstreamPgSources, pgToEngineType, sourceKey } from "./types.js";
+import { incomingTypes, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
@@ -22,7 +22,8 @@ export async function designerPage(root, routeParams) {
   const data = await get(`/mappings/${mappingId}`);
   let conns = [];
   try { conns = await get(`/connections?workspace_id=${data.workspace_id}`); } catch { /* viewers may not list connections */ }
-  const connNames = conns.map((c) => c.name), connIds = Object.fromEntries(conns.map((c) => [c.name, c.id]));
+  const connNames = conns.map((c) => c.name), connIds = Object.fromEntries(conns.map((c) => [c.name, c.id])), connTypes = Object.fromEntries(conns.map((c) => [c.name, c.type]));
+  const connectionsByType = (kind) => conns.filter((c) => c.type === kind).map((c) => c.name);
   let functions = { functions: [], operators: [] };
   try { functions = await get("/functions"); } catch { /* the function list is a convenience */ }
 
@@ -252,7 +253,7 @@ export async function designerPage(root, routeParams) {
     const [schema, table] = c.object.split(".");
     try {
       const cols = await get(`/connections/${id}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
-      st.srcCols[key] = Object.fromEntries(cols.map((x) => [x.name, pgToEngineType(x.data_type)]).filter(([, t]) => t));
+      st.srcCols[key] = Object.fromEntries(cols.map((x) => [x.name, columnEngineType(connTypes[c.connection], x)]).filter(([, t]) => t));
     } catch { /* the datatype is a convenience: without it the port shows "unknown" */ }
   }
   function ensureSourceTypes(node) {
@@ -352,7 +353,7 @@ export async function designerPage(root, routeParams) {
     const info = M.typeInfo(node.type);
     const fields = st.live.fields;
     const ctx = {
-      touch, refreshPanel: renderPanel, connections: connNames, functions,
+      touch, refreshPanel: renderPanel, connections: connNames, connectionsByType, functions,
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
@@ -362,7 +363,7 @@ export async function designerPage(root, routeParams) {
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
-    if (node.type === "pg_target" && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
+    if (M.isDbTarget(node.type) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
     if (node.type === "expression") ensureSourceTypes(node);

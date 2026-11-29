@@ -716,4 +716,124 @@ export const TEMPLATES = {
       }
     }
   } },
+  mysql_sample: { label: "Sample: CSV to MySQL load (needs the demo_mysql connection)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_mysql_customer_load",
+  "parameters": [
+    {
+      "name": "p_status",
+      "type": "string",
+      "default": "ACTIVE"
+    },
+    {
+      "name": "p_min_balance",
+      "type": "decimal",
+      "default": "1000"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "src",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer",
+          "BALANCE": "decimal",
+          "SIGNUP_DATE": "date"
+        }
+      }
+    },
+    {
+      "id": "flt",
+      "type": "filter",
+      "config": {
+        "condition": "STATUS = $p_status AND BALANCE > $p_min_balance"
+      }
+    },
+    {
+      "id": "exp",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "NAME_UP",
+            "expr": "UPPER(TRIM(CUSTOMER_NAME))",
+            "type": "string"
+          },
+          {
+            "name": "TIER",
+            "expr": "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt",
+      "type": "mysql_target",
+      "config": {
+        "connection": "demo_mysql",
+        "object": "dfx_mysql_demo.customers_dim",
+        "strategy": "upsert",
+        "keys": [
+          "customer_id"
+        ],
+        "fields": [
+          {
+            "target": "customer_id",
+            "source": "CUSTOMER_ID"
+          },
+          {
+            "target": "customer_name",
+            "source": "NAME_UP"
+          },
+          {
+            "target": "balance",
+            "source": "BALANCE"
+          },
+          {
+            "target": "tier",
+            "source": "TIER"
+          },
+          {
+            "target": "signup_date",
+            "source": "SIGNUP_DATE"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src.out",
+      "to": "flt.in"
+    },
+    {
+      "from": "flt.out",
+      "to": "exp.in"
+    },
+    {
+      "from": "exp.out",
+      "to": "tgt.in"
+    }
+  ],
+  "layout": {
+    "src": {
+      "x": 80,
+      "y": 120
+    },
+    "flt": {
+      "x": 320,
+      "y": 120
+    },
+    "exp": {
+      "x": 560,
+      "y": 120
+    },
+    "tgt": {
+      "x": 800,
+      "y": 120
+    }
+  }
+} },
 };
