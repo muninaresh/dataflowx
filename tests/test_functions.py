@@ -43,7 +43,7 @@ class Documentation(unittest.TestCase):
                 parse(bad)
 
     def test_empty_values_propagate_through_every_ordinary_function(self):
-        special = {"CONCAT_WS", "GREATEST", "LEAST", "DECODE", "IN", "NVL", "NVL2", "COALESCE", "NULLIF", "ISNULL", "IIF", "ERROR", "ABORT", "NOW", "CURRENT_DATE", "PI"}
+        special = {"HASH_KEY", "CONCAT_WS", "GREATEST", "LEAST", "DECODE", "IN", "NVL", "NVL2", "COALESCE", "NULLIF", "ISNULL", "IIF", "ERROR", "ABORT", "NOW", "CURRENT_DATE", "PI"}
         for name, (lo, hi, lazy, fn) in ex.FUNCTIONS.items():
             if name in special or lo == 0:
                 continue

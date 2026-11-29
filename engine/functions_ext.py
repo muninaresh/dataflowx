@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 
 from . import expression as ex
+from . import hashing
 
 EvalError = ex.EvalError
 _text = ex.to_text
@@ -192,6 +193,11 @@ def _concat_ws(args, row, params):
         return None
     parts = [ex.evaluate(a, row, params) for a in args[1:]]
     return _text(sep).join(_text(p) for p in parts if p is not None)
+
+
+def _hash_key(args, row, params):
+    """HASH_KEY(a, b, ...): SHA-256 of the values by the same rules as the Hash Key transformation (NULL is kept distinct from empty text)."""
+    return hashing.hash_hex([ex.evaluate(a, row, params) for a in args])
 
 
 def _ltrim(s, chars=None):
@@ -657,6 +663,7 @@ TABLE = [
     # ---- Encoding
     ("MD5", "Encoding", 1, 1, False, lambda s: hashlib.md5(_b(s, "MD5")).hexdigest(), "MD5(text)", "MD5 fingerprint as 32 hex characters (for matching and keys, not for security).", "MD5('abc')", "'900150983cd24fb0d6963f7d28e17f72'"),
     ("SHA256", "Encoding", 1, 1, False, lambda s: hashlib.sha256(_b(s, "SHA256")).hexdigest(), "SHA256(text)", "SHA-256 fingerprint as 64 hex characters.", "SUBSTR(SHA256('abc'), 1, 16)", "'ba7816bf8f01cfea'"),
+    ("HASH_KEY", "Encoding", 1, 50, True, _hash_key, "HASH_KEY(a [, b ...])", "SHA-256 key of one or more values (64 hex characters). Empty values are allowed and differ from empty text. Gives exactly the same key as the Hash Key transformation with default settings and these fields in this order.", "SUBSTR(HASH_KEY('a', 'b'), 1, 16)", "'c830d3fccacced47'"),
     ("CRC32", "Encoding", 1, 1, False, lambda s: zlib.crc32(_b(s, "CRC32")), "CRC32(text)", "A short checksum number.", "CRC32('abc')", "891568578"),
     ("BASE64_ENCODE", "Encoding", 1, 1, False, lambda s: base64.b64encode(_b(s, "BASE64_ENCODE")).decode("ascii"), "BASE64_ENCODE(text)", "Text to base64.", "BASE64_ENCODE('hello')", "'aGVsbG8='"),
     ("BASE64_DECODE", "Encoding", 1, 1, False, _b64_decode, "BASE64_DECODE(text)", "Base64 back to text.", "BASE64_DECODE('aGVsbG8=')", "'hello'"),

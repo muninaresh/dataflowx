@@ -418,4 +418,150 @@ export const TEMPLATES = {
     }
   }
 } },
+  keys_sample: { label: "Sample: remove null rows, hash keys and surrogate key (needs the sample files)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_customer_keys",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/customer_keys_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer",
+          "BALANCE": "decimal"
+        }
+      }
+    },
+    {
+      "id": "rmnull_balance",
+      "type": "remove_null_rows",
+      "config": {
+        "columns": [
+          "CUSTOMER_NAME",
+          "BALANCE"
+        ],
+        "remove_when": "any",
+        "rejected_rows": "route"
+      }
+    },
+    {
+      "id": "hash_customer",
+      "type": "hash_key",
+      "config": {
+        "output": "CUSTOMER_HASH",
+        "type": "string",
+        "scope": "columns",
+        "columns": [
+          "CUSTOMER_ID",
+          "CUSTOMER_NAME"
+        ],
+        "algorithm": "sha256",
+        "null_handling": "marker"
+      }
+    },
+    {
+      "id": "hash_row",
+      "type": "hash_key",
+      "config": {
+        "output": "ROW_HASH",
+        "type": "string",
+        "scope": "row",
+        "exclude": [
+          "CUSTOMER_HASH"
+        ],
+        "algorithm": "sha256",
+        "null_handling": "marker"
+      }
+    },
+    {
+      "id": "sk_customer",
+      "type": "surrogate_key",
+      "config": {
+        "output": "CUSTOMER_SK",
+        "type": "integer",
+        "start": 1000,
+        "step": 1
+      }
+    },
+    {
+      "id": "tgt_clean",
+      "type": "csv_target",
+      "config": {
+        "path": "out/customers_keyed.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "tgt_null_rows",
+      "type": "csv_target",
+      "config": {
+        "path": "out/customers_null_rows.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_customers.out",
+      "to": "rmnull_balance.in"
+    },
+    {
+      "from": "rmnull_balance.out",
+      "to": "hash_customer.in"
+    },
+    {
+      "from": "hash_customer.out",
+      "to": "hash_row.in"
+    },
+    {
+      "from": "hash_row.out",
+      "to": "sk_customer.in"
+    },
+    {
+      "from": "sk_customer.out",
+      "to": "tgt_clean.in"
+    },
+    {
+      "from": "rmnull_balance.rejected",
+      "to": "tgt_null_rows.in"
+    }
+  ],
+  "layout": {
+    "src_customers": {
+      "x": 60,
+      "y": 100
+    },
+    "rmnull_balance": {
+      "x": 290,
+      "y": 100
+    },
+    "hash_customer": {
+      "x": 520,
+      "y": 40
+    },
+    "hash_row": {
+      "x": 750,
+      "y": 40
+    },
+    "sk_customer": {
+      "x": 980,
+      "y": 40
+    },
+    "tgt_clean": {
+      "x": 1210,
+      "y": 40
+    },
+    "tgt_null_rows": {
+      "x": 520,
+      "y": 200
+    }
+  }
+} },
 };

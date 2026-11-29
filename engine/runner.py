@@ -64,6 +64,46 @@ class Fanout:
         return [self.view(i) for i in range(len(self.queues))]
 
 
+class SplitFanout:
+    """Like Fanout, for an operator with several named outputs (for example out and rejected).
+    The source yields {port: rows} for every batch. Every link leaving a port has its own queue, so one
+    output can be read ahead of the other; a port nobody is linked to is simply not buffered."""
+
+    def __init__(self, source, consumers, limit, node_id):
+        self.source, self.limit, self.node_id, self.done = source, limit, node_id, False
+        self.queues = {p: [deque() for _ in range(n)] for p, n in consumers.items()}
+        self.counts = {p: [0] * n for p, n in consumers.items()}
+
+    def view(self, port, i):
+        q = self.queues[port][i]
+        while True:
+            if q:
+                rows = q.popleft()
+                self.counts[port][i] -= len(rows)
+                yield rows
+                continue
+            if self.done:
+                return
+            try:
+                item = next(self.source)
+            except StopIteration:
+                self.done = True
+                return
+            for p, lanes in self.queues.items():
+                rows = item.get(p)
+                if not rows:
+                    continue
+                for j, other in enumerate(lanes):
+                    other.append(rows)
+                    self.counts[p][j] += len(rows)
+            if max((max(c) for c in self.counts.values() if c), default=0) > self.limit:
+                raise RunFailed(f"[{self.node_id}] has several outputs and one of them is waiting for more than {self.limit} rows "
+                                f"(its other output is read much later, for example behind a sort or aggregate). Split the mapping, or raise settings.max_buffered_rows")
+
+    def views(self):
+        return {p: [self.view(p, i) for i in range(len(lanes))] for p, lanes in self.queues.items()}
+
+
 def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None):
     started, t0 = _now(), time.time()
     result = {"run_id": str(uuid.uuid4()), "started_at": started, "phase": "validation"}
@@ -134,6 +174,12 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
             account(nid, len(rows), op.process(rows))
             yield None  # one step per batch, so targets can be driven round-robin
 
+    def stream_split(nid, op, inp):
+        for rows in inp:
+            res = op.process(rows)
+            account(nid, len(rows), res)
+            yield {"out": res.rows, **res.ports}
+
     def stream_union(nid, op, inps):
         for inp in inps:
             yield from stream_unary(nid, op, inp)
@@ -160,12 +206,13 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
 
     all_iters, views, sinks = [], {}, []
 
-    def take(parent):
-        return views[parent].pop(0)
+    def take(link):
+        """The next unused view of an upstream output; a link is (node id, output port)."""
+        return views[link].pop(0)
 
     def build_streams():
         for nid in plan.order:
-            op, ins = plan.ops[nid], plan.inputs[nid]
+            op, ins = plan.ops[nid], plan.links[nid]
             if op.shape == "source":
                 it = stream_source(nid, op)
             elif op.is_target:
@@ -176,19 +223,26 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
                 it = stream_blocking(nid, op, take(ins["in"][0]))
             elif op.shape == "join":
                 it = stream_join(nid, op, take(ins["left"][0]), take(ins["right"][0]))
+            elif op.shape == "split":
+                it = stream_split(nid, op, take(ins["in"][0]))
             else:
                 it = stream_unary(nid, op, take(ins["in"][0]))
             all_iters.append(it)
             n = len(plan.children[nid])
             if op.is_target:
                 sinks.append(it)
+            elif op.shape == "split":
+                fan = SplitFanout(it, {p: len(plan.outputs[nid].get(p, [])) for p in op.output_ports}, limit, nid)
+                for port, vs in fan.views().items():
+                    all_iters.extend(vs)
+                    views[(nid, port)] = vs
             elif n > 1:
                 fan = Fanout(it, n, limit, nid)
                 vs = fan.views()
                 all_iters.extend(vs)
-                views[nid] = vs
+                views[(nid, "out")] = vs
             else:
-                views[nid] = [it]
+                views[(nid, "out")] = [it]
 
     started_targets = []
     try:

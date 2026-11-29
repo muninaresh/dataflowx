@@ -227,3 +227,82 @@ test("converting is refused, with a reason, when fields are unknown or an output
   assert.equal(clash.ok, false);
   assert.match(clash.reason, /replace an incoming field of the same name: NAME/);
 });
+
+// ---------------------------------------------------------------- Hash Key, Surrogate Key, Remove Null Rows
+test("new node types: defaults, input and output ports", () => {
+  assert.deepEqual(M.inPortsOf("hash_key").map((p) => p.name), ["in"]);
+  assert.deepEqual(M.outPortsOf("remove_null_rows"), ["out", "rejected"]);
+  assert.deepEqual(M.outPortsOf("hash_key"), ["out"]);
+  assert.deepEqual(M.outPortsOf("csv_target"), []);
+  assert.deepEqual(M.outPortsOf("csv_source"), ["out"]);
+  const m = { base: {}, nodes: [], edges: [] };
+  assert.deepEqual(M.addNode(m, "hash_key").config, { output: "HASH_KEY", type: "string", scope: "columns", columns: [], algorithm: "sha256", null_handling: "marker" });
+  assert.deepEqual(M.addNode(m, "surrogate_key").config, { output: "SURROGATE_KEY", type: "integer", start: 1, step: 1 });
+  assert.deepEqual(M.addNode(m, "remove_null_rows").config, { columns: [], remove_when: "any", rejected_rows: "discard" });
+  assert.deepEqual(m.nodes.map((n) => n.id), ["hash_1", "sk_1", "rmnull_1"]);
+});
+
+test("cleanConfig keeps each key node to the settings the engine accepts", () => {
+  assert.deepEqual(M.cleanConfig("hash_key", { output: "K", type: "string", scope: "columns", columns: ["a", "", "b"], exclude: ["x"], salt: "", length: "", algorithm: "sha256", trim: false }),
+    { output: "K", type: "string", scope: "columns", columns: ["a", "b"], algorithm: "sha256", trim: false });
+  assert.deepEqual(M.cleanConfig("hash_key", { output: "K", scope: "row", columns: ["a"], exclude: ["x", ""], type: "integer", length: 16 }), { output: "K", scope: "row", exclude: ["x"], type: "integer" });
+  assert.deepEqual(M.cleanConfig("hash_key", { output: "K", type: "string", scope: "columns", columns: ["a"], length: "32" }).length, 32);
+  assert.deepEqual(M.cleanConfig("surrogate_key", { output: "S", type: "integer", start: "10", step: "-2", prefix: "X", width: 5 }), { output: "S", type: "integer", start: 10, step: -2 });
+  assert.deepEqual(M.cleanConfig("surrogate_key", { output: "S", type: "string", start: 1, step: 1, prefix: "C-", width: "4" }), { output: "S", type: "string", start: 1, step: 1, prefix: "C-", width: 4 });
+  assert.deepEqual(M.cleanConfig("remove_null_rows", { columns: ["a", ""], remove_when: "all", rejected_rows: "route", blank_as_null: false }), { columns: ["a"], remove_when: "all", rejected_rows: "route", blank_as_null: false });
+});
+
+test("node summaries say what the key and null-row nodes do", () => {
+  const sum = (type, config) => M.summary({ type, config });
+  assert.equal(sum("hash_key", { output: "K", scope: "row" }), "K ← entire row");
+  assert.equal(sum("hash_key", { output: "K", scope: "columns", columns: ["a", "b"] }), "K ← 2 fields");
+  assert.equal(sum("hash_key", { output: "K", scope: "columns", columns: ["a"] }), "K ← 1 field");
+  assert.equal(sum("hash_key", { output: "K", scope: "columns", columns: [] }), "choose fields to hash");
+  assert.equal(sum("hash_key", { output: "" }), "name the hash field");
+  assert.equal(sum("surrogate_key", { output: "SK", start: 100 }), "SK from 100");
+  assert.equal(sum("remove_null_rows", { columns: [] }), "choose fields to check");
+  assert.equal(sum("remove_null_rows", { columns: ["a", "b"], remove_when: "all" }), "all of 2 null");
+  assert.equal(sum("remove_null_rows", { columns: ["a"], rejected_rows: "route" }), "any of 1 null · routed");
+});
+
+test("links remember which output they leave from, and only non-default outputs are stored on the edge", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const s = M.addNode(m, "csv_source"), n = M.addNode(m, "remove_null_rows"), a = M.addNode(m, "csv_target"), b = M.addNode(m, "csv_target");
+  assert.ok(M.connect(m, s.id, n.id).ok);
+  assert.ok(M.connect(m, n.id, a.id).ok);
+  assert.ok(M.connect(m, n.id, b.id, undefined, "rejected").ok);
+  assert.deepEqual(m.edges, [{ from: s.id, to: n.id, toPort: "in" }, { from: n.id, to: a.id, toPort: "in" }, { from: n.id, to: b.id, toPort: "in", fromPort: "rejected" }]);
+  assert.deepEqual(M.toSpec(m).edges, [{ from: "src_1.out", to: "rmnull_1.in" }, { from: "rmnull_1.out", to: "tgt_1.in" }, { from: "rmnull_1.rejected", to: "tgt_2.in" }]);
+  const back = M.fromSpec(M.toSpec(m));
+  assert.deepEqual(back.edges, m.edges);                                         // a round trip keeps both outputs
+  assert.equal(M.connect(m, n.id, b.id, undefined, "rejected").ok, false);         // the same link twice
+  assert.match(M.connect(m, s.id, a.id, undefined, "rejected").reason, /no output called rejected/);
+  assert.match(M.connect(m, a.id, n.id).reason, /has no output/);
+  M.removeEdge(m, n.id, b.id, "in", "out");                                       // wrong output: nothing removed
+  assert.equal(m.edges.length, 3);
+  M.removeEdge(m, n.id, b.id, "in", "rejected");
+  assert.equal(m.edges.length, 2);
+  assert.equal(M.fromPortOf(m.edges[1]), "out");
+});
+
+test("the same node can feed one target from both outputs of Remove Null Rows only once per output", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const s = M.addNode(m, "csv_source"), n = M.addNode(m, "remove_null_rows"), u = M.addNode(m, "union");
+  M.connect(m, s.id, n.id);
+  assert.ok(M.connect(m, n.id, u.id).ok);
+  assert.ok(M.connect(m, n.id, u.id, undefined, "rejected").ok);                   // out and rejected are different links
+  assert.equal(m.edges.filter((e) => e.to === u.id).length, 2);
+  assert.equal(M.upstreamsOf(m, u.id).length, 2);
+});
+
+test("existing sample specs still round trip with no output port stored on any edge", () => {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json"]) {
+    const m = M.fromSpec(sample(f));
+    assert.ok(m.edges.every((e) => e.fromPort === undefined), f);
+  }
+});
+
+test("the keys sample survives a round trip with its rejected link", () => {
+  const spec = sample("customer_keys.json");
+  assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec);
+});

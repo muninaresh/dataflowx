@@ -21,6 +21,12 @@ export const NODE_TYPES = {
     defaults: () => ({ group_by: [], aggregates: [{ name: "", function: "sum", field: "" }] }) },
   sorter: { label: "Sorter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "srt",
     defaults: () => ({ keys: [{ field: "", order: "asc", nulls: "last" }] }) },
+  hash_key: { label: "Hash Key", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "hash",
+    defaults: () => ({ output: "HASH_KEY", type: "string", scope: "columns", columns: [], algorithm: "sha256", null_handling: "marker" }) },
+  surrogate_key: { label: "Surrogate Key", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "sk",
+    defaults: () => ({ output: "SURROGATE_KEY", type: "integer", start: 1, step: 1 }) },
+  remove_null_rows: { label: "Remove Null Rows", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "rejected"], color: "#3a6ea5", prefix: "rmnull",
+    defaults: () => ({ columns: [], remove_when: "any", rejected_rows: "discard" }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -33,6 +39,10 @@ export const typeInfo = (type) => NODE_TYPES[type] || UNKNOWN;
 const endpointNode = (s) => String(s).split(".")[0];
 const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
 export const inPortsOf = (type) => typeInfo(type).inPorts;
+/** Names of the output ports of a node type: ["out"] for most, ["out", "rejected"] for Remove Null Rows, none for targets. */
+export const outPortsOf = (type) => { const i = typeInfo(type); return i.outPorts || (i.outputs > 0 ? ["out"] : []); };
+/** The output port an edge leaves from (stored on the edge only when it is not the usual "out"). */
+export const fromPortOf = (edge) => edge.fromPort || "out";
 
 function dropEmpty(obj) {
   const out = {};
@@ -65,6 +75,20 @@ export function cleanConfig(type, config) {
     });
   }
   if (Array.isArray(c.group_by)) c.group_by = c.group_by.filter(Boolean);
+  if (type === "hash_key" || type === "remove_null_rows") {
+    if (Array.isArray(c.columns)) c.columns = c.columns.filter(Boolean);
+    if (Array.isArray(c.exclude)) c.exclude = c.exclude.filter(Boolean);
+    if (type === "hash_key") {
+      if (c.scope === "row") delete c.columns; else delete c.exclude;       // each scope has its own list; the other would be refused
+      if (c.type !== "string") delete c.length;
+      if (c.salt === "" ) delete c.salt;
+      for (const key of ["length", "start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
+    }
+  }
+  if (type === "surrogate_key") {
+    for (const key of ["start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
+    if (c.type !== "string") { delete c.prefix; delete c.width; }
+  }
   if (Array.isArray(c.aggregates)) c.aggregates = c.aggregates.filter((a) => a && (a.name || a.field)).map((a) => dropEmpty(a.function === "count_all" ? { name: a.name, function: a.function } : a));
   const cleaned = dropEmpty(c);
   if (Array.isArray(config && config.ports) && !cleaned.ports) cleaned.ports = [];   // an empty port list is still the port style
@@ -96,7 +120,10 @@ export function fromSpec(spec) {
   for (const e of edges) {
     const target = model.nodes.find((n) => n.id === endpointNode(e.to));
     const ports = target ? inPortsOf(target.type) : P1;
-    model.edges.push({ from: endpointNode(e.from), to: endpointNode(e.to), toPort: endpointPort(e.to) || (ports[0] ? ports[0].name : "in") });
+    const edge = { from: endpointNode(e.from), to: endpointNode(e.to), toPort: endpointPort(e.to) || (ports[0] ? ports[0].name : "in") };
+    const fromPort = endpointPort(e.from);
+    if (fromPort && fromPort !== "out") edge.fromPort = fromPort;
+    model.edges.push(edge);
   }
   autoLayout(model, false);
   return model;
@@ -114,7 +141,7 @@ export function toSpec(model) {
     if (!Object.keys(spec.settings).length) delete spec.settings;
   }
   spec.nodes = model.nodes.map((n) => ({ id: n.id, type: n.type, config: cleanConfig(n.type, n.config) }));
-  spec.edges = model.edges.map((e) => ({ from: `${e.from}.out`, to: `${e.to}.${e.toPort || "in"}` }));
+  spec.edges = model.edges.map((e) => ({ from: `${e.from}.${fromPortOf(e)}`, to: `${e.to}.${e.toPort || "in"}` }));
   spec.layout = Object.fromEntries(model.nodes.map((n) => [n.id, { x: Math.round(n.x), y: Math.round(n.y) }]));
   return spec;
 }
@@ -154,26 +181,29 @@ function reaches(model, from, to) {
 }
 
 /** Try to link two nodes at a named input port (default: the target's first port). Mirrors the engine's graph rules. */
-export function connect(model, from, to, toPort) {
+export function connect(model, from, to, toPort, fromPort = "out") {
   const a = getNode(model, from), b = getNode(model, to);
   if (!a || !b) return { ok: false, reason: "unknown node" };
   if (from === to) return { ok: false, reason: "a node cannot connect to itself" };
   if (typeInfo(a.type).outputs < 1) return { ok: false, reason: `${typeInfo(a.type).label} has no output` };
+  if (!outPortsOf(a.type).includes(fromPort)) return { ok: false, reason: `${typeInfo(a.type).label} has no output called ${fromPort}` };
   const ports = inPortsOf(b.type);
   if (!ports.length) return { ok: false, reason: `${typeInfo(b.type).label} has no input` };
   const port = toPort || ports[0].name;
   const def = ports.find((p) => p.name === port);
   if (!def) return { ok: false, reason: `${typeInfo(b.type).label} has no input called ${port}` };
-  if (model.edges.some((e) => e.from === from && e.to === to && e.toPort === port)) return { ok: false, reason: "these nodes are already connected" };
+  if (model.edges.some((e) => e.from === from && e.to === to && e.toPort === port && fromPortOf(e) === fromPort)) return { ok: false, reason: "these nodes are already connected" };
   const taken = model.edges.filter((e) => e.to === to && e.toPort === port).length;
   if (taken >= def.max) return { ok: false, reason: `${to} already has an input${ports.length > 1 ? ` on ${port}` : ""}: remove the existing link first` };
   if (reaches(model, to, from)) return { ok: false, reason: "this link would create a cycle" };
-  model.edges.push({ from, to, toPort: port });
+  const edge = { from, to, toPort: port };
+  if (fromPort !== "out") edge.fromPort = fromPort;
+  model.edges.push(edge);
   return { ok: true };
 }
 
-export function removeEdge(model, from, to, toPort) {
-  model.edges = model.edges.filter((e) => !(e.from === from && e.to === to && (toPort === undefined || e.toPort === toPort)));
+export function removeEdge(model, from, to, toPort, fromPort) {
+  model.edges = model.edges.filter((e) => !(e.from === from && e.to === to && (toPort === undefined || e.toPort === toPort) && (fromPort === undefined || fromPortOf(e) === fromPort)));
 }
 
 export function removeNode(model, id) {
@@ -244,6 +274,18 @@ export function summary(node) {
     case "joiner": { const k = (c.conditions || []).filter((x) => x.left && x.right).map((x) => `${x.left}=${x.right}`).join(", "); return k ? `${c.join_type || "inner"} on ${cut(k, 16)}` : "add join conditions"; }
     case "aggregator": { const g = (c.group_by || []).length, n = (c.aggregates || []).filter((a) => a.name).length; return n || g ? `${g ? `group by ${g} · ` : ""}${n} value${n === 1 ? "" : "s"}` : "add aggregates"; }
     case "sorter": { const k = (c.keys || []).filter((x) => x.field).map((x) => x.field).join(", "); return k ? cut(`by ${k}`) : "add sort keys"; }
+    case "hash_key": {
+      if (!c.output) return "name the hash field";
+      const what = c.scope === "row" ? "entire row" : (c.columns || []).filter(Boolean).length ? `${(c.columns || []).filter(Boolean).length} field${(c.columns || []).filter(Boolean).length === 1 ? "" : "s"}` : null;
+      return what ? cut(`${c.output} ← ${what}`) : "choose fields to hash";
+    }
+    case "surrogate_key": return c.output ? cut(`${c.output} from ${c.start ?? 1}`) : "name the key field";
+    case "remove_null_rows": {
+      const n = (c.columns || []).filter(Boolean).length;
+      if (!n) return "choose fields to check";
+      const route = c.rejected_rows === "route" ? " · routed" : c.rejected_rows === "reject" ? " · rejected" : "";
+      return `${c.remove_when === "all" ? "all" : "any"} of ${n} null${route}`;
+    }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
     case "pg_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
