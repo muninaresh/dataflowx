@@ -11,6 +11,8 @@ export const NODE_TYPES = {
     defaults: () => ({ path: "", delimiter: ",", schema: {} }) },
   pg_source: { label: "PostgreSQL table or query", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ connection: "", object: "" }) },
+  mysql_source: { label: "MySQL table or query", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
+    defaults: () => ({ connection: "", object: "" }) },
   filter: { label: "Filter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flt",
     defaults: () => ({ condition: "" }) },
   expression: { label: "Expression", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "exp",
@@ -36,9 +38,16 @@ export const NODE_TYPES = {
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
   pg_target: { label: "PostgreSQL target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
+  mysql_target: { label: "MySQL target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
+    defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
 };
 const UNKNOWN = { label: "Unknown node", group: "Other", inPorts: P1, outputs: 1, color: "#777", prefix: "node", defaults: () => ({}) };
 export const typeInfo = (type) => NODE_TYPES[type] || UNKNOWN;
+
+/** The kind of connection a database node uses ("postgres" or "mysql"); null for every other node type. */
+export const connectionTypeOf = (nodeType) => ({ pg_source: "postgres", pg_target: "postgres", mysql_source: "mysql", mysql_target: "mysql" })[nodeType] || null;
+export const isDbSource = (nodeType) => nodeType === "pg_source" || nodeType === "mysql_source";
+export const isDbTarget = (nodeType) => nodeType === "pg_target" || nodeType === "mysql_target";
 
 const endpointNode = (s) => String(s).split(".")[0];
 const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
@@ -289,7 +298,7 @@ export function summary(node) {
   const cut = (s, n = 26) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
   switch (node.type) {
     case "csv_source": return c.path ? cut(c.path) : "choose a file";
-    case "pg_source": return c.object ? cut(c.object) : c.query ? "SQL query" : "choose a table";
+    case "pg_source": case "mysql_source": return c.object ? cut(c.object) : c.query ? "SQL query" : "choose a table";
     case "filter": return c.condition ? cut(c.condition) : "add a condition";
     case "expression": {
       if (Array.isArray(c.ports)) {
@@ -325,7 +334,7 @@ export function summary(node) {
     }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
-    case "pg_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
+    case "pg_target": case "mysql_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
     default: return node.type;
   }
 }

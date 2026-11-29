@@ -25,6 +25,22 @@ export function pgToEngineType(dataType) {
   return "string";
 }
 
+/** MySQL DATA_TYPE (+ COLUMN_TYPE, to spot tinyint(1)) -> the engine's datatype names. Mirrors engine/connectors/mysql.py to_engine_type. */
+export function mysqlToEngineType(dataType, columnType) {
+  const t = String(dataType || "").toLowerCase(), ct = String(columnType || "").toLowerCase();
+  if (!t) return null;
+  if (t === "tinyint" && ct.startsWith("tinyint(1)")) return "boolean";
+  if ([ "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "year"].includes(t)) return "integer";
+  if (["decimal", "numeric", "dec", "fixed"].includes(t)) return "decimal";
+  if (["float", "double", "real", "double precision"].includes(t)) return "float";
+  if (t === "date") return "date";
+  if (t === "datetime" || t === "timestamp") return "timestamp";
+  return "string";                                    // char, varchar, text, enum, set, json, time, bit, blobs ...
+}
+
+/** A column row from GET /connections/{id}/columns -> the engine datatype, by the kind of connection it came from. */
+export const columnEngineType = (connType, col) => (connType === "mysql" ? mysqlToEngineType(col.data_type, col.column_type) : pgToEngineType(col.data_type));
+
 export const sourceKey = (config) => `${(config && config.connection) || ""}|${(config && config.object) || ""}`;
 
 /**
@@ -50,7 +66,7 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         for (const n of names || Object.keys(schema)) out[n] = schema[n] || "string";
         break;
       }
-      case "pg_source": {
+      case "pg_source": case "mysql_source": {
         const cols = (!c.query && sourceCols && sourceCols[sourceKey(c)]) || null;
         if (cols) for (const n of names || Object.keys(cols)) { const t = cols[n] || cols[String(n).toLowerCase()]; if (t) out[n] = t; }
         break;
@@ -129,13 +145,13 @@ export function incomingTypes(model, nodeId, fields, sourceCols) {
   return link ? nodeOutputTypes(model, link.from, fields, sourceCols) : {};
 }
 
-/** Every PostgreSQL table source above a node (so the designer knows which table columns to load). */
+/** Every PostgreSQL or MySQL table source above a node (so the designer knows which table columns to load). */
 export function upstreamPgSources(model, nodeId, seen = new Set()) {
   if (seen.has(nodeId)) return [];
   seen.add(nodeId);
   const found = [];
   const node = getNode(model, nodeId);
-  if (node && node.type === "pg_source" && !(node.config || {}).query) found.push(node);
+  if (node && (node.type === "pg_source" || node.type === "mysql_source") && !(node.config || {}).query) found.push(node);
   for (const l of upstreamsOf(model, nodeId)) found.push(...upstreamPgSources(model, l.from, seen));
   return found;
 }

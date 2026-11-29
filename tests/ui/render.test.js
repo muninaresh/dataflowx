@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 15, "every source, transformation and target is in the left pane");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 17, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -1651,4 +1651,130 @@ test("Unpivot form: choose columns, rename name / value columns, labels, mixed d
   const c = spec.nodes.find((n) => n.id === "unpiv_1").config;
   assert.deepEqual(c.columns, ["BALANCE", "CUSTOMER_ID"]);
   assert.equal(c.name_column, "FIELD"); assert.equal(c.value_column, "AMOUNT");
+});
+
+// ================= MySQL connector =================
+const MYSQL_CONN = { id: "c2", name: "demo_mysql", type: "mysql", config: { host: "mysql", port: 3306, database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable" }, secret_ref: "env:DFX_SECRET_DEMO_MYSQL" };
+const PG_CONN = { id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u", sslmode: "prefer" }, secret_ref: "env:DFX_SECRET_DEMO_PG" };
+const mysqlSpec = JSON.parse(JSON.stringify(pgSpec).replaceAll("pg_source", "mysql_source").replaceAll("pg_target", "mysql_target")
+  .replaceAll("demo_pg", "demo_mysql").replaceAll("public.customers_src", "dfx_mysql_demo.customers_src").replaceAll("public.customers_dim", "dfx_mysql_demo.customers_dim"));
+const setInput = (el, v) => { el.value = v; el.dispatch("input"); };
+const formField = (label) => find(root(), (e) => e.classList.contains("field") && text(e).startsWith(label));
+const formInput = (label) => find(formField(label), (e) => e.tagName === "input");
+const openNewConnection = async () => {
+  await until(() => byAttr(root(), "data-action", "new"), "new menu");
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "connection"));
+};
+
+test("MySQL connections: choose the type, defaults change, Test works before saving, Create sends the right body", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_CONN];
+  overrides["POST /connections/test"] = { ok: true, database: "dfx_mysql_demo", current_user: "dfx_demo_user@%", server_version: "8.4.0" };
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  await openNewConnection();
+  assert.equal(formInput("Port").value, "5432");
+  const type = find(formField("Type"), (e) => e.tagName === "select");
+  type.value = "mysql"; type.dispatch("change"); await flush();
+  assert.match(text(root()), /New MySQL connection/);
+  assert.equal(formInput("Port").value, "3306", "MySQL's default port");
+  const ssl = findAll(formField("SSL mode"), (e) => e.tagName === "option").map((o) => o.attrs.value ?? o.value);
+  assert.deepEqual(ssl, ["disable", "require", "verify-ca", "verify-full"]);
+  assert.match(text(formField("Password reference")), /never stored here/);
+
+  // mandatory fields are checked before anything is sent
+  const before = calls.length;
+  click(byAttr(root(), "data-action", "create-connection")); await flush();
+  click(byAttr(root(), "data-action", "test-new-connection")); await flush();
+  assert.equal(calls.length, before, "an incomplete form sends nothing");
+
+  setInput(formInput("Name"), "demo_mysql"); setInput(formInput("Host"), "mysql"); setInput(formInput("Database"), "dfx_mysql_demo");
+  setInput(formInput("User"), "dfx_demo_user"); setInput(formInput("Password reference"), "env:DFX_SECRET_DEMO_MYSQL");
+  click(byAttr(root(), "data-action", "test-new-connection"));
+  await until(() => text(root()).includes("connected to dfx_mysql_demo as dfx_demo_user@%"), "form test result");
+  assert.deepEqual(calls.find((c) => c.path === "/connections/test").body,
+    { type: "mysql", host: "mysql", database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable", secret_ref: "env:DFX_SECRET_DEMO_MYSQL", port: 3306 });
+  assert.ok(!calls.some((c) => c.method === "POST" && c.path === "/connections"), "testing does not save");
+
+  overrides["POST /connections"] = { id: "c2" };
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/connections"), "create sent");
+  const body = calls.find((c) => c.method === "POST" && c.path === "/connections").body;
+  assert.deepEqual(body, { type: "mysql", host: "mysql", database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable", secret_ref: "env:DFX_SECRET_DEMO_MYSQL", port: 3306, workspace_id: "w1", name: "demo_mysql" });
+  assert.ok(!JSON.stringify(body).includes("password"), "no password is ever sent");
+});
+
+test("MySQL connections: a failed Test shows the server's message; a raw password in the reference is refused locally", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_CONN];
+  overrides["POST /connections/test"] = { ok: false, error: "access denied: the username or password is incorrect [MySQL error 1045: Access denied]" };
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  await openNewConnection();
+  const type = find(formField("Type"), (e) => e.tagName === "select"); type.value = "mysql"; type.dispatch("change"); await flush();
+  setInput(formInput("Name"), "m"); setInput(formInput("Host"), "mysql"); setInput(formInput("Database"), "d"); setInput(formInput("User"), "u");
+  click(byAttr(root(), "data-action", "test-new-connection"));
+  await until(() => text(root()).includes("✗ access denied"), "failure shown");
+  setInput(formInput("Password reference"), "hunter2");
+  const n = calls.length;
+  click(byAttr(root(), "data-action", "test-new-connection")); await flush();
+  assert.equal(calls.length, n, "a raw password is never sent anywhere");
+});
+
+test("MySQL connections: listed with their type, Test and Preview work, Edit saves with PUT and keeps name and type", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_CONN, MYSQL_CONN];
+  overrides["POST /connections/c2/test"] = { ok: true, database: "dfx_mysql_demo", current_user: "dfx_demo_user@%", server_version: "8.4.0" };
+  overrides["GET /connections/c2/preview?schema=dfx_mysql_demo&table=customers_dim&limit=20"] = { columns: ["customer_id", "tier"], rows: [[1, "GOLD"]] };
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "edit"), "connections page");
+  assert.match(text(root()), /mysql:3306/);
+  const forConn = (action, name) => findAll(root(), (e) => e.attrs["data-action"] === action && e.attrs["data-conn"] === name)[0];
+  click(forConn("test", "demo_mysql")); await until(() => text(root()).includes("demo_mysql: connected to dfx_mysql_demo"), "mysql test result");
+  const tableInput = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "table")[0];
+  setInput(tableInput, "customers_dim");
+  click(forConn("preview", "demo_mysql")); await until(() => text(root()).includes("GOLD"), "preview used the connection's own database");
+
+  click(forConn("edit", "demo_mysql"));
+  assert.match(text(root()), /Edit MySQL connection demo_mysql/);
+  assert.equal(formInput("Host").value, "mysql");
+  assert.equal(formInput("Port").value, "3306");
+  assert.equal(text(find(root(), (e) => e.attrs["data-role"] === "conn-type")), "MySQL", "the fixed type is shown as text");
+  assert.equal(find(formField("Type"), (e) => e.tagName === "select"), undefined, "the type of an existing connection is fixed");
+  setInput(formInput("Host"), "mysql2"); setInput(formInput("Port"), "3307");
+  overrides["PUT /connections/c2"] = MYSQL_CONN;
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.some((c) => c.method === "PUT" && c.path === "/connections/c2"), "update sent");
+  assert.deepEqual(calls.find((c) => c.method === "PUT" && c.path === "/connections/c2").body,
+    { type: "mysql", host: "mysql2", database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable", secret_ref: "env:DFX_SECRET_DEMO_MYSQL", port: 3307 });
+});
+
+test("MySQL nodes in the designer: only MySQL connections offered, database.table wording, columns loaded with MySQL types", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /connections?workspace_id=w1"] = [PG_CONN, MYSQL_CONN];
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "MySQL load", revision: 1, spec: mysqlSpec, versions: [] };
+  const cols = ["customer_id", "customer_name", "status", "balance", "signup_date", "updated_at"];
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: { src: cols, flt: cols, exp: [...cols, "NAME_UP", "tier"] } };
+  overrides["GET /connections/c2/columns?schema=dfx_mysql_demo&table=customers_dim"] = [
+    { name: "customer_id", data_type: "int", column_type: "int", nullable: false }, { name: "customer_name", data_type: "varchar", column_type: "varchar(100)", nullable: false },
+    { name: "balance", data_type: "decimal", column_type: "decimal(12,2)", nullable: true }, { name: "tier", data_type: "varchar", column_type: "varchar(20)", nullable: true },
+    { name: "loaded_at", data_type: "timestamp", column_type: "timestamp", nullable: false }];
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "mysql mapping drawn"); await analyzed();
+
+  selectNode("src");
+  await until(() => text(root()).includes("MySQL table or query"), "source panel");
+  const names = () => findAll(find(root(), (e) => e.tagName === "datalist"), (e) => e.tagName === "option").map((o) => o.attrs.value ?? o.value);
+  assert.deepEqual(names(), ["demo_mysql"], "a MySQL node offers MySQL connections only");
+  assert.ok(findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "database.table").length === 1);
+
+  selectNode("tgt");
+  await until(() => text(root()).includes("Table columns that receive nothing: loaded_at"), "mysql table columns loaded");
+  assert.ok(calls.some((c) => c.path === "/connections/c2/columns?schema=dfx_mysql_demo&table=customers_dim"));
+  assert.match(text(root()), /InnoDB/);
+  click(byAttr(root(), "data-action", "map-by-name"));
+  const rows = allByClass(root(), "maprow");
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => findAll(r, (e) => e.tagName === "select")[1].value), ["customer_id", "customer_name", "balance", "tier", ""]);
+  await act("save");
+  const fields = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt").config.fields;
+  assert.equal(fields.length, 4);
+  assert.equal(calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt").type, "mysql_target");
 });

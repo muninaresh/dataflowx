@@ -3,7 +3,7 @@
 // onFields(fn) -> run fn whenever the field lists are refreshed, functions {functions, operators},
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
-import { COLUMN_TYPES, legacyToPorts } from "./model.js";
+import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget } from "./model.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
 export function field(label, input, help) {
@@ -246,7 +246,7 @@ function mappingGrid(ctx, node) {
   const lower = (x) => String(x).toLowerCase();
   let seen = "";
   const render = () => {
-    const incoming = ctx.fields("in"), table = node.type === "pg_target" ? ctx.targetColumns() : null;
+    const incoming = ctx.fields("in"), table = isDbTarget(node.type) ? ctx.targetColumns() : null;
     seen = JSON.stringify([incoming, table]);
     const used = new Set(c.fields.filter((r) => r.target && r.source).map((r) => r.source));
     const mappedTargets = new Set(c.fields.filter((r) => r.target && r.source).map((r) => r.target));
@@ -267,7 +267,7 @@ function mappingGrid(ctx, node) {
       h("div", { class: "mapbar" },
         h("button", { class: "btn small", type: "button", "data-action": "map-by-name", on: { click: mapByName } }, table ? "Map to table columns by name" : "Map all fields by name"),
         h("button", { class: "btn small", type: "button", "data-action": "clear-mapping", on: { click: () => { c.fields = []; ctx.touch(); render(); } } }, "Clear"),
-        node.type === "pg_target" ? h("button", { class: "btn small", type: "button", "data-action": "load-columns", on: { click: () => ctx.loadTargetColumns().then(render) } }, table ? "Reload table columns" : "Load table columns") : null),
+        isDbTarget(node.type) ? h("button", { class: "btn small", type: "button", "data-action": "load-columns", on: { click: () => ctx.loadTargetColumns().then(render) } }, table ? "Reload table columns" : "Load table columns") : null),
       c.fields.length ? h("div", { class: "rows" }, ...rowEls, h("button", { class: "add", type: "button", on: { click: () => { c.fields.push({ target: "", source: "" }); render(); } } }, "+ add row"))
         : h("div", {}, h("p", { class: "help" }, `No explicit mapping: every incoming field (${incoming.length}) is loaded under its own name.`),
           h("button", { class: "add", type: "button", on: { click: () => { c.fields.push({ target: "", source: "" }); render(); } } }, "+ add row")),
@@ -277,7 +277,7 @@ function mappingGrid(ctx, node) {
     ].filter(Boolean));
   };
   render();
-  ctx.onFields(() => { if (JSON.stringify([ctx.fields("in"), node.type === "pg_target" ? ctx.targetColumns() : null]) !== seen) render(); });
+  ctx.onFields(() => { if (JSON.stringify([ctx.fields("in"), isDbTarget(node.type) ? ctx.targetColumns() : null]) !== seen) render(); });
   return box;
 }
 
@@ -343,7 +343,10 @@ function lastRunStats(ctx, node) {
 export function nodeForm(node, ctx) {
   const c = node.config;
   const t = ctx.touch;
-  const lists = [h("datalist", { id: "dl-conns" }, (ctx.connections || []).map((n) => h("option", { value: n })))];
+  // Only connections of the right kind are offered: a MySQL node lists MySQL connections, a PostgreSQL node PostgreSQL ones.
+  const connKind = connectionTypeOf(node.type);
+  const connNames = ctx.connectionsByType && connKind ? ctx.connectionsByType(connKind) : (ctx.connections || []);
+  const lists = [h("datalist", { id: "dl-conns" }, connNames.map((n) => h("option", { value: n })))];
   const connection = () => field("Connection", textInput(c.connection, (v) => { c.connection = v; t(); }, { list: "dl-conns", placeholder: "connection name" }),
     "Created on the Connections page.");
   const strategy = (options) => selectInput(c.strategy || options[0], options, (v) => { c.strategy = v; if (v === "truncate_load" && c.confirm_truncate === undefined) c.confirm_truncate = false; t(); ctx.refreshPanel(); });
@@ -367,7 +370,8 @@ export function nodeForm(node, ctx) {
       ];
       break;
     }
-    case "pg_source": {
+    case "pg_source": case "mysql_source": {
+      const ns = node.type === "mysql_source" ? "database" : "schema";   // in MySQL a schema is a database
       const mode = c.query !== undefined && !c.object ? "query" : "table";
       body = [
         connection(),
@@ -376,7 +380,7 @@ export function nodeForm(node, ctx) {
           t(); ctx.refreshPanel();
         })),
         mode === "table"
-          ? field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: "schema.table" }), c.object ? `SQL that will run: SELECT * FROM ${c.object}` : "Reads every column. Choose “SQL override” to write your own SELECT.")
+          ? field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: `${ns}.table` }), c.object ? `SQL that will run: SELECT * FROM ${c.object}` : "Reads every column. Choose “SQL override” to write your own SELECT.")
           : field("SQL (SELECT only)", textArea(c.query, (v) => { c.query = v; t(); }, 6), "Runs read-only, as a sub-select. The columns it returns become this node's fields."),
       ];
       break;
@@ -606,11 +610,13 @@ export function nodeForm(node, ctx) {
         field("Field mapping", mappingGrid(ctx, node), "Target columns on the left, the incoming field that feeds each on the right."),
       ];
       break;
-    case "pg_target": {
+    case "pg_target": case "mysql_target": {
+      const ns = node.type === "mysql_target" ? "database" : "schema";
       const keyChoices = () => (ctx.targetColumns() || c.fields.map((r) => r.target).filter(Boolean));
       body = [
         connection(),
-        field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: "schema.table" }), "The table must already exist."),
+        field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: `${ns}.table` }),
+          node.type === "mysql_target" ? "The table must already exist and use InnoDB. Upsert keys must match its PRIMARY or a UNIQUE index." : "The table must already exist."),
         field("Load strategy", strategy(["upsert", "append", "truncate_load"])), confirm(),
         c.strategy === "upsert"
           ? field("Key columns", rowsEditor({

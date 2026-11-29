@@ -3,3 +3,5 @@ uvicorn[standard]>=0.30
 pydantic>=2
 psycopg[binary]>=3.2
 aiofiles>=23.2   # needed by some Starlette versions to serve the web pages
+pymysql>=1.1             # MySQL / MariaDB connector (imported lazily by the engine)
+cryptography>=42         # lets PyMySQL log in to MySQL 8 accounts that use caching_sha2_password / sha256_password
