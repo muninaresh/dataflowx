@@ -91,8 +91,15 @@ export const NODE_TYPES = {
   surrogate_key: { label: "Surrogate Key", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "sk",
     defaults: () => ({ output: "SURROGATE_KEY", type: "integer", start: 1, step: 1 }) },
   remove_null_rows: { label: "Remove Null Rows", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "rejected"], color: "#3a6ea5", prefix: "rmnull",
+    route: { port: "rejected", key: "rejected_rows", what: "the removed rows", unlinked: "The rejected output is no longer linked: set “Removed rows” to Discard or Count as rejected, or link it again." },
     defaults: () => ({ columns: [], remove_when: "any", rejected_rows: "discard" }) },
+  deduplicate: { label: "Deduplicate", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "duplicates"], color: "#3a6ea5", prefix: "dedup",
+    route: { port: "duplicates", key: "duplicate_rows", what: "the duplicate rows", unlinked: "The duplicates output is no longer linked: set “Duplicate rows” to Discard, or link it again." },
+    defaults: () => ({ scope: "columns", columns: [], keep: "first", null_handling: "equal", duplicate_rows: "discard" }) },
+  row_existence: { label: "Row Existence", group: "Transformations", inPorts: [{ name: "primary", max: 1 }, { name: "reference", max: 1 }], outputs: 1, color: "#3a6ea5", prefix: "exists",
+    defaults: () => ({ mode: "exists", conditions: [{ primary: "", reference: "", operator: "=" }], logic: "and", null_handling: "no_match" }) },
   data_validation: { label: "Data Validation", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "invalid"], color: "#3a6ea5", prefix: "dv",
+    route: { port: "invalid", key: "invalid_rows", what: "the invalid records", unlinked: "The invalid output is no longer linked: set “Invalid records” to Discard, Reject or Flag, or link it again." },
     defaults: () => ({ config_version: 1, rules: [], invalid_rows: "route", invalid_when: "any_mandatory", metadata: { ...DEFAULT_VALIDATION_COLUMNS }, actual_value: "none" }) },
   pivot: { label: "Pivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "pivot",
     defaults: () => ({ group_by: [], pivot_key: "", value: "", function: "sum", pivot_values: [], unexpected: "reject", missing: "null" }) },
@@ -119,6 +126,10 @@ const endpointPort = (s) => { const parts = String(s).split("."); return parts.l
 export const inPortsOf = (type) => typeInfo(type).inPorts;
 /** Names of the output ports of a node type: ["out"] for most, ["out", "rejected"] for Remove Null Rows, none for targets. */
 export const outPortsOf = (type) => { const i = typeInfo(type); return i.outPorts || (i.outputs > 0 ? ["out"] : []); };
+/** A node type whose second output carries rows that were set aside (Remove Null Rows: "rejected", Deduplicate: "duplicates", Data Validation: "invalid"):
+ *  {port, key, what, unlinked}. `key` is the setting that must be "route" for rows to arrive there; `unlinked` is what the designer says when that
+ *  link is deleted. null for every other type. */
+export const routePortOf = (type) => typeInfo(type).route || null;
 /** The output port an edge leaves from (stored on the edge only when it is not the usual "out"). */
 export const fromPortOf = (edge) => edge.fromPort || "out";
 
@@ -146,7 +157,8 @@ export function cleanConfig(type, config) {
   if (Array.isArray(c.outputs)) c.outputs = c.outputs.filter((o) => o && (o.name || o.expr)).map((o) => dropEmpty(o));
   if (Array.isArray(c.fields)) c.fields = c.fields.filter((f) => f && f.target && f.source).map((f) => ({ target: f.target, source: f.source }));
   if (c.strategy !== "truncate_load") delete c.confirm_truncate;
-  if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
+  if (Array.isArray(c.conditions) && type === "row_existence") c.conditions = c.conditions.filter((x) => x && (x.primary || x.reference)).map((x) => ({ primary: x.primary || "", reference: x.reference || "", operator: x.operator || "=" }));
+  else if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
   if (Array.isArray(c.ports)) {
     c.ports = c.ports.filter((p) => p && p.name).map((p) => {
@@ -196,6 +208,17 @@ export function cleanConfig(type, config) {
     }
     if (c.value_type === "auto") delete c.convert_errors;
     if (c.include_nulls !== true) delete c.include_nulls;
+  }
+  if (type === "deduplicate") {
+    for (const key of ["columns", "exclude", "output_columns"]) if (Array.isArray(c[key])) c[key] = c[key].filter(Boolean);
+    if (c.scope === "all") delete c.columns; else delete c.exclude;                    // each scope has its own list; the other would be refused
+    if (Array.isArray(c.sort)) c.sort = c.sort.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
+    if (c.keep !== "sorted_first" && c.keep !== "sorted_last") delete c.sort;           // a retention rule has only the settings it uses
+    if (c.keep !== "min" && c.keep !== "max") delete c.value_column;
+  }
+  if (type === "row_existence") {
+    if (Array.isArray(c.output_columns)) c.output_columns = c.output_columns.filter(Boolean);
+    if (typeof c.expression === "string" && c.expression.trim() === "") delete c.expression;
   }
   if (type === "surrogate_key") {
     for (const key of ["start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
@@ -414,11 +437,32 @@ export function summary(node) {
       const n = (c.columns || []).filter(Boolean).length;
       return n ? cut(`${n} column${n === 1 ? "" : "s"} → ${c.name_column || "ATTRIBUTE"}, ${c.value_column || "VALUE"}`) : "choose columns to unpivot";
     }
+    case "deduplicate": {
+      const keys = c.scope === "all" ? "all fields" : (c.columns || []).filter(Boolean).length ? ((c.columns || []).filter(Boolean).length === 1 ? c.columns.filter(Boolean)[0] : `${c.columns.filter(Boolean).length} fields`) : null;
+      if (!keys) return "choose the key fields";
+      const keep = { first: "keep first", last: "keep last", min: `smallest ${c.value_column || "?"}`, max: `largest ${c.value_column || "?"}`, sorted_first: "first by sort", sorted_last: "last by sort" }[c.keep || "first"] || "keep first";
+      return cut(`${keys} · ${keep}`);
+    }
+    case "row_existence": {
+      const k = (c.conditions || []).filter((x) => x && x.primary && x.reference).map((x) => `${x.primary}${x.operator && x.operator !== "=" ? x.operator : "="}${x.reference}`).join(c.logic === "or" ? " or " : ", ");
+      const what = c.mode === "not_exists" ? "not exists" : "exists";
+      if (k) return cut(`${what} · ${k}`);
+      return c.expression && String(c.expression).trim() ? cut(`${what} · expression`) : "add match conditions";
+    }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
     case "pg_target": case "mysql_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
     default: return node.type;
   }
+}
+
+/** The third line of a node on the canvas after a run. */
+export function statLine(stat, type) {
+  const d = stat.details || {};
+  if (type === "row_existence" && d.primary_in !== undefined) return `primary ${d.primary_in} · ref ${d.reference_in} · out ${stat.rows_out}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}`;
+  const removed = d.rows_removed || d.duplicates_found;
+  const label = d.duplicates_found ? "duplicates" : "removed";
+  return `in ${stat.rows_in} · out ${stat.rows_out}${removed ? ` · ${label} ${removed}` : ""}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}${stat.written ? ` · written ${stat.written}` : ""}`;
 }
 
 /** Validation messages from the engine look like "[node_id] message". Group them by node. */

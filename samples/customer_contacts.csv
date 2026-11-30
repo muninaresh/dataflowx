@@ -1,0 +1,9 @@
+CUSTOMER_ID,EMAIL,UPDATED_AT,BALANCE
+1,alice@example.com,2024-01-10,100.00
+2,bob@example.com,2024-01-05,50.00
+1,alice@example.com,2024-03-02,120.50
+3,carol@example.com,2024-02-11,0
+3,carol@example.com,2024-02-01,10
+4,dinesh@example.com,2024-02-20,75
+,unknown@example.com,2024-02-21,5
+5,esha@example.com,2024-03-15,300

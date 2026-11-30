@@ -180,6 +180,17 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
             account(nid, len(rows), res)
             yield {"out": res.rows, **res.ports}
 
+    def stream_blocking_split(nid, op, inp):
+        """Several outputs, and some rows can only leave at the end (Deduplicate: the last or smallest row of a key)."""
+        for rows in inp:
+            res = op.consume(rows)
+            account(nid, len(rows), res)
+            if res.rows or any(res.ports.values()):
+                yield {"out": res.rows, **res.ports}
+        for out in op.finish(batch_size):
+            stats[nid]["rows_out"] += len(out)
+            yield {"out": out}
+
     def stream_union(nid, op, inps):
         for inp in inps:
             yield from stream_unary(nid, op, inp)
@@ -222,16 +233,19 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
             elif op.shape == "blocking":
                 it = stream_blocking(nid, op, take(ins["in"][0]))
             elif op.shape == "join":
-                it = stream_join(nid, op, take(ins["left"][0]), take(ins["right"][0]))
+                streamed, held = op.join_ports       # the held input is read completely before the streamed one starts
+                it = stream_join(nid, op, take(ins[streamed][0]), take(ins[held][0]))
             elif op.shape == "split":
                 it = stream_split(nid, op, take(ins["in"][0]))
+            elif op.shape == "blocking_split":
+                it = stream_blocking_split(nid, op, take(ins["in"][0]))
             else:
                 it = stream_unary(nid, op, take(ins["in"][0]))
             all_iters.append(it)
             n = len(plan.children[nid])
             if op.is_target:
                 sinks.append(it)
-            elif op.shape == "split":
+            elif op.shape in ("split", "blocking_split"):
                 fan = SplitFanout(it, {p: len(plan.outputs[nid].get(p, [])) for p in op.output_ports}, limit, nid)
                 for port, vs in fan.views().items():
                     all_iters.extend(vs)

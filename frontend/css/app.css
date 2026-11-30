@@ -51,7 +51,7 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .palgroup { display: flex; flex-direction: column; gap: 4px; }
 .palette .pal { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; } .palette .pal:hover { border-color: var(--brand); }
 .dot { width: 10px; height: 10px; border-radius: 3px; background: #777; flex: none; }
-.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression, .dot.t-joiner, .dot.t-aggregator, .dot.t-sorter, .dot.t-union, .dot.t-hash_key, .dot.t-surrogate_key, .dot.t-remove_null_rows, .dot.t-pivot, .dot.t-unpivot { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
+.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression, .dot.t-joiner, .dot.t-aggregator, .dot.t-sorter, .dot.t-union, .dot.t-hash_key, .dot.t-surrogate_key, .dot.t-remove_null_rows, .dot.t-deduplicate, .dot.t-row_existence, .dot.t-pivot, .dot.t-unpivot { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
 .canvas-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; background: #fafbfc; background-image: radial-gradient(#d4d9e1 1px, transparent 1px); background-size: 20px 20px; }
 .canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: grab; }
 .zoomctl { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; }
@@ -173,7 +173,7 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .pnode.editing .idfield { flex-direction: row; align-items: center; width: auto; } .pnode.editing .idfield input { width: 200px; } .pnode.editing .idfield .help { display: none; }
 .pnode.editing .formula { min-height: 110px; }
 
-/* named output ports (Remove Null Rows has "out" and "rejected") and the key / null-row forms */
+/* named output ports (Remove Null Rows has "out" and "rejected", Deduplicate "out" and "duplicates") and the key / null-row / dedupe / existence forms */
 .port-rejected { stroke: #c0572b; } .port-rejected:hover { fill: #c0572b; }
 .edge.rejected { stroke: #c0572b; }
 .node .plabel[text-anchor="start"] { fill: #8a4a2c; }

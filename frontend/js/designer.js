@@ -6,7 +6,7 @@ import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
 import { mappingExplorer } from "./explorer.js";
 import { newEditorState, interpretCheck } from "./expr_editor.js";
-import { incomingTypes, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
+import { incomingTypes, portTypes, matchProblems, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
@@ -83,8 +83,7 @@ export async function designerPage(root, routeParams) {
       const bad = errs[n.id];
       const sel = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const stat = stats[n.id];
-      const removed = stat && stat.details && stat.details.rows_removed;
-      const line3 = stat ? `in ${stat.rows_in} · out ${stat.rows_out}${removed ? ` · removed ${removed}` : ""}${stat.rejected ? ` · rejected ${stat.rejected}` : ""}${stat.written ? ` · written ${stat.written}` : ""}` : info.label;
+      const line3 = stat ? M.statLine(stat, n.type) : info.label;
       const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width: W, height: H, rx: 8 }),
         s("rect", { class: "stripe", width: 6, height: H, rx: 3, fill: info.color }),
@@ -159,15 +158,10 @@ export async function designerPage(root, routeParams) {
       if (target) {
         const r = M.connect(st.model, d.from, target.getAttribute("data-node"), target.getAttribute("data-port"), d.fromPort || "out");
         if (r.ok) {
-          const from = M.getNode(st.model, d.from);
-          if (d.fromPort === "rejected" && from && from.type === "remove_null_rows" && from.config.rejected_rows !== "route") {
-            from.config.rejected_rows = "route";    // a linked rejected output only makes sense when rows are routed
-            toast("Remove Null Rows now routes the removed rows to this link", "info");
-            renderPanel();
-          }
-          if (d.fromPort === "invalid" && from && from.type === "data_validation" && from.config.invalid_rows !== "route") {
-            from.config.invalid_rows = "route";     // same rule: a linked invalid output only makes sense when invalid records are routed
-            toast("Data Validation now routes the invalid records to this link", "info");
+          const from = M.getNode(st.model, d.from), route = from && M.routePortOf(from.type);
+          if (route && d.fromPort === route.port && from.config[route.key] !== "route") {
+            from.config[route.key] = "route";    // a linked second output only makes sense when rows are routed
+            toast(`${M.typeInfo(from.type).label} now routes ${route.what} to this link`, "info");
             renderPanel();
           }
           touch();
@@ -217,12 +211,9 @@ export async function designerPage(root, routeParams) {
     if (sel.kind === "node") M.removeNode(st.model, sel.id);
     else {
       M.removeEdge(st.model, sel.from, sel.to, sel.port, sel.fromPort || "out");
-      const from = M.getNode(st.model, sel.from);
-      if ((sel.fromPort || "out") === "invalid" && from && from.type === "data_validation" && from.config.invalid_rows === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === "invalid")) {
-        toast("The invalid output is no longer linked: set “Invalid records” to Discard, Reject or Flag, or link it again.", "info");
-      }
-      if ((sel.fromPort || "out") === "rejected" && from && from.type === "remove_null_rows" && from.config.rejected_rows === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === "rejected")) {
-        toast("The rejected output is no longer linked: set “Removed rows” to Discard or Count as rejected, or link it again.", "info");
+      const from = M.getNode(st.model, sel.from), route = from && M.routePortOf(from.type);
+      if (route && (sel.fromPort || "out") === route.port && from.config[route.key] === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === route.port)) {
+        toast(route.unlinked, "info");
       }
     }
     st.sel = null; touch(); renderPanel();
@@ -368,6 +359,8 @@ export async function designerPage(root, routeParams) {
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
       editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
+      portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
+      matchProblems: () => matchProblems(st.model, node.id, st.live.fields, st.srcCols),                    // Row Existence conditions between incompatible datatypes
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
       outLinks: (port) => st.model.edges.filter((e) => e.from === node.id && M.fromPortOf(e) === port).length,   // links leaving this node's output port
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
@@ -376,7 +369,7 @@ export async function designerPage(root, routeParams) {
     if (M.isDbTarget(node.type) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
-    if (node.type === "expression") ensureSourceTypes(node);
+    if (node.type === "expression" || node.type === "row_existence") ensureSourceTypes(node);
     const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
     const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
     idInput.addEventListener("change", (e) => {

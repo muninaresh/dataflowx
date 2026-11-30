@@ -73,6 +73,22 @@ console.log(JSON.stringify(M.toSpec(m)));
 """
 
 
+BUILD_DEDUP = r"""
+import * as M from './frontend/js/model.js';
+const m = { base: { spec_version: '1.0' }, nodes: [], edges: [] };
+const c = M.addNode(m, 'csv_source'), b = M.addNode(m, 'csv_source'), d = M.addNode(m, 'deduplicate'), x = M.addNode(m, 'row_existence'), t = M.addNode(m, 'csv_target'), dt = M.addNode(m, 'csv_target');
+c.config = { path: 'customer_contacts.csv', schema: { CUSTOMER_ID: 'integer', UPDATED_AT: 'date', BALANCE: 'decimal' } };
+b.config = { path: 'blocked_customers.csv', schema: { CUSTOMER_ID: 'integer' } };
+// what the forms can hold: empty rows, leftovers of other settings, blank text
+d.config = { scope: 'columns', columns: ['CUSTOMER_ID', ''], exclude: ['junk'], keep: 'sorted_last', value_column: 'stale', sort: [{ field: 'UPDATED_AT', order: 'asc', nulls: 'last' }, { field: '', order: 'asc', nulls: 'last' }], null_handling: 'equal', duplicate_rows: 'route', output_columns: [] };
+x.config = { mode: 'not_exists', conditions: [{ primary: 'CUSTOMER_ID', reference: 'CUSTOMER_ID', operator: '=' }, { primary: '', reference: '', operator: '=' }], logic: 'and', null_handling: 'no_match', expression: '   ', reference_prefix: '' };
+t.config = { path: 'out/canvas_clean.csv', strategy: 'truncate_load', confirm_truncate: true };
+dt.config = { path: 'out/canvas_dups.csv', strategy: 'truncate_load', confirm_truncate: true };
+for (const [a, bb, port, from] of [[c, d], [d, x, 'primary'], [b, x, 'reference'], [x, t], [d, dt, undefined, 'duplicates']]) { const r = M.connect(m, a.id, bb.id, port, from); if (!r.ok) throw new Error(r.reason); }
+console.log(JSON.stringify(M.toSpec(m)));
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CanvasModelWithEngine(unittest.TestCase):
     def test_spec_built_on_the_canvas_runs_in_the_engine(self):
@@ -148,6 +164,31 @@ class CanvasModelWithEngine(unittest.TestCase):
         bad = (tmp / "out" / "v_bad.csv").read_text().splitlines()
         self.assertEqual((len(good) - 1, len(bad) - 1), (6, 2))                              # customers 4 (BALANCE abc) and 8 (not-a-date)
         self.assertTrue(bad[0].endswith("VALIDATION_STATUS,VALIDATION_ERROR_COUNT,VALIDATION_FAILED_RULES,VALIDATION_FAILED_COLUMNS,VALIDATION_MESSAGES"))
+        self.assertTrue(res["balanced"], res["nodes"])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+    def test_deduplicate_and_row_existence_built_on_the_canvas_run_in_the_engine(self):
+        from engine.runner import run_spec
+        out = subprocess.run(["node", "--input-type=module", "-e", BUILD_DEDUP], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        spec = json.loads(out)
+        cfg = {n["id"]: n["config"] for n in spec["nodes"]}
+        self.assertEqual(cfg["dedup_1"], {"scope": "columns", "columns": ["CUSTOMER_ID"], "keep": "sorted_last", "sort": [{"field": "UPDATED_AT", "order": "asc", "nulls": "last"}],
+                                          "null_handling": "equal", "duplicate_rows": "route"})      # empty rows and the settings of other rules are not sent
+        self.assertEqual(cfg["exists_1"], {"mode": "not_exists", "conditions": [{"primary": "CUSTOMER_ID", "reference": "CUSTOMER_ID", "operator": "="}], "logic": "and", "null_handling": "no_match"})
+        self.assertIn({"from": "dedup_1.duplicates", "to": "tgt_2.in"}, spec["edges"])
+        self.assertIn({"from": "dedup_1.out", "to": "exists_1.primary"}, spec["edges"])
+        self.assertIn({"from": "src_2.out", "to": "exists_1.reference"}, spec["edges"])
+        tmp = Path(tempfile.mkdtemp())
+        for name in ("customer_contacts.csv", "blocked_customers.csv"):
+            shutil.copy(ROOT / "samples" / name, tmp / name)
+        res = run_spec(spec, None, str(tmp))
+        self.assertEqual(res["status"], "succeeded", res)
+        clean = (tmp / "out" / "canvas_clean.csv").read_text().splitlines()
+        dups = (tmp / "out" / "canvas_dups.csv").read_text().splitlines()
+        self.assertEqual([r.split(",")[0] for r in clean[1:]], ["1", "3", "", "5"])             # latest row per customer; customers 2 and 4 are blocked; the NULL id is not blocked
+        self.assertEqual([r.split(",")[0] for r in dups[1:]], ["1", "3"])                       # the older rows
+        self.assertEqual(res["nodes"]["exists_1"]["details"]["strategy"], "hash_set")
         self.assertTrue(res["balanced"], res["nodes"])
         shutil.rmtree(tmp, ignore_errors=True)
 

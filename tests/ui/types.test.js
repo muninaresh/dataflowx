@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pgToEngineType, nodeOutputTypes, incomingTypes, upstreamPgSources, sourceKey } from "../../frontend/js/types.js";
+import { pgToEngineType, nodeOutputTypes, incomingTypes, upstreamPgSources, sourceKey, matchProblems, portTypes } from "../../frontend/js/types.js";
 
 const N = (id, type, config = {}) => ({ id, type, config });
 const E = (from, to, toPort = "in") => ({ from, to, toPort });
@@ -111,4 +111,36 @@ test("Pivot and Unpivot propagate datatypes", () => {
   const u = nodeOutputTypes(model, "u", fields, {});
   assert.equal(u.K, "string"); assert.equal(u.V, "float"); assert.equal(u.Q, "string");
   assert.equal(nodeOutputTypes(model, "u2", fields, {}).V, "decimal");
+});
+
+
+test("Deduplicate and Row Existence pass the types of the fields that leave them", () => {
+  const model = M([N("s", "csv_source", { schema: { ID: "integer", AMT: "decimal" } }), N("r", "csv_source", { schema: { CID: "string", LIM: "integer" } }),
+    N("d", "deduplicate", { columns: ["ID"] }), N("d2", "deduplicate", { columns: ["ID"], output_columns: ["NAME", "ID"] }),
+    N("x", "row_existence", { conditions: [{ primary: "ID", reference: "CID", operator: "=" }] })],
+  [E("s", "d"), E("s", "d2"), E("d", "x", "primary"), E("r", "x", "reference")]);
+  const fields = { s: ["ID", "AMT", "NAME"], r: ["CID", "LIM"], d: ["ID", "AMT", "NAME"], d2: ["NAME", "ID"], x: ["ID", "AMT", "NAME"] };
+  assert.deepEqual(nodeOutputTypes(model, "d", fields, {}), { ID: "integer", AMT: "decimal", NAME: "string" });
+  assert.deepEqual(nodeOutputTypes(model, "d2", fields, {}), { NAME: "string", ID: "integer" });
+  assert.deepEqual(nodeOutputTypes(model, "x", fields, {}), { ID: "integer", AMT: "decimal", NAME: "string" }, "reference fields never leave Row Existence");
+  assert.deepEqual(portTypes(model, "x", "reference", fields, {}), { CID: "string", LIM: "integer" });
+  assert.deepEqual(portTypes(model, "x", "nothing", fields, {}), {});
+});
+
+test("matchProblems flags match conditions between datatypes that can never match, and nothing else", () => {
+  const model = (conds) => M([N("s", "csv_source", { schema: { ID: "integer", AMT: "decimal", D: "date", T: "timestamp" } }), N("r", "csv_source", { schema: { CID: "string", RAMT: "float", RD: "date", RT: "date", FLAG: "boolean" } }),
+    N("x", "row_existence", { conditions: conds })], [E("s", "x", "primary"), E("r", "x", "reference")]);
+  const fields = { s: ["ID", "AMT", "D", "T", "NAME"], r: ["CID", "RAMT", "RD", "RT", "FLAG"], x: [] };
+  const problems = (conds) => matchProblems(model(conds), "x", fields, {});
+  assert.deepEqual(problems([{ primary: "ID", reference: "RAMT" }, { primary: "D", reference: "RD" }]), [], "integer with float, date with date: compatible");
+  const bad = problems([{ primary: "ID", reference: "CID" }]);
+  assert.equal(bad.length, 1);
+  assert.match(bad[0], /ID is a number \(integer\) but CID is text \(string\): they can never match/);
+  assert.equal(problems([{ primary: "T", reference: "RT" }]).length, 1, "a timestamp does not match a date");
+  assert.equal(problems([{ primary: "AMT", reference: "FLAG" }]).length, 1);
+  assert.deepEqual(problems([{ primary: "", reference: "CID" }, { primary: "ID", reference: "" }]), [], "incomplete rows are ignored");
+  assert.deepEqual(problems([{ primary: "NAME", reference: "CID" }]), [], "NAME is read as text (unlisted CSV column), CID is text");
+  const unknown = M([N("s", "pg_source", { connection: "c", object: "a.b" }), N("r", "csv_source", { schema: { CID: "string" } }), N("x", "row_existence", { conditions: [{ primary: "ID", reference: "CID" }] })], [E("s", "x", "primary"), E("r", "x", "reference")]);
+  assert.deepEqual(matchProblems(unknown, "x", { s: ["ID"], r: ["CID"] }, {}), [], "an unknown type is never judged");
+  assert.deepEqual(matchProblems(model([]), "s", fields, {}), [], "other node types have no match problems");
 });

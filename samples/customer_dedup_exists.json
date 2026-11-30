@@ -1,0 +1,72 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_customer_dedup_exists",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/customer_dedup_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_contacts",
+      "type": "csv_source",
+      "config": {
+        "path": "customer_contacts.csv",
+        "schema": { "CUSTOMER_ID": "integer", "UPDATED_AT": "date", "BALANCE": "decimal" }
+      }
+    },
+    {
+      "id": "src_blocked",
+      "type": "csv_source",
+      "config": {
+        "path": "blocked_customers.csv",
+        "schema": { "CUSTOMER_ID": "integer" }
+      }
+    },
+    {
+      "id": "dedup_latest",
+      "type": "deduplicate",
+      "config": {
+        "scope": "columns",
+        "columns": ["CUSTOMER_ID"],
+        "keep": "max",
+        "value_column": "UPDATED_AT",
+        "null_handling": "equal",
+        "duplicate_rows": "route"
+      }
+    },
+    {
+      "id": "exists_not_blocked",
+      "type": "row_existence",
+      "config": {
+        "mode": "not_exists",
+        "conditions": [{ "primary": "CUSTOMER_ID", "reference": "CUSTOMER_ID", "operator": "=" }],
+        "null_handling": "no_match"
+      }
+    },
+    {
+      "id": "tgt_clean",
+      "type": "csv_target",
+      "config": { "path": "out/customer_clean.csv", "strategy": "truncate_load", "confirm_truncate": true }
+    },
+    {
+      "id": "tgt_duplicates",
+      "type": "csv_target",
+      "config": { "path": "out/customer_duplicates.csv", "strategy": "truncate_load", "confirm_truncate": true }
+    }
+  ],
+  "edges": [
+    { "from": "src_contacts.out", "to": "dedup_latest.in" },
+    { "from": "dedup_latest.out", "to": "exists_not_blocked.primary" },
+    { "from": "src_blocked.out", "to": "exists_not_blocked.reference" },
+    { "from": "exists_not_blocked.out", "to": "tgt_clean.in" },
+    { "from": "dedup_latest.duplicates", "to": "tgt_duplicates.in" }
+  ],
+  "layout": {
+    "src_contacts": { "x": 60, "y": 40 },
+    "dedup_latest": { "x": 290, "y": 40 },
+    "exists_not_blocked": { "x": 520, "y": 40 },
+    "tgt_clean": { "x": 750, "y": 40 },
+    "src_blocked": { "x": 290, "y": 200 },
+    "tgt_duplicates": { "x": 520, "y": 200 }
+  }
+}

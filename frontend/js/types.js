@@ -7,6 +7,8 @@
 //   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix
 //   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
 //   Remove Null Rows  passes every field through unchanged (on both outputs)
+//   Deduplicate     keeps the types of the fields that leave it (all of them, or output_columns), on both outputs
+//   Row Existence   the primary input's types for the fields that leave it; reference fields never leave
 //   Data Validation   passes every field through; the validation columns (status, error count ...) are added on the INVALID output, and on the valid one only with valid_metadata or flag mode
 //   Hash Key, Surrogate Key  pass every field through and add the new field: string or integer, as chosen
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
@@ -75,6 +77,11 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       case "filter": case "sorter": Object.assign(out, up()); break;
       case "union": Object.assign(out, up()); break;
       case "remove_null_rows": Object.assign(out, up()); break;
+      case "deduplicate": case "row_existence": {
+        const incoming = up(node.type === "row_existence" ? "primary" : "in");
+        keep(incoming, names || (Array.isArray(c.output_columns) && c.output_columns.length ? c.output_columns : Object.keys(incoming)));
+        break;
+      }
       case "data_validation":
         Object.assign(out, up());
         if (validOutputHasColumns(c)) for (const col of validationColumns(c)) out[col.name] = col.type;
@@ -154,6 +161,31 @@ export function linkTypes(model, link, fields, sourceCols, memo = new Map(), bus
     return out;
   }
   return types;
+}
+
+/** Types of the fields arriving at one named input of a node (Row Existence has "primary" and "reference"). */
+export function portTypes(model, nodeId, port, fields, sourceCols) {
+  const link = upstreamsOf(model, nodeId).find((l) => l.port === port);
+  return link ? linkTypes(model, link, fields, sourceCols) : {};      // through the link, so the extra columns of a Data Validation "invalid" output are seen
+}
+
+const FAMILY = { integer: "number", decimal: "number", float: "number", string: "text", boolean: "boolean", date: "date", timestamp: "timestamp" };
+const FAMILY_NAME = { number: "a number", text: "text", boolean: "a boolean", date: "a date", timestamp: "a timestamp" };
+
+/** Row Existence: the match conditions whose two fields have datatypes that can never match (a number against text, a date against a
+ *  timestamp ...). Only fields whose type is known are judged; an unknown type is never a problem. Returns messages. */
+export function matchProblems(model, nodeId, fields, sourceCols) {
+  const node = getNode(model, nodeId);
+  if (!node || node.type !== "row_existence") return [];
+  const primary = portTypes(model, nodeId, "primary", fields, sourceCols), reference = portTypes(model, nodeId, "reference", fields, sourceCols);
+  const out = [];
+  for (const cond of (node.config && node.config.conditions) || []) {
+    if (!cond || !cond.primary || !cond.reference) continue;
+    const a = primary[cond.primary], b = reference[cond.reference];
+    if (!a || !b || FAMILY[a] === FAMILY[b]) continue;
+    out.push(`${cond.primary} is ${FAMILY_NAME[FAMILY[a]] || a} (${a}) but ${cond.reference} is ${FAMILY_NAME[FAMILY[b]] || b} (${b}): they can never match. Convert one of them in an Expression node first.`);
+  }
+  return out;
 }
 
 /** Types of the fields arriving at an Expression node's input. */

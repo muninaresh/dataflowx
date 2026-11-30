@@ -2,6 +2,54 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M17: Deduplicate and Row Existence
+
+Two transformations, built on the existing node contract, expression engine, designer and run statistics. Nothing else changes
+behaviour: the only edits to shared code are a `blocking_split` runner shape (several outputs, rows that can only leave at the end),
+a `join_ports` attribute so a two-input node can name its inputs (the Joiner keeps `left` / `right`), and the designer's routed-output
+handling, which now works for any node with a second output through one descriptor (`route` in `model.js`): Remove Null Rows, Data Validation and
+Deduplicate all use it, with the same toasts and warnings as before.
+
+**Deduplicate** (`deduplicate`, outputs `out` and `duplicates`): one row per distinct key.
+
+| Setting | Values |
+|---|---|
+| `scope` | `columns` (default; several fields = a composite key) or `all` (every field, minus `exclude`) |
+| `keep` | `first` (streams), `last`, `min` / `max` of `value_column`, `sorted_first` / `sorted_last` of `sort` (several `{field, order, nulls}`) |
+| `null_handling` | `equal` (default: NULLs are duplicates of each other) or `distinct` (a row with a NULL key is never a duplicate) |
+| `trim`, `case_sensitive` | compare text without surrounding blanks / without case |
+| `duplicate_rows` | `discard` (counted as filtered) or `route` (to the `duplicates` output, which must then be linked) |
+| `output_columns` | optional subset and order of the fields that leave (both outputs) |
+
+Results are deterministic: ties are broken by arrival order (`min`, `max` and `sorted_first` keep the earliest of equal rows, `sorted_last` the
+latest), and kept rows leave in the order they arrived. NULL is never the smallest or largest value. Memory: one entry per distinct key
+(one held row per key for every rule except `first`); more than `max_buffered_rows` keys stops the run with a message.
+
+**Row Existence** (`row_existence`, inputs `primary` and `reference`): a semi-join / anti-join. Each qualifying primary row comes out once,
+however many reference rows match, and no reference field is added.
+
+| Setting | Values |
+|---|---|
+| `mode` | `exists` (default) or `not_exists` |
+| `conditions` | `[{primary, reference, operator}]`, operator `=` (default) `<>` `<` `<=` `>` `>=`; `logic` `and` (default) or `or` |
+| `expression` | optional advanced condition; primary fields by name, reference fields with `reference_prefix` (default `REF_`); with conditions, both must hold |
+| `null_handling` | `no_match` (default, like SQL: a NULL matches nothing, so `not_exists` passes such rows) or `match` (NULL matches NULL with `=`) |
+| `trim`, `case_sensitive`, `output_columns` | as above; only primary fields can leave |
+
+Execution strategy is chosen from the settings and reported in the run statistics as `strategy`: `hash_set` (only `=` conditions with AND: one
+entry per distinct reference key, never the rows), `hash_bucket` (an `=` condition plus others or an expression: only reference rows with the same key
+are examined), `multi_hash` (`=` conditions with OR), and `scan` (no `=` to hash on: every primary row against every reference row, slow for large
+inputs). An empty reference passes nothing in `exists` and everything in `not_exists`. Matching a number against text (or a date against a
+timestamp) can never succeed, so such rows are rejected with `TYPE_MISMATCH` instead of silently not matching, and the designer warns about it
+before the run. Database pushdown is not implemented: both inputs stream through the engine like every other node.
+
+Sample: `samples/customer_dedup_exists.json` (with `customer_contacts.csv` and `blocked_customers.csv`; also a template in the designer).
+
+Tests: `tests/test_dedup_exists.py` (53: retention rules, composite keys, NULLs, routing, empty inputs, multiple matches, validation messages,
+all four strategies checked against a brute-force nested loop on random data, 400,000-row and 1,000,000-row inputs, both nodes after Data Validation's invalid output), a canvas-to-engine test in
+`tests/test_ui_model_with_engine.py`, 13 more UI tests, and `tests/api_smoke_dedup_exists.py` (needs the running stack).
+Totals: 210 UI tests (`cd tests/ui && node --test`) and 449 Python tests.
+
 ## Version M16: Data Validation
 
 A data quality transformation (palette group "Transformations", `data_validation`). It checks every record against a list of rules and
