@@ -361,6 +361,7 @@ export async function designerPage(root, routeParams) {
       editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
       matchProblems: () => matchProblems(st.model, node.id, st.live.fields, st.srcCols),                    // Row Existence conditions between incompatible datatypes
+      inferFlatten: (body) => post("/transformations/flatten/infer", body),          // describes sample JSON documents: structure, arrays, suggested columns
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
       outLinks: (port) => st.model.edges.filter((e) => e.from === node.id && M.fromPortOf(e) === port).length,   // links leaving this node's output port
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node

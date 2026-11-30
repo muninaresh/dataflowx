@@ -3,7 +3,7 @@
 // onFields(fn) -> run fn whenever the field lists are refreshed, functions {functions, operators},
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
-import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget } from "./model.js";
+import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName } from "./model.js";
 import { validationBody } from "./validation_form.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
@@ -290,6 +290,9 @@ const STAT_LABELS = {
   primary_in: "Primary rows", reference_in: "Reference rows", matched: "Primary rows with a match", unmatched: "Primary rows without a match",
   reference_keys: "Reference entries held in memory", strategy: "Matching strategy",
   rows_valid: "Valid records", rows_warning: "Valid records with warnings", rows_invalid: "Invalid records", rows_to_invalid_output: "Records sent to the invalid output", failed_rule_total: "Rule failures in total",
+  records_in: "JSON records read", records_ok: "Records flattened", rows_generated: "Rows produced", records_without_rows: "Records that gave no row",
+  empty_arrays: "Empty arrays", null_arrays: "Null or missing arrays", null_elements: "Null array elements", malformed_records: "Malformed JSON records",
+  structure_errors: "Unexpected structure", values_set_to_null: "Values set to NULL (could not convert)", largest_record_rows: "Most rows from one record",
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
 export function statLabel(key) {
@@ -345,6 +348,129 @@ export function lastRunStats(ctx, node) {
     ...Object.entries(st.details || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [statLabel(k), v])];
   return h("div", { class: "statsbox", "data-role": "node-stats" }, h("h4", {}, "Last run"),
     h("table", { class: "grid" }, h("tbody", {}, rows.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, String(v)))))));
+}
+
+
+const FLATTEN_COLUMN_TYPES = [["auto", "auto (JSON's own type)"], ...COLUMN_TYPES.map((t) => [t, t])];
+const FLATTEN_DELIMITERS = [["_", "_  (customer_address_city)"], [".", ".  (customer.address.city)"], ["__", "__"], ["-", "-"]];
+
+/** Flatten / Explode: the JSON field, the structure (detected from a sample document), the columns, the arrays that become rows, and what to do with problems. */
+function flattenForm(node, ctx) {
+  const c = node.config, t = ctx.touch;
+  if (!Array.isArray(c.columns)) c.columns = [];
+  if (!Array.isArray(c.explode)) c.explode = [];
+  const found = { result: null, error: "", busy: false };
+  const holder = h("div", { class: "flatten-structure", "data-role": "flatten-structure" });
+  const columnsBox = h("div", { "data-role": "flatten-columns" }), explodeBox = h("div", { "data-role": "flatten-explode" }), checks = h("div", { "data-role": "flatten-checks" });
+  const arrayPaths = () => (found.result ? found.result.arrays.map((a) => a.path) : []);
+
+  const columnsOf = (explode) => {
+    const wanted = explode.map((x) => x.path);
+    return ctx.inferFlatten({ samples: [sampleBox.value], root: c.root || "", delimiter: c.delimiter || "_", prefix: c.prefix || "", explode: wanted });
+  };
+  const detect = async (explodePaths) => {
+    found.busy = true; found.error = ""; renderStructure();
+    try {
+      found.result = await ctx.inferFlatten({ samples: [sampleBox.value], root: c.root || "", delimiter: c.delimiter || "_", prefix: c.prefix || "", explode: explodePaths ?? c.explode.map((x) => x.path) });
+      if (found.result.errors && found.result.errors.length) found.error = found.result.errors.join("; ");
+    } catch (e) { found.error = e.message || String(e); }
+    found.busy = false; renderStructure();
+  };
+  const sampleBox = textArea("", () => {}, 6, { placeholder: '{"customer": {"id": 1, "name": "Ann"}, "items": [{"product": "Pen", "quantity": 2}]}', "data-role": "flatten-sample" });
+
+  const useSuggested = () => {
+    const keepEdits = new Map(c.columns.map((x) => [x.path, x]));
+    c.columns = found.result.columns.map((x) => ({ path: x.path, name: x.name, type: x.type, ...(keepEdits.get(x.path) && keepEdits.get(x.path).include === false ? { include: false } : {}) }));
+    t(); renderColumns(); renderChecks(); renderStructure();
+  };
+  const toggleArray = (path, on) => {
+    c.explode = on ? [...c.explode, { path, on_empty: "drop", on_null: "drop" }] : c.explode.filter((x) => x.path !== path);
+    t(); renderExplode(); detect(c.explode.map((x) => x.path)).then(() => { if (found.result && !found.error) useSuggested(); });
+  };
+
+  const treeRows = (nodeInfo, depth) => {
+    const pad = { style: `margin-left:${depth * 14}px` };
+    if (nodeInfo.kind === "object") return (nodeInfo.children || []).flatMap((ch) => [h("div", { class: "treerow", ...pad }, `${ch.name} `, h("small", { class: "help" }, ch.kind === "object" ? "object" : ch.kind === "array" ? "array" : ch.type || ch.kind)), ...(ch.kind === "object" ? treeRows(ch, depth + 1) : [])]);
+    return [];
+  };
+  const renderStructure = () => {
+    const r = found.result;
+    holder.replaceChildren(...[
+      found.error ? h("p", { class: "warn", "data-role": "flatten-detect-error" }, found.error) : null,
+      found.busy ? h("small", { class: "help" }, "Reading the sample…") : null,
+      r && r.arrays.length ? h("div", { "data-role": "flatten-arrays" }, h("h4", {}, "Arrays found (tick one to turn its elements into rows)"),
+        ...r.arrays.map((a) => h("div", { class: "row" },
+          checkInput(c.explode.some((x) => x.path === a.path), (on) => toggleArray(a.path, on), `${a.path}  (${a.element === "object" ? `objects: ${a.fields.join(", ") || "no fields"}` : a.element === "primitive" ? "values" : a.element})`)))) : null,
+      r && r.tree && r.tree.children && r.tree.kind === "object" ? h("details", { class: "advanced" }, h("summary", {}, "Structure"), h("div", { class: "tree", "data-role": "flatten-tree" }, ...treeRows(r.tree, 0))) : null,
+      r && r.columns.length ? h("button", { class: "btn small", type: "button", "data-action": "flatten-use-columns", on: { click: useSuggested } }, `Use the ${r.columns.length} suggested columns`) : null,
+    ].filter(Boolean));
+  };
+
+  const renderColumns = () => columnsBox.replaceChildren(rowsEditor({
+    rows: c.columns,
+    columns: [
+      { key: "path", placeholder: "customer.address.city", list: "dl-flatten-paths" },
+      { key: "name", placeholder: "name (from the path)" },
+      { key: "type", options: FLATTEN_COLUMN_TYPES },
+      { key: "include", pick: (value, set) => checkInput(value !== false, (on) => { set(on); renderChecks(); }, "include") },
+    ],
+    onChange: () => { t(); renderChecks(); }, addLabel: "+ add column", blank: () => ({ path: "", name: "", type: "auto", include: true }),
+  }));
+  const renderExplode = () => explodeBox.replaceChildren(rowsEditor({
+    rows: c.explode,
+    columns: [
+      { key: "path", placeholder: "items", list: "dl-flatten-arrays" },
+      { key: "on_empty", options: [["drop", "empty array: no row"], ["keep", "empty array: keep parent"]] },
+      { key: "on_null", options: [["drop", "null array: no row"], ["keep", "null array: keep parent"]] },
+      { key: "index_field", placeholder: "position field (optional)" },
+    ],
+    onChange: () => { t(); renderChecks(); renderCombine(); }, addLabel: "+ add array to explode", blank: () => ({ path: "", on_empty: "drop", on_null: "drop", index_field: "" }),
+  }));
+  const combineBox = h("div", { "data-role": "flatten-combine" });
+  const renderCombine = () => {
+    const n = c.explode.filter((x) => x.path).length;
+    combineBox.replaceChildren(...(n > 1 ? [field("How the arrays combine", selectInput(c.combine || "", [["", "(choose)"], ["hierarchical", "Hierarchical: each array inside the previous one"], ["cartesian", "Cartesian: every combination (rows multiply)"], ["zip", "Zip: matched by position, shorter ones padded with NULL"]], (v) => { if (v) c.combine = v; else delete c.combine; t(); renderChecks(); }),
+      c.combine === "cartesian" ? "Rows = the product of the array lengths for each record. Raise or lower the cap under More options." : "Several arrays at once need an explicit choice, so rows are never multiplied by accident. Or chain several Flatten nodes.")] : []));
+  };
+  // what the engine last said about this node, plus the names the columns will get
+  const renderChecks = () => {
+    const names = c.columns.filter((x) => x.path && x.include !== false).map((x) => flattenColumnName(c, x));
+    const dup = names.filter((n, i) => names.indexOf(n) !== i);
+    const messages = [...(ctx.engineMessages ? ctx.engineMessages(node) : []), ...(dup.length ? [`Duplicate output names in this list: ${[...new Set(dup)].join(", ")}`] : [])];
+    const unique = [...new Set(messages)];
+    checks.replaceChildren(...(unique.length ? unique.map((m) => h("p", { class: "warn", "data-role": "flatten-problem" }, m)) : []),
+      ...(names.length ? [h("small", { class: "help", "data-role": "flatten-output-names" }, `Output columns: ${names.join(", ")}`)] : []));
+  };
+
+  const keepBox = h("div", { "data-role": "flatten-keep" });
+  const renderKeep = () => keepBox.replaceChildren(...[
+    checkInput(!Array.isArray(c.keep_fields), (all) => { if (all) delete c.keep_fields; else c.keep_fields = ctx.fields("in").slice(); t(); renderKeep(); renderChecks(); }, "Keep every incoming field on each output row (including the JSON field)"),
+    Array.isArray(c.keep_fields) ? columnPicker(ctx, c.keep_fields, () => { t(); renderChecks(); }) : null].filter(Boolean));
+
+  renderColumns(); renderExplode(); renderCombine(); renderChecks(); renderKeep(); renderStructure();
+  ctx.onFields(() => renderChecks());
+  return [
+    h("datalist", { id: "dl-flatten-arrays" }), h("datalist", { id: "dl-flatten-paths" }),
+    field("JSON field", fieldPicker(ctx, "in", c.source || "", (v) => { c.source = v; t(); }, "field with the JSON"), "A text field (for example a CSV column or a PostgreSQL json column) holding a JSON document. An object that is already parsed also works."),
+    h("div", { class: "optgrid" },
+      field("Start at (optional)", textInput(c.root ?? "", (v) => { c.root = v; t(); }, { placeholder: "whole document", "data-role": "flatten-root" }), "A path to the object to read from, such as data.order. Column and array paths are relative to it. A document that is itself an array: leave empty and explode $."),
+      field("Name delimiter", selectInput(c.delimiter || "_", FLATTEN_DELIMITERS, (v) => { c.delimiter = v; t(); renderChecks(); }), "Joins the parts of a derived column name. Names with a dot cannot be used in expressions."),
+      field("Name prefix (optional)", textInput(c.prefix ?? "", (v) => { c.prefix = v; t(); renderChecks(); }, { placeholder: "none", "data-role": "flatten-prefix" }))),
+    h("details", { class: "advanced", open: c.columns.length ? null : "", "data-role": "flatten-detect" }, h("summary", {}, "Detect the structure from a sample document"),
+      field("Sample JSON", sampleBox, "Paste one or more representative documents. Nothing is stored."),
+      h("button", { class: "btn small", type: "button", "data-action": "flatten-detect", on: { click: () => detect() } }, "Detect structure"), holder),
+    field("Output columns", columnsBox, "Path (relative to the start), name, datatype and whether it is included. Under an exploded array, start the path with the array's path: items.product."),
+    field("Arrays that become rows", explodeBox, "One output row per element; every other column is repeated. Each array says what happens when it is empty or null."),
+    combineBox, checks,
+    h("div", { class: "optgrid" },
+      field("Null elements in an array", selectInput(c.null_elements || "keep", [["keep", "Keep (row with NULL values)"], ["skip", "Skip"]], (v) => { c.null_elements = v; t(); })),
+      field("Malformed or unexpected JSON", selectInput(c.on_error || "reject", [["reject", "Reject the record"], ["skip", "Skip it (counted as filtered)"], ["null", "Keep one row with NULL columns"]], (v) => { c.on_error = v; t(); }),
+        "Also covers a value that cannot be converted to the chosen datatype (with the last option only that value becomes NULL).")),
+    field("Incoming fields", keepBox, "Fields that are not kept leave the node."),
+    h("details", { class: "advanced" }, h("summary", {}, "More options"),
+      field("Largest number of rows from one record", numberText(c.max_rows_per_record, (v) => { c.max_rows_per_record = v; t(); }, { placeholder: "1000000" }), "A record that would produce more is rejected (code FLATTEN_LIMIT). One record's rows are held in memory at once.")),
+    lastRunStats(ctx, node),
+  ];
 }
 
 export function nodeForm(node, ctx) {
@@ -692,6 +818,9 @@ export function nodeForm(node, ctx) {
       ].filter(Boolean);
       break;
     }
+    case "flatten":
+      body = flattenForm(node, ctx);
+      break;
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;

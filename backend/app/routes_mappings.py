@@ -14,9 +14,12 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from engine.expression import OPERATOR_DOCS, SYSTEM_VARIABLE_DOCS, describe_functions
+from engine.jsonx import JsonPathError, designer_view
 from engine.ops import SpecError
 from engine.runner import run_spec
 from engine.spec import build_plan
@@ -51,6 +54,18 @@ class ValidateIn(BaseModel):
 
 class AnalyzeIn(BaseModel):
     spec: dict
+
+
+class FlattenInferIn(BaseModel):
+    samples: list[Any] = Field(min_length=1, max_length=20)   # sample JSON documents, as text or as parsed JSON
+    root: str = Field(default="", max_length=200)
+    delimiter: str = Field(default="_", min_length=1, max_length=3)
+    prefix: str = Field(default="", max_length=100)
+    explode: list[str] = Field(default_factory=list, max_length=50)
+    max_depth: int = Field(default=8, ge=1, le=20)
+
+
+MAX_SAMPLE_BYTES = 2 * 1024 * 1024
 
 
 class PublishIn(BaseModel):
@@ -211,6 +226,19 @@ def analyze_mapping(mapping_id: uuid.UUID, body: AnalyzeIn, ctx: Ctx = Depends(c
 def list_functions(sess: dict = Depends(current_session)):
     return {"functions": describe_functions(), "operators": [{"group": g, "symbols": sym, "help": h} for g, sym, h in OPERATOR_DOCS],
             "system_variables": [{"name": "$" + n, "type": t, "description": d} for n, t, d in SYSTEM_VARIABLE_DOCS]}
+
+
+@router.post("/transformations/flatten/infer")
+def flatten_infer(body: FlattenInferIn, ctx: Ctx = Depends(current_ctx)):
+    """Describes the structure of sample JSON documents for the Flatten / Explode form: a tree to browse, the arrays found and
+    suggested output columns (names follow the delimiter and prefix, types are worked out from the samples). Nothing is stored."""
+    require(ctx, "asset.write")
+    if len(json.dumps(body.samples, default=str)) > MAX_SAMPLE_BYTES:
+        raise HTTPException(422, f"the samples are larger than {MAX_SAMPLE_BYTES // 1024 // 1024} MB: send fewer or smaller documents")
+    try:
+        return designer_view(body.samples, body.root, body.delimiter, body.prefix, body.explode, body.max_depth)
+    except JsonPathError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @router.post("/mappings/{mapping_id}/publish", status_code=201)
