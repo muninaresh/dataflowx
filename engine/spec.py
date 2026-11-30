@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_keys import KEY_OPS
 from .ops_multi import MULTI_OPS
+from .ops_quality import QUALITY_OPS
 from .mysql_ops import MYSQL_OPS
 from .ops_reshape import RESHAPE_OPS
 from .pg_ops import PG_OPS
 
-ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS}
+ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -31,6 +32,7 @@ class Plan:
     inputs: dict = field(default_factory=dict)   # node -> {port: [upstream node ids]}
     links: dict = field(default_factory=dict)    # node -> {port: [(upstream node id, its output port)]}
     outputs: dict = field(default_factory=dict)  # node -> {output port: [downstream node ids]}
+    port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
 
 
 def _node_of(endpoint):
@@ -179,26 +181,34 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         errors.append("the mapping needs at least one target")
 
     # field propagation: the validator is the source of truth for field metadata
-    fields = {}
+    fields, port_fields = {}, {}
+
+    def fields_at(link):
+        """Field names arriving through one link (upstream node, its output port): an output port may have its own columns."""
+        a, port = link
+        return port_fields.get((a, port), fields.get(a)) if port != "out" else fields.get(a)
+
     if len(order) == len(ops):
         for nid in order:
             op = ops[nid]
             if not op.input_ports:
                 in_fields = None
             elif op.multi_input:
-                per_port = {p: [fields.get(x) for x in inputs[nid].get(p, [])] for p in op.input_ports}
+                per_port = {p: [fields_at(x) for x in links[nid].get(p, [])] for p in op.input_ports}
                 if any(f is None for lst in per_port.values() for f in lst) or any(not lst for lst in per_port.values()):
                     fields[nid] = None  # an input is missing or invalid: already reported
                     continue
                 in_fields = per_port
             else:
-                ups = inputs[nid].get("in", [])
-                if not ups or fields.get(ups[0]) is None:
+                ups = links[nid].get("in", [])
+                if not ups or fields_at(ups[0]) is None:
                     fields[nid] = None
                     continue
-                in_fields = fields[ups[0]]
+                in_fields = fields_at(ups[0])
             try:
                 fields[nid] = op.out_fields(in_fields)
+                for port, names in (op.extra_fields or {}).items():
+                    port_fields[(nid, port)] = list(names)
             except SpecError as exc:
                 errors.extend(exc.messages)
                 fields[nid] = None
@@ -220,5 +230,6 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     if errors:
         failure = SpecError(errors)
         failure.fields = fields  # what could still be worked out; the designer uses it to offer field names while you edit
+        failure.port_fields = port_fields
         raise failure
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields)

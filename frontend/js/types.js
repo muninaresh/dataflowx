@@ -7,10 +7,11 @@
 //   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix
 //   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
 //   Remove Null Rows  passes every field through unchanged (on both outputs)
+//   Data Validation   passes every field through; the validation columns (status, error count ...) are added on the INVALID output, and on the valid one only with valid_metadata or flag mode
 //   Hash Key, Surrogate Key  pass every field through and add the new field: string or integer, as chosen
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
-import { upstreamsOf, getNode } from "./model.js";
+import { upstreamsOf, getNode, validationColumns, validOutputHasColumns } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
 export function pgToEngineType(dataType) {
@@ -56,7 +57,7 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
   const names = (fields && fields[nodeId]) || null;
   const up = (port = "in") => {
     const link = upstreamsOf(model, nodeId).find((l) => l.port === port);
-    return link ? nodeOutputTypes(model, link.from, fields, sourceCols, memo, busy) : {};
+    return link ? linkTypes(model, link, fields, sourceCols, memo, busy) : {};
   };
   const keep = (from, list) => { for (const n of list) if (from[n]) out[n] = from[n]; };
   if (node) {
@@ -74,6 +75,10 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       case "filter": case "sorter": Object.assign(out, up()); break;
       case "union": Object.assign(out, up()); break;
       case "remove_null_rows": Object.assign(out, up()); break;
+      case "data_validation":
+        Object.assign(out, up());
+        if (validOutputHasColumns(c)) for (const col of validationColumns(c)) out[col.name] = col.type;
+        break;
       case "hash_key": case "surrogate_key":
         Object.assign(out, up());
         if (c.output) out[c.output] = c.type === "string" || c.type === "integer" ? c.type : (node.type === "hash_key" ? "string" : "integer");
@@ -139,10 +144,22 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
   return out;
 }
 
+/** Types of the fields that arrive through one link {from, fromPort}: the upstream node's output types, plus the validation columns when the link leaves a Data Validation node's "invalid" output. */
+export function linkTypes(model, link, fields, sourceCols, memo = new Map(), busy = new Set()) {
+  const types = nodeOutputTypes(model, link.from, fields, sourceCols, memo, busy);
+  const from = getNode(model, link.from);
+  if (from && from.type === "data_validation" && link.fromPort === "invalid" && !validOutputHasColumns(from.config)) {
+    const out = { ...types };
+    for (const col of validationColumns(from.config)) out[col.name] = col.type;
+    return out;
+  }
+  return types;
+}
+
 /** Types of the fields arriving at an Expression node's input. */
 export function incomingTypes(model, nodeId, fields, sourceCols) {
   const link = upstreamsOf(model, nodeId).find((l) => l.port === "in");
-  return link ? nodeOutputTypes(model, link.from, fields, sourceCols) : {};
+  return link ? linkTypes(model, link, fields, sourceCols) : {};
 }
 
 /** Every PostgreSQL or MySQL table source above a node (so the designer knows which table columns to load). */

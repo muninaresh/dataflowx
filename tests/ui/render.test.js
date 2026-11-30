@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 17, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 18, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -1777,4 +1777,217 @@ test("MySQL nodes in the designer: only MySQL connections offered, database.tabl
   const fields = calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt").config.fields;
   assert.equal(fields.length, 4);
   assert.equal(calls.find((c) => c.method === "PUT").body.spec.nodes.find((n) => n.id === "tgt").type, "mysql_target");
+});
+
+// ---------------------------------------------------------------- Data Validation
+const dvRules = () => allByClass(root(), "dv-rule");
+const ruleIn = (card, role) => byAttr(card, "data-role", role);
+const dvConfig = async () => (await savedSpec()).nodes.find((n) => n.id === "dv_1").config;
+const addRule = (type) => { const sel = findAll(root(), (e) => e.tagName === "select" && e.childNodes.some((o) => o.value === "data_type") && e.childNodes.some((o) => o.value === "expression")).pop(); sel.value = type; sel.dispatch("change"); click(byAttr(root(), "data-action", "add-rule")); };
+const pickColumn = (card, name) => { const sel = findAll(card, (e) => e.tagName === "select" && e.childNodes.some((o) => o.value === name))[0]; sel.value = name; sel.dispatch("change"); };
+
+test("Data Validation form: add rules of several kinds, fill them in, and save the engine's configuration", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation"); addNode("csv_target");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  assert.ok(byAttr(root(), "data-role", "no-rules"), "a new node has no rules and says so");
+  addRule("range");
+  assert.equal(dvRules().length, 1);
+  assert.equal(dvRules()[0].attrs["data-rule"], "range_1");
+  assert.ok(findAll(dvRules()[0], (e) => e.attrs["data-role"] === "rule-hint").some((h) => /Choose the column/.test(text(h))), "an unfinished rule is flagged at once");
+  pickColumn(dvRules()[0], "BALANCE");
+  setInput(ruleIn(dvRules()[0], "rule-min"), "0"); setInput(ruleIn(dvRules()[0], "rule-max"), "100000");
+  assert.equal(findAll(dvRules()[0], (e) => e.attrs["data-role"] === "rule-hint").length, 0, "the hints go away once the rule is complete");
+  assert.match(text(find(dvRules()[0], (e) => e.classList.contains("dv-summary"))), /BALANCE >= 0 and <= 100000/);
+  setInput(ruleIn(dvRules()[0], "rule-name"), "balance_in_range");
+  assert.equal(text(ruleIn(dvRules()[0], "rule-title")), "balance_in_range");
+
+  addRule("null_check");
+  assert.equal(dvRules().length, 2);
+  pickColumn(dvRules()[1], "STATUS");
+  addRule("expression");
+  setInput(ruleIn(dvRules()[2], "rule-expression"), "BALANCE > 0 AND STATUS IS NOT NULL");
+  assert.ok(ruleIn(dvRules()[2], "rule-columns"), "the incoming columns can be inserted into the condition");
+  assert.ok(!findAll(dvRules()[2], (e) => e.tagName === "select").some((s) => s.childNodes.some((o) => o.value === "STATUS")), "a business rule has no single column to choose");
+  addRule("regex");
+  pickColumn(dvRules()[3], "STATUS");
+  setInput(ruleIn(dvRules()[3], "rule-pattern"), "[A-Z]+");
+  addRule("allowed_values");
+  pickColumn(dvRules()[4], "STATUS");
+  setInput(ruleIn(dvRules()[4], "rule-values"), "ACTIVE\nINACTIVE\n");
+
+  const cfg = await dvConfig();
+  assert.deepEqual(cfg.rules, [
+    { name: "balance_in_range", type: "range", column: "BALANCE", min: "0", max: "100000" },
+    { name: "null_check_1", type: "null_check", column: "STATUS" },
+    { name: "expression_1", type: "expression", expression: "BALANCE > 0 AND STATUS IS NOT NULL" },
+    { name: "regex_1", type: "regex", column: "STATUS", pattern: "[A-Z]+" },
+    { name: "allowed_values_1", type: "allowed_values", column: "STATUS", values: ["ACTIVE", "INACTIVE"] },
+  ]);
+  assert.equal(cfg.config_version, 1);
+  assert.equal(cfg.invalid_rows, "route");
+});
+
+test("Data Validation rules: disable, make optional, move, duplicate, delete and change the type", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  addRule("null_check"); addRule("data_type"); addRule("length");
+  assert.deepEqual(dvRules().map((r) => r.attrs["data-rule"]), ["null_check_1", "data_type_1", "length_1"]);
+  click(find(dvRules()[0], (e) => e.attrs["data-action"] === "rule-down"));
+  assert.deepEqual(dvRules().map((r) => r.attrs["data-rule"]), ["data_type_1", "null_check_1", "length_1"]);
+  click(find(dvRules()[0], (e) => e.attrs["data-action"] === "rule-up"));                      // the first rule cannot go up
+  assert.equal(dvRules()[0].attrs["data-rule"], "data_type_1");
+  click(find(dvRules()[1], (e) => e.attrs["data-action"] === "rule-copy"));
+  assert.deepEqual(dvRules().map((r) => r.attrs["data-rule"]), ["data_type_1", "null_check_1", "null_check_2", "length_1"], "a copy gets a new name");
+  click(find(dvRules()[2], (e) => e.attrs["data-action"] === "rule-delete"));
+  assert.equal(dvRules().length, 3);
+  const off = find(dvRules()[0], (e) => e.attrs["data-role"] === "rule-enabled");
+  off.checked = false; off.dispatch("change");
+  assert.ok(dvRules()[0].classList.contains("off"));
+  assert.match(text(dvRules()[0]), /disabled/);
+  const mandatory = findAll(dvRules()[1], (e) => e.tagName === "input" && e.attrs.type === "checkbox" && e.checked === true && !e.attrs["data-role"])[0];
+  mandatory.checked = false; mandatory.dispatch("change");
+  assert.match(text(dvRules()[1]), /optional/);
+  const typeSel = findAll(dvRules()[1], (e) => e.tagName === "select" && e.childNodes.some((o) => o.value === "regex"))[0];
+  typeSel.value = "format"; typeSel.dispatch("change");
+  assert.match(text(dvRules()[1]), /Format and pattern/);
+  const cfg = await dvConfig();
+  assert.deepEqual(cfg.rules.map((r) => [r.name, r.type, r.enabled, r.mandatory]), [["data_type_1", "data_type", false, undefined], ["null_check_1", "format", undefined, false], ["length_1", "length", undefined, undefined]]);
+});
+
+test("Data Validation: how invalid records are identified, combinations of rules, and what happens to them", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation"); addNode("csv_target");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  addRule("null_check"); addRule("null_check");
+  choose("combination");
+  assert.ok(byAttr(root(), "data-action", "add-group"), "combinations can be built");
+  click(byAttr(root(), "data-action", "add-group"));
+  const group = byAttr(root(), "data-role", "dv-group");
+  assert.deepEqual(findAll(group, (e) => e.attrs["data-rule-chip"]).map((c) => c.attrs["data-rule-chip"]), ["null_check_1", "null_check_2"]);
+  click(findAll(group, (e) => e.attrs["data-rule-chip"] === "null_check_1")[0]);
+  click(findAll(byAttr(root(), "data-role", "dv-group"), (e) => e.attrs["data-rule-chip"] === "null_check_2")[0]);
+  assert.ok(byAttr(root(), "data-role", "route-unlinked"), "route without a link on the invalid output is flagged");
+  choose("discard");
+  assert.equal(byAttr(root(), "data-role", "route-unlinked"), undefined);
+  choose("reject");
+  const cfg = await dvConfig();
+  assert.equal(cfg.invalid_when, "combination");
+  assert.deepEqual(cfg.invalid_groups, [["null_check_1", "null_check_2"]]);
+  assert.equal(cfg.invalid_rows, "reject");
+  choose("any");
+  assert.equal((await dvConfig()).invalid_groups, undefined, "groups are dropped when they no longer apply");
+});
+
+test("Data Validation: renaming a rule updates the combinations that use it, deleting removes it", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  addRule("null_check"); addRule("null_check");
+  choose("combination");
+  click(byAttr(root(), "data-action", "add-group"));
+  for (const n of ["null_check_1", "null_check_2"]) click(findAll(byAttr(root(), "data-role", "dv-group"), (e) => e.attrs["data-rule-chip"] === n)[0]);
+  setInput(ruleIn(dvRules()[0], "rule-name"), "name_given");
+  assert.deepEqual((await dvConfig()).invalid_groups, [["name_given", "null_check_2"]]);
+  click(find(dvRules()[1], (e) => e.attrs["data-action"] === "rule-delete"));
+  assert.deepEqual((await dvConfig()).invalid_groups, [["name_given"]]);
+});
+
+test("Data Validation: linking the invalid output switches the node to route mode, and the link is saved as node.invalid", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation"); addNode("csv_target");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  choose("discard");
+  dragLink("dv_1", "invalid", "tgt_1");
+  const spec = await savedSpec();
+  assert.equal(spec.nodes.find((n) => n.id === "dv_1").config.invalid_rows, "route");
+  assert.ok(spec.edges.some((e) => e.from === "dv_1.invalid" && e.to === "tgt_1.in"));
+  assert.ok(findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "dv_1").map((p) => p.attrs["data-out-port"]).join() === "out,invalid");
+  assert.ok(allByClass(root(), "port-rejected").some((p) => p.attrs["data-out-port"] === "invalid"), "the invalid dot is drawn like the rejected one");
+});
+
+test("Data Validation: the invalid branch sees the validation columns, the valid branch does not", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation"); addNode("remove_null_rows"); addNode("filter");
+  dragLink("flt_active", "out", "dv_1");
+  const base = ["CUSTOMER_ID", "STATUS", "BALANCE"];
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: { ...ANALYZED, dv_1: base, rmnull_1: base.concat("VALIDATION_STATUS"), flt_1: base },
+    port_fields: { "dv_1.invalid": base.concat("VALIDATION_STATUS", "VALIDATION_ERROR_COUNT") } };
+  dragLink("dv_1", "invalid", "rmnull_1");
+  dragLink("dv_1", "out", "flt_1");
+  const before = analyzeCalls().length;
+  await waitFor(() => analyzeCalls().length > before && analyzeCalls().pop().body.spec.edges.some((e) => e.from === "dv_1.out"), "analysis after the links");
+  await flush();
+  reselect("rmnull_1");
+  const cols = () => findAll(root(), (e) => e.classList.contains("chip") && e.attrs["data-col"] && e.tagName === "button").map((c) => c.attrs["data-col"]);
+  assert.deepEqual(cols(), ["CUSTOMER_ID", "STATUS", "BALANCE", "VALIDATION_STATUS", "VALIDATION_ERROR_COUNT"], "a node after the invalid output can use the validation columns");
+  reselect("flt_1");
+  assert.ok(!text(root()).includes("VALIDATION_ERROR_COUNT"), "a node after the valid output cannot");
+});
+
+test("Data Validation: validation columns can be chosen and renamed, and values stay hidden unless asked for", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  const rows = () => allByClass(root(), "row").filter((r) => r.attrs["data-role"] === "meta-row");
+  assert.deepEqual(rows().filter((r) => find(r, (e) => e.attrs["data-role"] === "meta-check").checked).map((r) => r.attrs["data-key"]), ["status", "error_count", "failed_rules", "failed_columns", "messages"]);
+  const row = (key) => rows().find((r) => r.attrs["data-key"] === key);
+  const tick = (key, on) => { const b = find(row(key), (e) => e.attrs["data-role"] === "meta-check"); b.checked = on; b.dispatch("change"); };
+  tick("details", true); tick("failed_columns", false);
+  setInput(find(row("status"), (e) => e.attrs["data-role"] === "meta-name"), "DQ_STATUS");
+  let cfg = await dvConfig();
+  assert.deepEqual(cfg.metadata, { status: "DQ_STATUS", error_count: "VALIDATION_ERROR_COUNT", failed_rules: "VALIDATION_FAILED_RULES", messages: "VALIDATION_MESSAGES", details: "VALIDATION_DETAILS" });
+  assert.equal(cfg.actual_value, "none");
+  choose("masked");
+  tick("actual_values", true);
+  cfg = await dvConfig();
+  assert.equal(cfg.actual_value, "masked");
+  assert.equal(cfg.metadata.actual_values, "VALIDATION_ACTUAL_VALUES");
+  choose("none");
+  cfg = await dvConfig();
+  assert.equal(cfg.metadata.actual_values, undefined, "the actual-values column goes when values are hidden again");
+  for (const key of ["status", "error_count", "failed_rules", "messages", "details"]) tick(key, false);
+  assert.deepEqual((await dvConfig()).metadata, {}, "all columns off is saved explicitly");
+});
+
+test("Data Validation: the engine's message for a rule is shown under that rule, and the run statistics are shown", async () => {
+  await openDesigner(); await analyzed();
+  addNode("data_validation");
+  dragLink("flt_active", "out", "dv_1");
+  reselect("dv_1");
+  addRule("regex");
+  pickColumn(dvRules()[0], "STATUS");
+  setInput(ruleIn(dvRules()[0], "rule-pattern"), "(a+)+");
+  overrides["POST /mappings/m1/analyze"] = { valid: false, fields: ANALYZED, errors: ["[dv_1] rule 'regex_1': a repeated group contains another variable repeat, which can take forever on some text", "[dv_1] rule 'other': not this one"] };
+  const before = analyzeCalls().length;
+  setInput(ruleIn(dvRules()[0], "rule-pattern"), "(a+)+$");
+  await waitFor(() => analyzeCalls().length > before, "analysis after the edit"); await flush();
+  reselect("dv_1");
+  const shown = findAll(dvRules()[0], (e) => e.attrs["data-role"] === "rule-engine").map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /take forever/);
+  assert.ok(dvRules()[0].classList.contains("bad"));
+  overrides["POST /mappings/m1/run"] = { execution_id: "e8", status: "succeeded", revision: 2, version: null, result: { status: "succeeded", duration_ms: 5, balanced: true, rejected_total: 0, node_order: ["src_customers", "flt_active", "dv_1"],
+    nodes: { dv_1: { type: "data_validation", rows_in: 8, rows_out: 6, rejected: 0, filtered: 0, written: 0, balanced: true,
+      details: { rows_checked: 8, rows_valid: 6, rows_invalid: 2, rows_to_invalid_output: 2, failed_rule_total: 5, "rule_failed:regex_1": 2 } } }, targets: {}, rejects_sample: [] } };
+  await act("run-draft");
+  assert.match(text(root()), /Invalid records/);
+  assert.match(text(root()), /Records failing rule regex_1/);
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "dv_1")), /1 rule · routed/);
+});
+
+test("Data Validation: the sample template loads as a valid mapping with two outputs", async () => {
+  const { TEMPLATES } = await import("../../frontend/js/templates.js");
+  const spec = TEMPLATES.validation_sample.spec;
+  assert.equal(spec.nodes.find((n) => n.type === "data_validation").config.rules.length, 8);
+  assert.deepEqual(spec.edges.filter((e) => e.from.startsWith("dv_customers")).map((e) => e.from), ["dv_customers.out", "dv_customers.invalid"]);
+  const M = await import("../../frontend/js/model.js");
+  assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec);
 });

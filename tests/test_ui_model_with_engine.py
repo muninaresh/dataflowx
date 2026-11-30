@@ -50,6 +50,29 @@ console.log(JSON.stringify(M.toSpec(m)));
 """
 
 
+BUILD_VALIDATION = r"""
+import * as M from './frontend/js/model.js';
+const m = { base: { spec_version: '1.0' }, nodes: [], edges: [] };
+const s = M.addNode(m, 'csv_source'), v = M.addNode(m, 'data_validation'), ok = M.addNode(m, 'csv_target'), bad = M.addNode(m, 'csv_target');
+s.config = { path: 'customers.csv', schema: { CUSTOMER_ID: 'integer' } };
+v.config = { ...v.config, rules: [
+  { name: 'id_int', type: 'data_type', column: 'CUSTOMER_ID', expected: 'integer', check: 'convertible', enabled: true, mandatory: true, junk: 'dropped' },
+  { name: 'name_req', type: 'null_check', column: 'CUSTOMER_NAME', expect: 'present', missing: ['null', 'empty', 'blank'] },
+  { name: 'bal_dec', type: 'data_type', column: 'BALANCE', expected: 'decimal' },
+  { name: 'bal_prec', type: 'numeric_precision', column: 'BALANCE', precision: '10', scale: '2' },
+  { name: 'bal_min', type: 'range', column: 'BALANCE', min: '0', max: '', mandatory: false },
+  { name: 'signup', type: 'data_type', column: 'SIGNUP_DATE', expected: 'date' },
+  { name: 'status', type: 'allowed_values', column: 'STATUS', values: ['ACTIVE', 'INACTIVE', ''] },
+  { name: 'biz', type: 'expression', column: '', expression: 'CUSTOMER_ID > 0 AND STATUS IS NOT NULL' },
+  { name: '', type: '' },
+] };
+ok.config = { path: 'out/v_ok.csv', strategy: 'truncate_load', confirm_truncate: true };
+bad.config = { path: 'out/v_bad.csv', strategy: 'truncate_load', confirm_truncate: true };
+for (const [a, b, port, from] of [[s, v], [v, ok], [v, bad, undefined, 'invalid']]) { const r = M.connect(m, a.id, b.id, port, from); if (!r.ok) throw new Error(r.reason); }
+console.log(JSON.stringify(M.toSpec(m)));
+"""
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class CanvasModelWithEngine(unittest.TestCase):
     def test_spec_built_on_the_canvas_runs_in_the_engine(self):
@@ -105,6 +128,26 @@ class CanvasModelWithEngine(unittest.TestCase):
         self.assertTrue(bad[1].startswith("6,farhan ali"))
         self.assertTrue(good[0].endswith(",ROW_KEY,SK") and good[1].endswith(",500") and good[2].endswith(",510"))
         self.assertEqual(res["nodes"]["rmnull_1"]["details"]["rows_routed"], 1)
+        self.assertTrue(res["balanced"], res["nodes"])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_data_validation_node_built_on_the_canvas_runs_in_the_engine(self):
+        from engine.runner import run_spec
+        out = subprocess.run(["node", "--input-type=module", "-e", BUILD_VALIDATION], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        spec = json.loads(out)
+        self.assertIn({"from": "dv_1.invalid", "to": "tgt_2.in"}, spec["edges"])
+        cfg = {n["id"]: n["config"] for n in spec["nodes"]}["dv_1"]
+        self.assertEqual(len(cfg["rules"]), 8)                                              # the blank rule is dropped
+        self.assertEqual(cfg["rules"][3], {"name": "bal_prec", "type": "numeric_precision", "column": "BALANCE", "precision": 10, "scale": 2})
+        self.assertNotIn("junk", cfg["rules"][0])
+        tmp = Path(tempfile.mkdtemp())
+        shutil.copy(ROOT / "samples" / "customers.csv", tmp / "customers.csv")
+        res = run_spec(spec, None, str(tmp))
+        self.assertEqual(res["status"], "succeeded", res)
+        good = (tmp / "out" / "v_ok.csv").read_text().splitlines()
+        bad = (tmp / "out" / "v_bad.csv").read_text().splitlines()
+        self.assertEqual((len(good) - 1, len(bad) - 1), (6, 2))                              # customers 4 (BALANCE abc) and 8 (not-a-date)
+        self.assertTrue(bad[0].endswith("VALIDATION_STATUS,VALIDATION_ERROR_COUNT,VALIDATION_FAILED_RULES,VALIDATION_FAILED_COLUMNS,VALIDATION_MESSAGES"))
         self.assertTrue(res["balanced"], res["nodes"])
         shutil.rmtree(tmp, ignore_errors=True)
 
