@@ -194,3 +194,19 @@ details { margin-top: 6px; } summary { cursor: pointer; font-weight: 600; font-s
 .exrefs { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .portcard.justmoved { animation: dfx-moved 1.4s ease-out; }
 @keyframes dfx-moved { from { box-shadow: 0 0 0 3px #bcd0f0; background: #f2f6fd; } to { box-shadow: none; background: #fff; } }
+
+/* Data Validation rule editor */
+.dv-rules { display: flex; flex-direction: column; gap: 6px; }
+.dv-rule { border: 1px solid var(--border, #d0d7de); border-radius: 6px; background: var(--panel, #fff); }
+.dv-rule.off { opacity: .6; }
+.dv-rule.bad { border-color: #c0572b; }
+.dv-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; flex-wrap: wrap; }
+.dv-head .dv-name { font-weight: 600; flex: 1 1 140px; min-width: 100px; }
+.dv-head .dv-cat, .dv-head .dv-tag { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #e8eef6; color: #35557c; }
+.dv-head .dv-tag.opt { background: #f3ead9; color: #8a6420; }
+.dv-head .dv-tag.off { background: #eee; color: #666; }
+.dv-summary { font-size: 12px; color: var(--muted, #666); flex-basis: 100%; }
+.dv-body { padding: 4px 10px 10px; border-top: 1px solid var(--border, #e3e8ee); }
+.dv-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.dv-cols .row { align-items: center; }
+.dv-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; padding: 4px; border: 1px dashed var(--border, #ccd); border-radius: 6px; }

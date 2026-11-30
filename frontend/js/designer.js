@@ -73,7 +73,7 @@ export async function designerPage(root, routeParams) {
     for (const e of st.model.edges) {
       const fromPort = M.fromPortOf(e);
       const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to && st.sel.port === e.toPort && (st.sel.fromPort || "out") === fromPort;
-      const path = s("path", { class: `edge${sel ? " selected" : ""}${fromPort === "rejected" ? " rejected" : ""}` });
+      const path = s("path", { class: `edge${sel ? " selected" : ""}${fromPort !== "out" ? " rejected" : ""}` });
       const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to, "data-port": e.toPort, "data-from-port": fromPort });
       gEdges.appendChild(path); gEdges.appendChild(hit);
       edgeEls.push({ from: e.from, to: e.to, toPort: e.toPort, fromPort, path, hit });
@@ -101,7 +101,7 @@ export async function designerPage(root, routeParams) {
       const outs = M.outPortsOf(n.type);
       outs.forEach((p) => {
         const py = outY(n, p) - n.y;
-        g.appendChild(s("circle", { class: `port port-out${p === "rejected" ? " port-rejected" : ""}`, cx: W, cy: py, r: 7, "data-node": n.id, "data-out-port": p }));
+        g.appendChild(s("circle", { class: `port port-out${p !== "out" ? " port-rejected" : ""}`, cx: W, cy: py, r: 7, "data-node": n.id, "data-out-port": p }));
         if (outs.length > 1) g.appendChild(s("text", { class: "plabel", x: W + 11, y: py - 8, "text-anchor": "start" }, p));
       });
       gNodes.appendChild(g);
@@ -165,6 +165,11 @@ export async function designerPage(root, routeParams) {
             toast("Remove Null Rows now routes the removed rows to this link", "info");
             renderPanel();
           }
+          if (d.fromPort === "invalid" && from && from.type === "data_validation" && from.config.invalid_rows !== "route") {
+            from.config.invalid_rows = "route";     // same rule: a linked invalid output only makes sense when invalid records are routed
+            toast("Data Validation now routes the invalid records to this link", "info");
+            renderPanel();
+          }
           touch();
         } else toast(r.reason, "error");
       }
@@ -213,6 +218,9 @@ export async function designerPage(root, routeParams) {
     else {
       M.removeEdge(st.model, sel.from, sel.to, sel.port, sel.fromPort || "out");
       const from = M.getNode(st.model, sel.from);
+      if ((sel.fromPort || "out") === "invalid" && from && from.type === "data_validation" && from.config.invalid_rows === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === "invalid")) {
+        toast("The invalid output is no longer linked: set “Invalid records” to Discard, Reject or Flag, or link it again.", "info");
+      }
       if ((sel.fromPort || "out") === "rejected" && from && from.type === "remove_null_rows" && from.config.rejected_rows === "route" && !st.model.edges.some((e) => e.from === from.id && M.fromPortOf(e) === "rejected")) {
         toast("The rejected output is no longer linked: set “Removed rows” to Discard or Count as rejected, or link it again.", "info");
       }
@@ -237,13 +245,15 @@ export async function designerPage(root, routeParams) {
     try {
       const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(st.model) });
       if (disposed || seq !== analyzeSeq) return;
-      st.live = { fields: r.fields || {}, errors: r.errors || [] };
+      st.live = { fields: r.fields || {}, portFields: r.port_fields || {}, errors: r.errors || [] };
       st.hooks.forEach((fn) => fn());
     } catch { /* keep the last known fields; Validate reports real problems */ }
   }
   const fieldsAt = (nodeId, port) => {
     const link = M.upstreamsOf(st.model, nodeId).find((l) => l.port === port);
-    return link ? st.live.fields[link.from] || [] : [];
+    if (!link) return [];
+    const side = link.fromPort && link.fromPort !== "out" ? (st.live.portFields || {})[`${link.from}.${link.fromPort}`] : null;   // an output port can have its own columns (Data Validation's invalid output)
+    return side || st.live.fields[link.from] || [];
   };
   // Datatypes of PostgreSQL table sources, loaded once per table, so Expression ports can show the original incoming datatype.
   async function loadSourceColumns(node) {
@@ -408,7 +418,7 @@ export async function designerPage(root, routeParams) {
   async function validate() {
     await ensureSaved();
     st.validation = await post(`/mappings/${mappingId}/validate`);
-    if (st.validation.fields && Object.keys(st.validation.fields).length) st.live = { fields: st.validation.fields, errors: st.validation.errors || [] };
+    if (st.validation.fields && Object.keys(st.validation.fields).length) st.live = { fields: st.validation.fields, portFields: st.validation.port_fields || {}, errors: st.validation.errors || [] };
     st.tab = "results"; renderCanvas(); renderPanel();
     toast(st.validation.valid ? "The mapping is valid" : `${st.validation.errors.length} problem(s) found`, st.validation.valid ? "ok" : "error");
   }

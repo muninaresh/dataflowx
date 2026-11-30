@@ -1,0 +1,141 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_customer_validation",
+  "settings": {
+    "error_policy": "reject"
+  },
+  "nodes": [
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv"
+      }
+    },
+    {
+      "id": "dv_customers",
+      "type": "data_validation",
+      "config": {
+        "config_version": 1,
+        "rules": [
+          {
+            "name": "customer_id_is_integer",
+            "type": "data_type",
+            "column": "CUSTOMER_ID",
+            "expected": "integer",
+            "message": "CUSTOMER_ID must be a whole number"
+          },
+          {
+            "name": "name_required",
+            "type": "null_check",
+            "column": "CUSTOMER_NAME"
+          },
+          {
+            "name": "status_allowed",
+            "type": "allowed_values",
+            "column": "STATUS",
+            "values": [
+              "ACTIVE",
+              "INACTIVE"
+            ]
+          },
+          {
+            "name": "balance_is_number",
+            "type": "data_type",
+            "column": "BALANCE",
+            "expected": "decimal"
+          },
+          {
+            "name": "balance_precision",
+            "type": "numeric_precision",
+            "column": "BALANCE",
+            "precision": 10,
+            "scale": 2
+          },
+          {
+            "name": "balance_not_negative",
+            "type": "comparison",
+            "column": "BALANCE",
+            "operator": ">=",
+            "value": 0,
+            "mandatory": false,
+            "description": "Only a warning: negative balances are reviewed, not rejected"
+          },
+          {
+            "name": "signup_is_date",
+            "type": "data_type",
+            "column": "SIGNUP_DATE",
+            "expected": "date"
+          },
+          {
+            "name": "signup_not_before_2020",
+            "type": "range",
+            "column": "SIGNUP_DATE",
+            "value_type": "date",
+            "min": "2020-01-01"
+          }
+        ],
+        "invalid_rows": "route",
+        "invalid_when": "any_mandatory",
+        "actual_value": "none",
+        "metadata": {
+          "status": "VALIDATION_STATUS",
+          "error_count": "VALIDATION_ERROR_COUNT",
+          "failed_rules": "VALIDATION_FAILED_RULES",
+          "failed_columns": "VALIDATION_FAILED_COLUMNS",
+          "messages": "VALIDATION_MESSAGES"
+        }
+      }
+    },
+    {
+      "id": "tgt_valid",
+      "type": "csv_target",
+      "config": {
+        "path": "out/customers_valid.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "tgt_invalid",
+      "type": "csv_target",
+      "config": {
+        "path": "out/customers_invalid.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_customers.out",
+      "to": "dv_customers.in"
+    },
+    {
+      "from": "dv_customers.out",
+      "to": "tgt_valid.in"
+    },
+    {
+      "from": "dv_customers.invalid",
+      "to": "tgt_invalid.in"
+    }
+  ],
+  "layout": {
+    "src_customers": {
+      "x": 60,
+      "y": 60
+    },
+    "dv_customers": {
+      "x": 285,
+      "y": 60
+    },
+    "tgt_valid": {
+      "x": 510,
+      "y": 20
+    },
+    "tgt_invalid": {
+      "x": 510,
+      "y": 130
+    }
+  }
+}

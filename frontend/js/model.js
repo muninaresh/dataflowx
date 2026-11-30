@@ -5,6 +5,69 @@ export const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const COLUMN_TYPES = ["string", "integer", "decimal", "float", "boolean", "date", "timestamp"];
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+// ---- Data Validation (mirrors engine/ops_quality.py and engine/validation_rules.py)
+/** The validation columns an invalid record carries, in the fixed order the engine uses: key, label, default field name, datatype. */
+export const VALIDATION_COLUMNS = [
+  { key: "status", label: "Validation status (VALID / WARNING / INVALID)", name: "VALIDATION_STATUS", type: "string" },
+  { key: "error_count", label: "Number of failed rules", name: "VALIDATION_ERROR_COUNT", type: "integer" },
+  { key: "failed_rules", label: "Failed rule names", name: "VALIDATION_FAILED_RULES", type: "string" },
+  { key: "failed_columns", label: "Failed column names", name: "VALIDATION_FAILED_COLUMNS", type: "string" },
+  { key: "expected", label: "Expected condition or format", name: "VALIDATION_EXPECTED", type: "string" },
+  { key: "actual_values", label: "Actual values (needs “Show values”)", name: "VALIDATION_ACTUAL_VALUES", type: "string" },
+  { key: "messages", label: "Error messages", name: "VALIDATION_MESSAGES", type: "string" },
+  { key: "details", label: "All details as JSON", name: "VALIDATION_DETAILS", type: "string" },
+];
+export const DEFAULT_VALIDATION_COLUMNS = { status: "VALIDATION_STATUS", error_count: "VALIDATION_ERROR_COUNT", failed_rules: "VALIDATION_FAILED_RULES", failed_columns: "VALIDATION_FAILED_COLUMNS", messages: "VALIDATION_MESSAGES" };
+/** The validation columns a Data Validation config adds: [{key, name, type}] in the engine's fixed order. */
+export const validationColumns = (config) => {
+  const meta = (config && config.metadata) || {};
+  return VALIDATION_COLUMNS.filter((c) => typeof meta[c.key] === "string" && meta[c.key].trim()).map((c) => ({ key: c.key, name: meta[c.key].trim(), type: c.type }));
+};
+/** True when the VALID output carries the validation columns too (flag mode, or valid_metadata). */
+export const validOutputHasColumns = (config) => !!config && (config.invalid_rows === "flag" || config.valid_metadata === true);
+export const RULE_TYPES = [
+  { type: "data_type", label: "Data type", category: "Data type" },
+  { type: "null_check", label: "Null / empty / blank", category: "Null and empty" },
+  { type: "range", label: "Range (min and max)", category: "Range and numeric" },
+  { type: "comparison", label: "Comparison (> >= < <= = <>)", category: "Range and numeric" },
+  { type: "numeric_precision", label: "Precision and scale", category: "Range and numeric" },
+  { type: "length", label: "Text length", category: "Format and pattern" },
+  { type: "format", label: "Standard format (email, phone, postal code ...)", category: "Format and pattern" },
+  { type: "regex", label: "Regular expression", category: "Format and pattern" },
+  { type: "allowed_values", label: "List of allowed values", category: "Format and pattern" },
+  { type: "expression", label: "Business rule (expression)", category: "Business rule" },
+];
+const RULE_KEYS = {
+  data_type: ["expected", "check", "format", "on_null"], null_check: ["expect", "missing"], range: ["min", "max", "min_inclusive", "max_inclusive", "value_type", "date_format", "on_null"],
+  comparison: ["operator", "value", "value_type", "date_format", "on_null"], numeric_precision: ["precision", "scale", "ignore_trailing_zeros", "on_null"],
+  length: ["min_length", "max_length", "trim", "on_null"], format: ["format", "country", "date_format", "on_null"], regex: ["pattern", "case_sensitive", "match", "negate", "on_null"],
+  allowed_values: ["values", "case_sensitive", "negate", "on_null"], expression: ["expression", "on_null"],
+};
+const RULE_DEFAULTS = { check: "convertible", min_inclusive: true, max_inclusive: true, value_type: "number", ignore_trailing_zeros: true, trim: false, country: "any", case_sensitive: true, match: "full", negate: false, expect: "present" };
+const INTEGER_KEYS = ["precision", "scale", "min_length", "max_length"];
+/** One rule as the engine receives it: only the settings of its type, empty ones and the engine's own defaults left out. */
+export function cleanRule(rule) {
+  const r = { name: String(rule.name || "").trim(), type: rule.type };
+  if (rule.description && String(rule.description).trim()) r.description = String(rule.description).trim();
+  if (rule.enabled === false) r.enabled = false;
+  if (rule.mandatory === false) r.mandatory = false;
+  if (rule.sensitive === true) r.sensitive = true;
+  if (rule.message && String(rule.message).trim()) r.message = String(rule.message);
+  if (rule.type !== "expression" || (rule.column && String(rule.column).trim())) r.column = rule.column || "";
+  for (const k of RULE_KEYS[rule.type] || []) {
+    let v = rule[k];
+    if (v === undefined || v === null || v === "") continue;
+    if (INTEGER_KEYS.includes(k) && typeof v === "string" && v.trim() !== "" && !Number.isNaN(Number(v))) v = Number(v);
+    if (k === "on_null" && v === (rule.type === "expression" ? "fail" : "pass")) continue;
+    if (k === "missing" && Array.isArray(v) && v.length === 3) continue;
+    if (k === "values" && Array.isArray(v)) v = v.filter((x) => x !== "" && x !== null && x !== undefined);
+    if (Array.isArray(v) && !v.length) continue;
+    if (k in RULE_DEFAULTS && v === RULE_DEFAULTS[k]) continue;
+    r[k] = v;
+  }
+  return r;
+}
+
 const P1 = [{ name: "in", max: 1 }];
 export const NODE_TYPES = {
   csv_source: { label: "CSV file", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
@@ -29,6 +92,8 @@ export const NODE_TYPES = {
     defaults: () => ({ output: "SURROGATE_KEY", type: "integer", start: 1, step: 1 }) },
   remove_null_rows: { label: "Remove Null Rows", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "rejected"], color: "#3a6ea5", prefix: "rmnull",
     defaults: () => ({ columns: [], remove_when: "any", rejected_rows: "discard" }) },
+  data_validation: { label: "Data Validation", group: "Transformations", inPorts: P1, outputs: 2, outPorts: ["out", "invalid"], color: "#3a6ea5", prefix: "dv",
+    defaults: () => ({ config_version: 1, rules: [], invalid_rows: "route", invalid_when: "any_mandatory", metadata: { ...DEFAULT_VALIDATION_COLUMNS }, actual_value: "none" }) },
   pivot: { label: "Pivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "pivot",
     defaults: () => ({ group_by: [], pivot_key: "", value: "", function: "sum", pivot_values: [], unexpected: "reject", missing: "null" }) },
   unpivot: { label: "Unpivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "unpiv",
@@ -105,6 +170,16 @@ export function cleanConfig(type, config) {
       for (const key of ["length", "start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
     }
   }
+  if (type === "data_validation") {
+    c.rules = (Array.isArray(c.rules) ? c.rules : []).filter((r) => r && (r.name || r.type)).map(cleanRule);
+    const meta = {};
+    for (const col of validationColumns(c)) meta[col.key] = col.name;
+    c.metadata = meta;                                   // an empty object is kept: it means "no validation columns"
+    if (c.invalid_when !== "combination") delete c.invalid_groups;
+    else c.invalid_groups = (Array.isArray(c.invalid_groups) ? c.invalid_groups : []).map((g) => (Array.isArray(g) ? g.filter(Boolean) : [])).filter((g) => g.length);
+    if (c.valid_metadata !== true || c.invalid_rows === "flag") delete c.valid_metadata;
+    if (c.actual_value === "none") c.actual_value = "none";
+  }
   if (type === "pivot") {
     if (Array.isArray(c.pivot_values)) c.pivot_values = c.pivot_values.filter((v) => v && (v.value === null || (v.value !== undefined && String(v.value).trim() !== ""))).map((v) => dropNullless(v));
     if (c.function === "count_all") delete c.value;
@@ -128,6 +203,7 @@ export function cleanConfig(type, config) {
   }
   if (Array.isArray(c.aggregates)) c.aggregates = c.aggregates.filter((a) => a && (a.name || a.field)).map((a) => dropEmpty(a.function === "count_all" ? { name: a.name, function: a.function } : a));
   const cleaned = dropEmpty(c);
+  if (type === "data_validation") { cleaned.metadata = c.metadata; if (!cleaned.rules) cleaned.rules = []; }
   if (Array.isArray(config && config.ports) && !cleaned.ports) cleaned.ports = [];   // an empty port list is still the port style
   return cleaned;
 }
@@ -186,7 +262,7 @@ export function toSpec(model) {
 export const getNode = (model, id) => model.nodes.find((n) => n.id === id);
 export const upstreamOf = (model, id) => (model.edges.find((e) => e.to === id) || {}).from || null;
 /** [{port, from}] for every link arriving at the node. */
-export const upstreamsOf = (model, id) => model.edges.filter((e) => e.to === id).map((e) => ({ port: e.toPort, from: e.from }));
+export const upstreamsOf = (model, id) => model.edges.filter((e) => e.to === id).map((e) => ({ port: e.toPort, from: e.from, fromPort: fromPortOf(e) }));
 export const downstreamOf = (model, id) => model.edges.filter((e) => e.from === id).map((e) => e.to);
 
 export function newId(model, type) {
@@ -322,6 +398,12 @@ export function summary(node) {
       if (!n) return "choose fields to check";
       const route = c.rejected_rows === "route" ? " · routed" : c.rejected_rows === "reject" ? " · rejected" : "";
       return `${c.remove_when === "all" ? "all" : "any"} of ${n} null${route}`;
+    }
+    case "data_validation": {
+      const rules = (c.rules || []).filter((r) => r && r.enabled !== false), n = rules.length;
+      if (!n) return "add validation rules";
+      const how = { route: " · routed", discard: " · discarded", reject: " · rejected", flag: " · flagged" }[c.invalid_rows || "route"];
+      return cut(`${n} rule${n === 1 ? "" : "s"}${how}`);
     }
     case "pivot": {
       const n = (c.pivot_values || []).filter((v) => v && (v.value === null || String(v.value ?? "").trim() !== "")).length;

@@ -4,6 +4,7 @@
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
 import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget } from "./model.js";
+import { validationBody } from "./validation_form.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
 export function field(label, input, help) {
@@ -42,7 +43,7 @@ export function rowsEditor({ rows, columns, onChange, addLabel = "Add", blank })
 const typeOptions = (withBlank) => (withBlank ? [["", "(any)"]] : []).concat(COLUMN_TYPES.map((t) => [t, t]));
 
 /** A field chooser: a drop-down of the fields that arrive at `port` once they are known, otherwise a text box. */
-function fieldPicker(ctx, port, value, onChange, placeholder = "choose a field") {
+export function fieldPicker(ctx, port, value, onChange, placeholder = "choose a field") {
   const wrap = h("span", { class: "picker" });
   const build = () => {
     const fields = ctx.fields(port);
@@ -59,8 +60,8 @@ function fieldPicker(ctx, port, value, onChange, placeholder = "choose a field")
 
 // ---- click-to-insert for expression boxes
 let lastBox = null;
-function trackFocus(el) { el.addEventListener("focus", () => { lastBox = el; }); return el; }
-function insertText(text, cursorBack = 0) {
+export function trackFocus(el) { el.addEventListener("focus", () => { lastBox = el; }); return el; }
+export function insertText(text, cursorBack = 0) {
   const el = lastBox;
   if (!el) return false;
   const start = el.selectionStart ?? el.value.length, end = el.selectionEnd ?? start;
@@ -73,7 +74,7 @@ function insertText(text, cursorBack = 0) {
 }
 
 /** The grouped function list (click inserts NAME() where you were typing) and the operator reference: the Filter and older Expression helpers. */
-function functionPanel(ctx) {
+export function functionPanel(ctx) {
   const total = ((ctx.functions || {}).functions || []).length;
   return [h("details", {}, h("summary", {}, `Functions (${total})`), ...functionBrowser(ctx, insertText)), operatorsBlock(ctx)];
 }
@@ -285,12 +286,15 @@ function mappingGrid(ctx, node) {
 /** Friendly names for the statistics an operator reports (run results and the node form). */
 const STAT_LABELS = {
   rows_checked: "Rows checked", rows_kept: "Rows kept", rows_removed: "Rows removed (NULL found)", rows_routed: "Rows sent to the rejected output",
+  rows_valid: "Valid records", rows_warning: "Valid records with warnings", rows_invalid: "Invalid records", rows_to_invalid_output: "Records sent to the invalid output", failed_rule_total: "Rule failures in total",
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
 export function statLabel(key) {
   if (STAT_LABELS[key]) return STAT_LABELS[key];
   const m = /^nulls_in_(.+)$/.exec(key);
   if (m) return `NULL values in ${m[1]}`;
+  const rf = /^rule_failed:(.+)$/.exec(key);
+  if (rf) return `Records failing rule ${rf[1]}`;
   const t = key.replace(/_/g, " ");
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
@@ -331,7 +335,7 @@ function columnPicker(ctx, list, onChange, { ordered = false } = {}) {
 const numberText = (value, onValue, attrs = {}) => textInput(value ?? "", (v) => onValue(v.trim() === "" ? undefined : Number(v)), { inputmode: "numeric", ...attrs });
 
 /** What the last run reported for this node (rows checked, removed, per column NULL counts ...). */
-function lastRunStats(ctx, node) {
+export function lastRunStats(ctx, node) {
   const st = ctx.lastStats ? ctx.lastStats(node) : null;
   if (!st) return null;
   const rows = [["Rows in", st.rows_in], ["Rows out", st.rows_out], ["Filtered (discarded)", st.filtered], ["Rejected (counted as errors)", st.rejected],
@@ -531,6 +535,9 @@ export function nodeForm(node, ctx) {
       ].filter(Boolean);
       break;
     }
+    case "data_validation":
+      body = validationBody(node, ctx, { field, textInput, textArea, selectInput, checkInput, fieldPicker, lastRunStats, trackFocus, insertText, functionPanel });
+      break;
     case "pivot": {
       if (!Array.isArray(c.group_by)) c.group_by = [];
       if (!Array.isArray(c.pivot_values)) c.pivot_values = [];

@@ -2,6 +2,68 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M16: Data Validation
+
+A data quality transformation (palette group "Transformations", `data_validation`). It checks every record against a list of rules and
+separates valid from invalid records, with the reason for every failure. It plugs into the existing designer, expression engine,
+runner and node form framework; every other transformation behaves exactly as before. Try `samples/customer_validation.json` or the
+"validation" template in the designer.
+
+**Outputs.** `out` = valid records, `invalid` = invalid records (drag from the lower dot). Invalid records keep every original field
+unchanged and add the *validation columns*. Each of the two outputs has its own field list, so a node after `invalid` can use
+`VALIDATION_STATUS` and a node after `out` cannot.
+
+**Rule types** (`config.rules`, one object each; every rule has `name`, `type`, `column`, and optionally `description`, `enabled`, `mandatory`, `message`, `sensitive`)
+| Category | `type` | Settings |
+|---|---|---|
+| Data type | `data_type` | `expected` (string, integer, decimal, float, boolean, date, timestamp), `check`: `convertible` (default; text "12" is an integer) or `strict` (the value already has that datatype), `format` for date / timestamp layouts |
+| Null and empty | `null_check` | `expect`: `present` (required) or `absent`; `missing`: any of `null`, `empty` (zero characters), `blank` (spaces only), so the three can be told apart |
+| Range and numeric | `range` | `min`, `max`, `min_inclusive`, `max_inclusive`, `value_type` (`number`, `date`, `timestamp`) |
+| | `comparison` | `operator` (`>` `>=` `<` `<=` `=` `<>`), `value`, `value_type` |
+| | `numeric_precision` | `precision` (total digits), `scale` (digits after the point), `ignore_trailing_zeros` |
+| Format and pattern | `format` | `format`: email, phone, postal_code (`country`), url, uuid, ip_address, alpha, alphanumeric, digits, date, timestamp (`date_format`) |
+| | `regex` | `pattern`, `match` (`full` / `contains`), `case_sensitive`, `negate` |
+| | `length`, `allowed_values` | `min_length`, `max_length`, `trim`; `values`, `case_sensitive`, `negate` |
+| Business rule | `expression` | `expression`: any DataFlowX expression over one or several columns (`start <= end`, `qty > 0 AND salary >= 0`, `id IS NOT NULL`), `$parameters` allowed |
+
+NULL: every rule except `null_check` and `expression` ignores a NULL value by default (`on_null: "pass"`), which is what makes a column optional; use a
+`null_check` to require it, or set `on_null: "fail"`. An expression whose answer is unknown because of a NULL fails by default (`on_null: "pass"` accepts it).
+A rule that cannot be evaluated for a record (for example comparing text with a number) fails that record; it does not stop the run.
+
+**When a record is invalid** (`invalid_when`): `any_mandatory` (default: a mandatory rule fails; optional rules only give the status `WARNING`), `any`
+(any rule fails, optional too), `all_mandatory`, or `combination` (`invalid_groups`: every rule of at least one group fails, e.g. `[["qty_positive","salary_ok"]]`).
+Every enabled rule is evaluated for every record, so the answer never depends on the order of the rules or the batch size.
+
+**What happens to invalid records** (`invalid_rows`): `route` (default; link the `invalid` output), `discard` (counted as Filtered), `reject` (rejected rows of the run,
+code `VALIDATION_FAILED`: reject file, error policy and error limit apply) or `flag` (nothing is separated: all records leave through `out` with the validation columns).
+
+**Validation columns** (`metadata`: key → field name; always added in this order): `status` (VALID / WARNING / INVALID), `error_count` (failed rules), `failed_rules`,
+`failed_columns`, `expected` (the condition or format), `actual_values`, `messages`, `details` (JSON list of rule, column, category, severity, expected, message).
+Default: status, error_count, failed_rules, failed_columns, messages. `{}` adds none. `valid_metadata: true` adds the same columns to valid records.
+
+**Data protection.** By default no message, detail or log line contains a data value (`actual_value: "none"`); `masked` or `full` (cut at 100 characters) must be chosen,
+and a rule marked `sensitive` never shows its value. Messages can use `{column} {rule} {expected} {reason} {value}`. The records themselves are never altered.
+`reject` mode writes the whole record to the reject file, like every other rejected row.
+
+**Regular expressions are allowed here, with guards.** The expression language still has no regex (a bad pattern can hang Python's regex engine and Python cannot interrupt it).
+In this node a pattern is checked when the mapping is validated: patterns that can backtrack forever are refused (a repeated group containing a variable repeat such as `(a+)+`,
+alternatives starting with the same character such as `(a|ab)+`), as are back references and look-ahead / look-behind; at most two open-ended repeats (one with `match: contains`);
+at most 300 characters; values longer than 512 characters fail the rule instead of being matched. The built-in formats do not use patterns from users at all.
+
+Other checks while validating the mapping: every rule problem is reported at once, naming the node and the rule (`[dv_1] rule 'age_range': min 'x' is not a valid number`); unknown settings are refused;
+rule names must be unique; disabled rules are skipped and not checked; `config_version` (currently 1) is saved with the node so later versions can migrate it.
+
+Statistics (run results and node form): records checked, valid, valid with warnings, invalid, sent to the invalid output, rule failures, and how many records failed each rule.
+
+**Engine change behind it**: an output port may now have its own field list (`Op.extra_fields`, `Plan.port_fields`; the API's `validate` and `analyze` answers carry `port_fields` keyed `node.port`).
+Nothing changes for other nodes: a port without its own list gets the node's fields, as before.
+
+**Designer**: the properties panel has a rule editor (add, edit, delete, duplicate, move, enable / disable, mandatory / optional, per-rule message and description) with quick hints under each rule and the engine's own message
+for it after every edit; an expression editor with the function list and column chips for business rules; the combination builder; the validation-column checklist. New file: `frontend/js/validation_form.js`.
+
+Tests: 395 Python tests (`tests/test_data_validation.py`: 86, including a 100,000-row speed check, about 60,000 records per second with 8 rules on a laptop-class machine) and 197 UI tests
+(`tests/ui/validation.test.js` and the new tests at the end of `tests/ui/render.test.js`). With the stack running: `python3 tests/api_smoke_validation.py`.
+
 ## Version M15: MySQL connector
 
 MySQL (and MariaDB) as a second database connection type, with a Source and a Target node. It uses the same connection

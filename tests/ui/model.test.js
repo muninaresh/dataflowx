@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sample = (name) => JSON.parse(readFileSync(path.join(here, "..", "..", "samples", name), "utf8"));
 
 test("sample specs survive a round trip unchanged", () => {
-  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json"]) {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json", "customer_validation.json"]) {
     const spec = sample(f);
     assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec, f);
   }

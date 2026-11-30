@@ -35,7 +35,6 @@ services:
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
       DFX_SECRET_DEMO_MYSQL: demo_password_mysql            # development only: demo MySQL user's password (secret_ref env:DFX_SECRET_DEMO_MYSQL)
       DFX_SECRET_DEMO_MYSQL_RO: readonly_password_mysql     # development only: read-only demo user, for permission tests
-      DFX_SECRET_MYSQL_DEMO_PASSWORD: ${DFX_SECRET_MYSQL_DEMO_PASSWORD:?MySQL password secret is required}
     volumes:
       - "./samples:/data"
       - "./frontend:/app/frontend:ro"   # edit the UI without rebuilding
