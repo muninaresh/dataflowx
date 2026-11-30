@@ -5,6 +5,7 @@
 import { h, toast } from "./ui.js";
 import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName } from "./model.js";
 import { validationBody } from "./validation_form.js";
+import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
 export function field(label, input, help) {
@@ -828,6 +829,7 @@ export function nodeForm(node, ctx) {
       body = [
         field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "out/result.csv" })),
         field("Load strategy", strategy(["truncate_load", "append"])), confirm(),
+        ...operationSection(node, ctx, { h, field, selectInput, checkInput, textInput, textArea, trackFocus, chipButton }),
         field("Field mapping", mappingGrid(ctx, node), "Target columns on the left, the incoming field that feeds each on the right."),
       ];
       break;
@@ -838,8 +840,10 @@ export function nodeForm(node, ctx) {
         connection(),
         field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: `${ns}.table` }),
           node.type === "mysql_target" ? "The table must already exist and use InnoDB. Upsert keys must match its PRIMARY or a UNIQUE index." : "The table must already exist."),
-        field("Load strategy", strategy(["upsert", "append", "truncate_load"])), confirm(),
-        c.strategy === "upsert"
+        ...operationSection(node, ctx, { h, field, selectInput, checkInput, textInput, textArea, trackFocus, chipButton }),
+        ...(!operationActive(c) ? [field("Load strategy", strategy(["upsert", "append", "truncate_load"])), confirm()]
+          : modeOf(c) === "insert" ? [field("Load strategy", strategy(["append", "truncate_load"])), confirm()] : []),
+        c.strategy === "upsert" && !operationActive(c)
           ? field("Key columns", rowsEditor({
             rows: (c.keys || []).map((k) => ({ key: k })),
             columns: [{ key: "key", pick: (value, set) => { const names = keyChoices(); return names.length ? selectInput(value, [["", "(key column)"], ...names.map((n) => [n, n])], set) : textInput(value, set, { placeholder: "key column" }); } }],

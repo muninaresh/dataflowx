@@ -82,3 +82,8 @@ The only existing test edited: the designer palette count (15 -> 17) because two
 3. Sample mapping by hand: see the README, "Version M15".
 
 If a real-server run fails, the most likely places are the `information_schema` queries and the strict-mode `SET SESSION` statement in `engine/connectors/mysql.py`; send me the failing check and message.
+
+
+## Row-level operations (Data Driven)
+
+`mysql_target` accepts `config.operation` (Insert, Update, Upsert, Delete, Data Driven) exactly like the PostgreSQL target; see the README section "Data Driven target operations". MySQL specifics: upsert is `INSERT ... ON DUPLICATE KEY UPDATE` and its keys must equal a PRIMARY or UNIQUE index (otherwise validation fails); operation runs connect with the `FOUND_ROWS` client flag so an UPDATE that writes identical values still counts as matched; row errors are reported by error number only (MySQL quotes the offending value in its own text, which is never copied into rejects or logs); only a lock wait timeout (1205) is retried, a deadlock (1213) is fatal because MySQL has already rolled the whole transaction back.

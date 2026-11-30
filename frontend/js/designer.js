@@ -358,7 +358,7 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
-      editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
+      analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
       matchProblems: () => matchProblems(st.model, node.id, st.live.fields, st.srcCols),                    // Row Existence conditions between incompatible datatypes
       inferFlatten: (body) => post("/transformations/flatten/infer", body),          // describes sample JSON documents: structure, arrays, suggested columns

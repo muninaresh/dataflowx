@@ -1,0 +1,53 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "pg_data_driven",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/dd_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "type": "csv_source",
+      "config": {
+        "path": "customers.csv"
+      }
+    },
+    {
+      "id": "tgt",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.dim_customer",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "customer_id",
+            "source": "CUSTOMER_ID"
+          },
+          {
+            "target": "customer_name",
+            "source": "NAME"
+          }
+        ],
+        "operation": {
+          "mode": "data_driven",
+          "expression": "IIF(ISNULL(CUSTOMER_ID), DF_REJECT, IIF(STATUS = 'NEW', DF_INSERT, IIF(STATUS = 'CHANGED', DF_UPDATE, IIF(STATUS = 'CLOSED', DF_DELETE, DF_REJECT))))",
+          "keys": [
+            "customer_id"
+          ],
+          "unmatched_update": "reject",
+          "unmatched_delete": "ignore_warn",
+          "duplicate_key": "reject",
+          "invalid_operation": "reject"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src.out",
+      "to": "tgt.in"
+    }
+  ]
+}

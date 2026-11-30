@@ -2,6 +2,35 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M19: Data Driven target operations
+
+A database target (PostgreSQL and MySQL) can now decide, **row by row**, whether to Insert, Update, Upsert, Delete or Reject. This is a setting of the target (`config.operation`), not a transformation node, and it uses the normal expression engine.
+
+| Setting (`config.operation`) | Meaning |
+|---|---|
+| `mode` | `insert`, `update`, `upsert`, `delete` or `data_driven`. No `operation` (or `enabled: false`) keeps the old `strategy` behaviour exactly. |
+| `expression` | Data Driven only. An ordinary expression returning `DF_INSERT`, `DF_UPDATE`, `DF_UPSERT`, `DF_DELETE` or `DF_REJECT`. A NULL or any other result is **never** treated as Insert. |
+| `keys`, `update_keys`, `upsert_keys`, `delete_keys` | Target columns (composite allowed) that find the row. `keys` is shared; a specific list overrides it. Required only for the operations the mode or expression can produce. |
+| `update_columns` | Columns Update/Upsert may change (default: every mapped non-key column). Keys can never be in it. |
+| `update_null_values` | Default `false`: a NULL never overwrites an existing value (`COALESCE`). `true` overwrites. |
+| `unmatched_update`, `unmatched_delete` | `reject` (default), `ignore_warn`, `count`. |
+| `invalid_operation` | `reject` (default) or `fail` (also applies to an expression that raises an error). |
+| `duplicate_key` | Same key twice in one batch: `reject` (default; every occurrence is rejected, none chosen arbitrarily), `first_wins`, `last_wins` (by arrival order), `connector`. |
+| `ordering` | `auto` groups operations only when the keys prove they touch different rows; `arrival` always keeps arrival order. |
+| `batch_size`, `commit_interval`, `max_retries` | 1000 / 0 / 2. `commit_interval` 0 = one transaction for the whole run (all-or-nothing). A number commits every N rows and a later failure is reported as `partially_committed`. Retries apply only to deadlocks and serialization failures, inside a savepoint, at most 5. |
+
+Where the operation lives: it is decided **at the target**, so upstream nodes never carry operation metadata and none can be lost. Inside the target it travels next to the row, never in it, so it cannot reach a column. Names starting with `_df_` are reserved.
+
+Connectors declare capabilities (`PgTarget.capabilities`, `CsvTarget.capabilities`); an unsupported operation is a validation error. CSV targets accept Insert only.
+
+Rejected rows keep the 4-column reject file for mappings without operations. With operations the file adds `operation, category, run_id, timestamp`. Rows rejected by `DF_REJECT` are written and counted, but are not errors: they never trip `error_policy: fail` or `max_errors`. The run result gains `warnings`, and each target reports counts under `details` (inserted, updated, upserted, deleted, unmatched, duplicate_key, retries, commits, rollbacks, ms per operation) that the run monitor already displays.
+
+Files: `engine/target_ops.py` (shared semantics), `engine/sql_target_ops.py` (SQL statements, savepoints and per-row Update/Delete shared by both databases), `engine/pg_ops.py` and `engine/mysql_ops.py` (dialect: quoting, upsert statement, error classification), `frontend/js/target_ops_ui.js` (panel). Samples: `samples/pg_data_driven.json`, `samples/mysql_data_driven.json`.
+
+Known limits: PostgreSQL and MySQL behaviour was tested against simulated servers only (`tests/test_target_operations.py`); Update/Delete run one statement per row (inside batched savepoints); duplicate detection is per batch; MySQL matches keys with the column collation (case-insensitive by default), and its upsert matches ANY unique index (a warning is shown when there are several); a MySQL deadlock rolls back the whole transaction and is therefore never retried; no PySpark engine exists yet.
+
+Tests: 231 UI tests (`cd tests/ui && node --test`) and 670 Python tests.
+
 ## Version M18: JSON Processing Framework and Flatten / Explode
 
 ### The JSON Processing Framework (`engine/jsonx/`)

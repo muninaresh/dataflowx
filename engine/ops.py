@@ -15,6 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import expression as ex
+from . import target_ops
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # A CSV cell can hold a whole JSON document (read by Flatten / Explode). Python stops at 128 KB per cell by default.
@@ -395,6 +396,8 @@ class ExpressionOp(Op):
 class CsvTarget(Op):
     kind = "csv_target"
     is_target = True
+    # A file can only be appended to or replaced: no update, upsert, delete or data driven operations.
+    capabilities = {**target_ops.NO_CAPABILITIES, "insert": True, "bulk_insert": True, "batch": True, "transactions": True}  # transactions: temp file, then an atomic replace
 
     def out_fields(self, in_fields):
         cfg = self.config
@@ -410,6 +413,7 @@ class CsvTarget(Op):
         targets = [m.get("target") for m in mapping]
         if len(set(targets)) != len(targets):
             msgs.append("duplicate target column names")
+        msgs += target_ops.validate_file_target(cfg.get("operation"), self.kind)
         if msgs:
             raise SpecError([f"[{self.id}] {m}" for m in msgs])
         self.mapping = mapping

@@ -153,6 +153,22 @@ def is_row_error(exc):
     return type(exc).__name__ in ("IntegrityError", "DataError") or isinstance(exc, (TypeError, ValueError, OverflowError))
 
 
+def safe_db_message(exc):
+    """A row-level error text WITHOUT the data: MySQL quotes the offending value ("Duplicate entry '5' for key ..."),
+    so the message is built from the error number only."""
+    code = error_code(exc)
+    names = {1048: "a NOT NULL column received NULL", 1062: "duplicate key value violates a unique index", 1263: "NULL or out-of-range value for a NOT NULL column",
+             1264: "a value is out of range for its column", 1265: "a value was truncated", 1292: "a value has the wrong type or format for its column",
+             1364: "a column without a default value received no value", 1366: "a value is not valid for its column", 1406: "a value is too long for its column",
+             1451: "a foreign key prevents this change (the row is referenced)", 1452: "a foreign key requires a matching parent row",
+             1690: "a numeric value is out of range", 3140: "a value is not valid JSON", 3819: "a check constraint is violated", 1205: "lock wait timeout"}
+    if code in names:
+        return f"{names[code]} [MySQL error {code}]"
+    if code is None:
+        return f"{type(exc).__name__}: the value cannot be stored in the column"
+    return f"MySQL error {code}"
+
+
 def redact(text, secret):
     return text.replace(secret, "*****") if secret else text
 
@@ -212,9 +228,11 @@ def _ssl_context(mode):
     return ctx                            # verify-full: certificate and host name
 
 
-def connect(cfg, strict=False):
+def connect(cfg, strict=False, found_rows=False):
     """Open a connection. autocommit is OFF: callers commit or roll back explicitly.
-    strict=True makes this session reject out-of-range / too-long / invalid values instead of silently changing them."""
+    strict=True makes this session reject out-of-range / too-long / invalid values instead of silently changing them.
+    found_rows=True makes UPDATE report the rows MATCHED instead of the rows CHANGED, so an update that writes the same
+    values is not mistaken for "no matching row" (needed by the row-level operations)."""
     problems = validate_config(cfg)
     if problems:
         raise ValueError("; ".join(problems))
@@ -225,6 +243,8 @@ def connect(cfg, strict=False):
     ctx = _ssl_context(cfg.get("sslmode", "disable"))
     if ctx is not None:
         kwargs["ssl"] = ctx
+    if found_rows:
+        kwargs["client_flag"] = pymysql.constants.CLIENT.FOUND_ROWS
     conn = pymysql.connect(**kwargs)
     try:
         if strict:
