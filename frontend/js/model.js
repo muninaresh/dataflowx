@@ -105,6 +105,8 @@ export const NODE_TYPES = {
     defaults: () => ({ group_by: [], pivot_key: "", value: "", function: "sum", pivot_values: [], unexpected: "reject", missing: "null" }) },
   unpivot: { label: "Unpivot", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "unpiv",
     defaults: () => ({ columns: [], name_column: "ATTRIBUTE", value_column: "VALUE", value_type: "auto", convert_errors: "reject", include_nulls: false }) },
+  flatten: { label: "Flatten / Explode", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flat",
+    defaults: () => ({ source: "", root: "", delimiter: "_", columns: [], explode: [], null_elements: "keep", on_error: "reject" }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -138,6 +140,15 @@ function dropNullless(v) {
   const out = { value: v.value };
   if (v.column !== undefined && String(v.column).trim() !== "") out.column = String(v.column).trim();
   return out;
+}
+
+export const FLATTEN_ROOT = "$";
+/** The output name of a Flatten column: the name given, else the path (without a leading $) joined by the delimiter, after the prefix. */
+export function flattenColumnName(config, col) {
+  if (col && col.name) return col.name;
+  const c = config || {};
+  const segs = String((col && col.path) || "").split(".").filter((x) => x && x !== FLATTEN_ROOT);
+  return [...(c.prefix ? [c.prefix] : []), ...segs].join(c.delimiter ?? "_");
 }
 
 function dropEmpty(obj) {
@@ -220,6 +231,29 @@ export function cleanConfig(type, config) {
     if (Array.isArray(c.output_columns)) c.output_columns = c.output_columns.filter(Boolean);
     if (typeof c.expression === "string" && c.expression.trim() === "") delete c.expression;
   }
+  if (type === "flatten") {
+    c.columns = (Array.isArray(c.columns) ? c.columns : []).filter((x) => x && typeof x.path === "string" && x.path !== "").map((x) => {
+      const q = { path: x.path.trim() };
+      if (x.name) q.name = x.name;
+      if (x.type && x.type !== "auto") q.type = x.type;
+      if (x.include === false) q.include = false;
+      return q;
+    });
+    c.explode = (Array.isArray(c.explode) ? c.explode : []).filter((x) => x && typeof x.path === "string" && x.path.trim() !== "").map((x) => {
+      const q = { path: x.path.trim() };
+      if (x.on_empty && x.on_empty !== "drop") q.on_empty = x.on_empty;
+      if (x.on_null && x.on_null !== "drop") q.on_null = x.on_null;
+      if (x.on_null === "drop" && x.on_empty && x.on_empty !== "drop") q.on_null = "drop";   // the engine's default for on_null follows on_empty: say it when they differ
+      if (x.index_field) q.index_field = x.index_field;
+      return q;
+    });
+    if (c.explode.length < 2) delete c.combine;
+    if (typeof c.max_rows_per_record === "string") c.max_rows_per_record = c.max_rows_per_record.trim() === "" ? undefined : Number(c.max_rows_per_record);
+    if (c.delimiter === "_") delete c.delimiter;
+    if (c.root === "") delete c.root;
+    if (c.null_elements === "keep") delete c.null_elements;
+    if (c.on_error === "reject") delete c.on_error;
+  }
   if (type === "surrogate_key") {
     for (const key of ["start", "step", "width"]) if (typeof c[key] === "string") c[key] = c[key].trim() === "" ? undefined : Number(c[key]);
     if (c.type !== "string") { delete c.prefix; delete c.width; }
@@ -227,6 +261,10 @@ export function cleanConfig(type, config) {
   if (Array.isArray(c.aggregates)) c.aggregates = c.aggregates.filter((a) => a && (a.name || a.field)).map((a) => dropEmpty(a.function === "count_all" ? { name: a.name, function: a.function } : a));
   const cleaned = dropEmpty(c);
   if (type === "data_validation") { cleaned.metadata = c.metadata; if (!cleaned.rules) cleaned.rules = []; }
+  if (type === "flatten") {
+    if (Array.isArray(config.keep_fields)) cleaned.keep_fields = config.keep_fields.filter(Boolean);   // an empty list means "keep no incoming field": it must not be dropped
+    else delete cleaned.keep_fields;
+  }
   if (Array.isArray(config && config.ports) && !cleaned.ports) cleaned.ports = [];   // an empty port list is still the port style
   return cleaned;
 }
@@ -448,6 +486,12 @@ export function summary(node) {
       const what = c.mode === "not_exists" ? "not exists" : "exists";
       if (k) return cut(`${what} · ${k}`);
       return c.expression && String(c.expression).trim() ? cut(`${what} · expression`) : "add match conditions";
+    }
+    case "flatten": {
+      const n = (c.columns || []).filter((x) => x && x.path && x.include !== false).length, a = (c.explode || []).filter((x) => x && x.path).length;
+      if (!c.source) return "choose the JSON field";
+      if (!n) return "add columns";
+      return cut(`${c.source} → ${n} column${n === 1 ? "" : "s"}${a ? ` · ${a} array${a === 1 ? "" : "s"}` : ""}`);
     }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";

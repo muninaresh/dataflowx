@@ -17,6 +17,8 @@ from pathlib import Path
 from . import expression as ex
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# A CSV cell can hold a whole JSON document (read by Flatten / Explode). Python stops at 128 KB per cell by default.
+csv.field_size_limit(64 * 1024 * 1024)
 TYPES = ("string", "integer", "decimal", "float", "boolean", "date", "timestamp")
 
 

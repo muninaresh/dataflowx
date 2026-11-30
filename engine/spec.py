@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .ops import OPS, SpecError, TYPES, cast_value
+from .ops_flatten import FLATTEN_OPS
 from .ops_keys import KEY_OPS
 from .ops_multi import MULTI_OPS
 from .ops_quality import QUALITY_OPS
@@ -12,7 +13,7 @@ from .ops_dedup import DEDUP_OPS
 from .ops_reshape import RESHAPE_OPS
 from .pg_ops import PG_OPS
 
-ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS}
+ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 

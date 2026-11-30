@@ -164,6 +164,14 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
 
     def stream_unary(nid, op, inp):
         for rows in inp:
+            if hasattr(op, "process_chunks"):           # an operator that can produce many rows per row (Flatten / Explode) hands them on in pieces
+                counted = 0
+                for res in op.process_chunks(rows):
+                    account(nid, len(rows) - counted, res)
+                    counted = len(rows)
+                    if res.rows:
+                        yield res.rows
+                continue
             res = op.process(rows)
             account(nid, len(rows), res)
             if res.rows:

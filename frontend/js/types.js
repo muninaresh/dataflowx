@@ -11,9 +11,10 @@
 //   Row Existence   the primary input's types for the fields that leave it; reference fields never leave
 //   Data Validation   passes every field through; the validation columns (status, error count ...) are added on the INVALID output, and on the valid one only with valid_metadata or flag mode
 //   Hash Key, Surrogate Key  pass every field through and add the new field: string or integer, as chosen
+//   Flatten / Explode  the kept incoming fields keep their type; each included column has the datatype chosen (auto = unknown: the JSON value's own type); an index field is integer
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
-import { upstreamsOf, getNode, validationColumns, validOutputHasColumns } from "./model.js";
+import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
 export function pgToEngineType(dataType) {
@@ -107,6 +108,17 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         const kinds = [...new Set(moved.map((m) => incoming[m]).filter(Boolean))];
         const vt = c.value_type && c.value_type !== "auto" ? c.value_type : kinds.length === 1 ? kinds[0] : null;
         if (vt) out[c.value_column || "VALUE"] = vt;
+        break;
+      }
+      case "flatten": {
+        const incoming = up();
+        const keepList = Array.isArray(c.keep_fields) ? c.keep_fields : Object.keys(incoming);
+        keep(incoming, keepList);
+        for (const col of c.columns || []) {
+          if (!col || !col.path || col.include === false) continue;
+          if (col.type && col.type !== "auto") out[flattenColumnName(c, col)] = col.type;
+        }
+        for (const a of c.explode || []) if (a && a.index_field) out[a.index_field] = "integer";
         break;
       }
       case "joiner": {

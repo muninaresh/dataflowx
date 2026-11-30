@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 20, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 21, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +862,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "deduplicate", "row_existence", "pivot", "unpivot", "csv_target", "pg_target"];
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "flatten", "deduplicate", "row_existence", "pivot", "unpivot", "csv_target", "pg_target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -2115,4 +2115,92 @@ test("Row Existence: statistics from a run on the canvas and in the form", async
   assert.match(text(nodes().find((n) => n.attrs["data-node"] === "exists_1")), /primary 7 · ref 5 · out 2/);
   assert.match(text(root()), /Matching strategy/);
   assert.match(text(root()), /Primary rows without a match/);
+});
+
+// ---------------------------------------------------------------- Flatten / Explode
+const INFERRED = { tree: { name: "$", path: "", kind: "object", children: [{ name: "order_id", path: "order_id", kind: "scalar", type: "integer" },
+    { name: "items", path: "items", kind: "array", element: { name: "[]", path: "items", kind: "object", children: [{ name: "product", path: "items.product", kind: "scalar", type: "string" }] } }] },
+  columns: [{ path: "order_id", name: "order_id", type: "integer" }], arrays: [{ path: "items", element: "object", exploded: false, fields: ["product"] }], errors: [], documents: 1 };
+const INFERRED_EXPLODED = { ...INFERRED, columns: [{ path: "order_id", name: "order_id", type: "integer" }, { path: "items.product", name: "items_product", type: "string" }],
+  arrays: [{ path: "items", element: "object", exploded: true, fields: ["product"] }] };
+
+test("Flatten form: detect a sample, tick an array, use suggested columns; the saved config matches what the engine reads", async () => {
+  await openDesigner(); await analyzed();
+  addNode("flatten");
+  dragLink("flt_active", "out", "flat_1");
+  reselect("flat_1");
+  assert.match(text(root()), /JSON field/);
+  const source = selectHavingOption("STATUS"); source.value = "STATUS"; source.dispatch("change");
+  const sample = byAttr(root(), "data-role", "flatten-sample");
+  sample.value = '{"order_id":1,"items":[{"product":"Pen"}]}'; sample.dispatch("input");
+  overrides["POST /transformations/flatten/infer"] = INFERRED;
+  click(byAttr(root(), "data-action", "flatten-detect")); await flush(); await flush();
+  const infer = calls.filter((c) => c.path === "/transformations/flatten/infer").pop();
+  assert.deepEqual(infer.body, { samples: ['{"order_id":1,"items":[{"product":"Pen"}]}'], root: "", delimiter: "_", prefix: "", explode: [] });
+  assert.match(text(byAttr(root(), "data-role", "flatten-arrays")), /items\s+\(objects: product\)/);
+  click(byAttr(root(), "data-action", "flatten-use-columns"));
+  overrides["POST /transformations/flatten/infer"] = INFERRED_EXPLODED;
+  const tick = findAll(byAttr(root(), "data-role", "flatten-arrays"), (e) => e.tagName === "input" && e.attrs.type === "checkbox")[0];
+  tick.checked = true; tick.dispatch("change"); await flush(); await flush(); await flush();
+  assert.deepEqual(calls.filter((c) => c.path === "/transformations/flatten/infer").pop().body.explode, ["items"], "the arrays ticked are sent so the element columns are suggested");
+  assert.match(text(byAttr(root(), "data-role", "flatten-output-names")), /order_id, items_product/);
+  const cfg = (await savedSpec()).nodes.find((n) => n.id === "flat_1").config;
+  assert.deepEqual(cfg, { source: "STATUS", columns: [{ path: "order_id", name: "order_id", type: "integer" }, { path: "items.product", name: "items_product", type: "string" }], explode: [{ path: "items" }] });
+});
+
+test("Flatten form: several arrays need a combine choice, and the choice is saved; an empty keep list is kept", async () => {
+  await openDesigner(); await analyzed();
+  addNode("flatten");
+  dragLink("flt_active", "out", "flat_1");
+  reselect("flat_1");
+  const add = byAttr(byAttr(root(), "data-role", "flatten-explode"), "class", "add");
+  click(add); click(byAttr(byAttr(root(), "data-role", "flatten-explode"), "class", "add"));
+  const pathBoxes = findAll(byAttr(root(), "data-role", "flatten-explode"), (e) => e.tagName === "input" && e.attrs.placeholder === "items");
+  pathBoxes[0].value = "items"; pathBoxes[0].dispatch("input");
+  assert.equal(byAttr(root(), "data-role", "flatten-combine").childNodes.length, 0, "one array with a path: nothing to combine");
+  pathBoxes[1].value = "colors"; pathBoxes[1].dispatch("input");
+  assert.ok(byAttr(root(), "data-role", "flatten-combine").childNodes.length, "two arrays: the combine choice appears");
+  choose("cartesian");
+  let cfg = (await savedSpec()).nodes.find((n) => n.id === "flat_1").config;
+  assert.equal(cfg.combine, "cartesian"); assert.deepEqual(cfg.explode, [{ path: "items" }, { path: "colors" }]);
+  const keepAll = findAll(byAttr(root(), "data-role", "flatten-keep"), (e) => e.tagName === "input" && e.attrs.type === "checkbox")[0];
+  keepAll.checked = false; keepAll.dispatch("change");
+  click(byAttr(byAttr(root(), "data-role", "flatten-keep"), "data-action", "clear-columns"));
+  cfg = (await savedSpec()).nodes.find((n) => n.id === "flat_1").config;
+  assert.deepEqual(cfg.keep_fields, [], "keeping no incoming field is saved as an empty list, not dropped");
+  const remove = findAll(byAttr(root(), "data-role", "flatten-explode"), (e) => e.attrs.title === "Remove")[0]; click(remove);
+  cfg = (await savedSpec()).nodes.find((n) => n.id === "flat_1").config;
+  assert.equal(cfg.combine, undefined, "one array left: no combine setting is sent");
+});
+
+test("Flatten form: engine messages and duplicate names are shown on the node, and an unreadable sample is reported", async () => {
+  await openDesigner(); await analyzed();
+  addNode("flatten");
+  dragLink("flt_active", "out", "flat_1");
+  reselect("flat_1");
+  byAttr(byAttr(root(), "data-role", "flatten-columns"), "class", "add").dispatch("click");
+  byAttr(byAttr(root(), "data-role", "flatten-columns"), "class", "add").dispatch("click");
+  const paths = findAll(byAttr(root(), "data-role", "flatten-columns"), (e) => e.tagName === "input" && e.attrs.placeholder === "customer.address.city");
+  paths[0].value = "a.b"; paths[0].dispatch("input"); paths[1].value = "a_b"; paths[1].dispatch("input");
+  assert.match(text(byAttr(root(), "data-role", "flatten-checks")), /Duplicate output names in this list: a_b/);
+  overrides["POST /transformations/flatten/infer"] = { tree: { kind: "null", name: "$", path: "" }, columns: [], arrays: [], errors: ["sample 1: not valid JSON: Expecting value"], documents: 0 };
+  click(byAttr(root(), "data-action", "flatten-detect")); await flush(); await flush();
+  assert.match(text(byAttr(root(), "data-role", "flatten-detect-error")), /not valid JSON/);
+  overrides["POST /transformations/flatten/infer"] = { __status: 422, body: { detail: "the samples are larger than 2 MB" } };
+  click(byAttr(root(), "data-action", "flatten-detect")); await flush(); await flush();
+  assert.match(text(byAttr(root(), "data-role", "flatten-detect-error")), /larger than 2 MB/);
+});
+
+test("Flatten run statistics: the canvas and the form show rows in and out, and the details are labelled", async () => {
+  await openDesigner(); await analyzed();
+  addNode("flatten");
+  dragLink("flt_active", "out", "flat_1");
+  overrides["POST /mappings/m1/run"] = { execution_id: "e8", status: "succeeded", revision: 2, version: null, result: { status: "succeeded", duration_ms: 5, balanced: true, rejected_total: 0,
+    node_order: ["src_customers", "flt_active", "flat_1"],
+    nodes: { src_customers: { type: "csv_source", rows_in: 2, rows_out: 2, rejected: 0, filtered: 0, written: 0, balanced: true },
+      flt_active: { type: "filter", rows_in: 2, rows_out: 2, rejected: 0, filtered: 0, written: 0, balanced: true },
+      flat_1: { type: "flatten", rows_in: 2, rows_out: 5, rejected: 0, filtered: 0, written: 0, balanced: true, details: { records_in: 2, rows_generated: 5, empty_arrays: 1 } } }, targets: {}, rejects_sample: [] } };
+  await act("run-draft");
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "flat_1")), /in 2 · out 5/);
+  assert.match(text(root()), /Rows produced/); assert.match(text(root()), /Empty arrays/);
 });

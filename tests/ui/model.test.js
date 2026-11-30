@@ -393,3 +393,26 @@ test("statLine: the canvas line after a run", () => {
   assert.equal(M.statLine({ rows_in: 12, rows_out: 2, rejected: 0, filtered: 5, written: 0, details: { primary_in: 7, reference_in: 5 } }, "row_existence"), "primary 7 · ref 5 · out 2");
   assert.equal(M.statLine({ rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3 }, "csv_target"), "in 3 · out 0 · written 3");
 });
+
+test("Flatten / Explode: palette entry, defaults, cleanConfig, summary and column naming", () => {
+  const m = M.fromSpec({ spec_version: "1.0", nodes: [], edges: [] });
+  assert.deepEqual(M.inPortsOf("flatten").map((p) => p.name), ["in"]);
+  assert.deepEqual(M.outPortsOf("flatten"), ["out"]);
+  assert.equal(M.typeInfo("flatten").group, "Transformations");
+  assert.deepEqual(M.addNode(m, "flatten").config, { source: "", root: "", delimiter: "_", columns: [], explode: [], null_elements: "keep", on_error: "reject" });
+  // defaults are not sent; blank rows and "auto" types are removed; the engine's accepted keys only
+  assert.deepEqual(M.cleanConfig("flatten", { source: "doc", root: "", delimiter: "_", columns: [{ path: "a.b", name: "", type: "auto", include: true }, { path: "", name: "x" }, { path: "c", name: "cc", type: "integer", include: false }],
+    explode: [{ path: "items", on_empty: "drop", on_null: "drop", index_field: "" }, { path: "" }], null_elements: "keep", on_error: "reject", combine: "zip" }),
+  { source: "doc", columns: [{ path: "a.b" }, { path: "c", name: "cc", type: "integer", include: false }], explode: [{ path: "items" }] });
+  assert.deepEqual(M.cleanConfig("flatten", { source: "d", columns: [{ path: "a" }], explode: [{ path: "x", on_empty: "keep", on_null: "keep", index_field: "pos" }, { path: "y", on_empty: "keep", on_null: "drop" }], combine: "cartesian", delimiter: ".", on_error: "null", null_elements: "skip", max_rows_per_record: "500", keep_fields: ["id", ""] }),
+    { source: "d", delimiter: ".", columns: [{ path: "a" }], explode: [{ path: "x", on_empty: "keep", on_null: "keep", index_field: "pos" }, { path: "y", on_empty: "keep", on_null: "drop" }], combine: "cartesian", null_elements: "skip", on_error: "null", max_rows_per_record: 500, keep_fields: ["id"] });
+  assert.equal(M.cleanConfig("flatten", { source: "d", columns: [], explode: [], keep_fields: [] }).keep_fields.length, 0, "an empty keep list survives");
+  assert.equal(M.flattenColumnName({ delimiter: "_" }, { path: "customer.address.city" }), "customer_address_city");
+  assert.equal(M.flattenColumnName({ delimiter: ".", prefix: "p" }, { path: "a.b" }), "p.a.b");
+  assert.equal(M.flattenColumnName({}, { path: "$.product" }), "product");
+  assert.equal(M.flattenColumnName({}, { path: "a.b", name: "mine" }), "mine");
+  const sum = (c) => M.summary({ type: "flatten", config: c });
+  assert.equal(sum({}), "choose the JSON field");
+  assert.equal(sum({ source: "doc", columns: [] }), "add columns");
+  assert.equal(sum({ source: "doc", columns: [{ path: "a" }, { path: "b", include: false }], explode: [{ path: "x" }] }), "doc → 1 column · 1 array");
+});

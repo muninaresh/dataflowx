@@ -2,6 +2,64 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M18: JSON Processing Framework and Flatten / Explode
+
+### The JSON Processing Framework (`engine/jsonx/`)
+
+A reusable backend library, not a transformation: nothing in the mapping designer parses JSON. Transformations, connectors, the designer's back end and later the expression engine call it through one small API (`from engine import jsonx`). It never imports a transformation, the runner, the backend or the UI (a test enforces this); the only engine dependency is `types.py` using the engine's own datatype list and `cast_value`, so inferred types are always valid DataFlowX port types.
+
+| Module | Responsibility | Main interface |
+|---|---|---|
+| `errors.py` | One error family with stable codes, context (`path`, `position`, `record`) and **no data values in messages** | `JsonParseError` `JSON_MALFORMED`, `JsonPathError` `JSON_PATH_INVALID`, `JsonStructureError` `JSON_STRUCTURE`, `JsonTypeError` `JSON_TYPE`, `JsonLimitError` `JSON_LIMIT`, `SchemaConflictError` `JSON_SCHEMA_CONFLICT`; `to_reject(row, error)` |
+| `types.py` | JSON kinds, type inference and promotion, conversion to engine datatypes | `kind_of`, `promote`, `TypeInferer`, `infer_values`, `convert`, `engine_type` |
+| `parser.py` | JSON text to the internal representation (standard-library `json`, no custom parser) | `parse(text)`, `is_valid(text)` |
+| `path.py` | JSON path / field access (a JSONPath subset) | `get`, `select`, `exists`, `compile_path`, `format_path` |
+| `discovery.py` | Structure discovery as reusable metadata | `discover(samples)` gives a `Structure` (`outline()`, `find()`, `arrays()`, `columns()`, `to_dict()`); `designer_view(...)` |
+
+**Internal representation.** Plain Python: object = `dict` (key order kept), array = `list`, string = `str`, true/false = `bool`, null = `None`, integer = `int` (any size), a number with a fraction or exponent = `Decimal` (no precision lost). A database driver's already parsed dicts and lists are the same thing, so every component accepts either text or parsed values.
+
+**Parser.** Escapes and Unicode (including surrogate pairs) are decoded; a UTF-8 BOM is ignored; bytes are accepted. Malformed means: bad syntax, `NaN` / `Infinity`, an unpaired surrogate escape, nesting deeper than the interpreter holds, an over-long integer, text above `max_bytes`, and (only with `duplicate_keys="error"`) a repeated key. Blank text and `None` are "no document" (`None`).
+
+**Paths.** `$`, `.name`, `['quoted name']`, `[0]`, `[-1]` (from the end), `[*]` and `.*` (wildcards), and the same without the leading `$` (`customer.address.city`). `get` returns `Match(value, type, found, path)`: a missing field or out-of-range index is `found=False, type="missing"`, an explicit null is `found=True, type="null"`; anything below a null is missing. Reading a field of a number or text, a member of an array or an index of an object raises `JsonStructureError` (or is treated as missing with `strict=False`). Not supported yet, refused with a clear message and position: recursive descent `..`, slices, filters, unions. A new path feature is a new `Step` class plus an entry in `_APPLY` and a parser branch; `get` / `select` / `compile_path` stay as they are.
+
+**Types.** Kinds: null, boolean, integer, decimal, string, object, array. Engine types: integer, decimal, boolean, string; objects and arrays are carried as JSON text (`string`); a field that is only ever null is `string`, nullable. Promotion is explicit: integer + decimal gives decimal; any kind + null keeps the kind and sets `nullable`; everything else (string + integer, boolean + integer, object + array ...) is a **conflict**: with `on_conflict="string"` (default) the field becomes `string` and is flagged `conflict`, with `"error"` `SchemaConflictError` is raised. Conversion never guesses: a number is not read as a boolean, a fraction is not cut to an integer, an object is only converted to `string`. Dates and timestamps are not detected from text (a string stays a string until a column asks for `date` / `timestamp`).
+
+**Discovery.** Several samples merge into one `Structure` of `Field`s: name, path, JSON kind, engine type, `nullable` (null seen, or missing from some objects), `conflict`, how many times it was seen, children (objects) and `element` (arrays; an array's element fields are addressed through the array's path: `items.product`). `outline()` is the indented list a designer shows; `to_dict()` is JSON and carries `schema_version`, ready to be stored or compared (schema evolution is a future use of exactly this). Bounds: `max_depth` (deeper containers are kept as opaque JSON text), `max_items` (array elements read per array), `max_fields`. Paths in a Structure are relative to the `root` that was described.
+
+**Errors.** Messages carry the error class's code, the field path and where known the position or a record label, and never a data value, so they are safe in logs and run results. `to_reject(row, error)` gives the `(row, code, message)` the runner already uses, so JSON problems follow the mapping's error policy, error limit and reject file; the framework has no reject mechanism of its own.
+
+**Limitations (first version).** JSONPath: no recursive descent, slices, filters or unions. No JSON Schema validation, no serialisation / generation beyond `to_json_text`, no streaming parser (a document is parsed whole; the CSV cell limit is 64 MB), and a key containing both `'` and `\` needs care in bracket form. Python's recursion limit bounds how deep a document can be processed.
+
+**Integration points (not built yet, the framework is ready for them).** A JSON source / target connector reads and writes through `parse` and `to_json_text`; a JSON preview shows `Structure.outline()`; expression functions such as `JSON_VALUE(field, '$.a.b')` call `jsonx.get`; schema evolution compares two `Structure.to_dict()` results; the designer already uses `designer_view` through `POST /api/v1/transformations/flatten/infer`.
+
+### Flatten / Explode (the first user of the framework)
+
+One new transformation (palette group "Transformations", type `flatten`) that turns a JSON field into columns (nested objects) and rows (arrays). It reads **one incoming field holding JSON**: text from a CSV column or a PostgreSQL json / jsonb column, or an object that is already parsed. Every other incoming field is repeated on each output row.
+
+| Setting | Meaning |
+|---|---|
+| `source` | The incoming field with the JSON. Parsed by `jsonx.parse`. |
+| `root` | Optional path of the object to read from (`data.order`). All other paths are relative to it. A document that is itself an array: leave `root` empty and explode `$`. |
+| `columns` | The output columns: `path` (any `jsonx` path: `customer.address.city`, `$.customer.address.city`, `items[0].product`, `$['odd name']`; under an exploded array `$.items[*].product` and `items.product` are the same), `name` (default: path joined by the delimiter), `type` (`auto` keeps the JSON type, or any engine datatype), `include`. Declared, not discovered at run time, so the fields leaving the node are known when the mapping is validated and propagate downstream. |
+| `delimiter`, `prefix` | How derived names are built: `customer_address_city`, or `customer.address.city` with `.`. Names with a dot cannot be used in expressions. |
+| `explode` | Arrays that become rows, each `{path, on_empty, on_null, index_field}`. `on_empty` / `on_null`: `drop` (the record gives no row, default) or `keep` (one row with NULL element values). `index_field` adds the element position (0-based, integer). Columns under an array start with its path: `items.product`; an array of plain values is read with the array's own path. |
+| `combine` | **Required when more than one array is exploded**, so rows are never multiplied by accident: `hierarchical` (each array inside the previous: `items`, then `items.tags`), `cartesian` (independent arrays, every combination) or `zip` (matched by position, shorter ones padded with NULL). Nested arrays can also be handled by chaining several Flatten nodes. |
+| `null_elements` | `keep` (default; a row with NULL values) or `skip`. |
+| `on_error` | Malformed JSON, an unexpected structure (an explode target that is not an array, a path through an array that is not exploded) or a value that cannot be converted: `reject` (default; code `JSON_MALFORMED`, `JSON_STRUCTURE` or `JSON_TYPE`, follows the error policy and limit), `skip` (counted as filtered) or `null` (one row with NULL columns; for a conversion error only that value becomes NULL). |
+| `keep_fields` | Incoming fields that stay on the output rows (default: all). |
+| `max_rows_per_record` | Default 1,000,000. A record that would produce more is rejected (`JSON_LIMIT`); this also bounds a cartesian blow-up. |
+| `config_version` | Optional, 1. A later engine can read older saved configurations. |
+
+Output names must be unique and must not collide with a kept incoming field: the validation message names the node and the column (same rule as the other nodes). A record is expanded completely before any of its rows leave the node, so a failing record never produces some of its rows. The runner hands rows on in pieces of about 2,000 (`process_chunks`), so a large array does not become one huge batch; one record's rows are held in memory, which is what `max_rows_per_record` limits.
+
+Statistics: records read, records flattened, rows produced, empty / null arrays, null elements, malformed records, structure errors, values set to NULL, and the most rows one record gave. Every row stays accounted for (`rows_in = records flattened + rejected + filtered`, `rows_out = rows produced`).
+
+Designer: the form detects the structure from a pasted sample document (`POST /api/v1/transformations/flatten/infer`: a tree, the arrays found, suggested columns with datatypes), you tick the arrays to explode, adjust the columns, and the designer's "Fields leaving this node" shows the output schema. Saved mappings are versioned by the existing revision / publish mechanism. Try `samples/orders_flatten.json` (with `samples/orders_json.csv`).
+
+Engine changes behind it: `engine/ops_flatten.py` (which contains no JSON parsing, path, conversion or inference logic: it calls `jsonx`), an optional `process_chunks` hook in the runner, and the CSV reader now accepts cells up to 64 MB (the Python default of 128 KB is too small for a JSON document).
+
+Tests: 216 UI tests (`cd tests/ui && node --test`), 569 Python tests (`python3 -m unittest discover -s tests -p 'test_*.py'`; `tests/test_jsonx.py` tests the framework alone, `tests/test_flatten.py` Flatten / Explode including its use of the framework) and `tests/api_smoke_flatten.py` against the running stack.
+
 ## Version M17: Deduplicate and Row Existence
 
 Two transformations, built on the existing node contract, expression engine, designer and run statistics. Nothing else changes

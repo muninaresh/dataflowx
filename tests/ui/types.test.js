@@ -144,3 +144,12 @@ test("matchProblems flags match conditions between datatypes that can never matc
   assert.deepEqual(matchProblems(unknown, "x", { s: ["ID"], r: ["CID"] }, {}), [], "an unknown type is never judged");
   assert.deepEqual(matchProblems(model([]), "s", fields, {}), [], "other node types have no match problems");
 });
+
+test("Flatten / Explode keeps the kept fields' types, gives each column its chosen datatype and the index field is integer", () => {
+  const model = M([N("s", "csv_source", { schema: { ID: "integer", AMT: "decimal" } }),
+    N("f", "flatten", { source: "DOC", keep_fields: ["ID", "AMT"], delimiter: "_", columns: [{ path: "a.b", type: "integer" }, { path: "c" }, { path: "d", name: "dd", type: "date" }, { path: "e", type: "string", include: false }], explode: [{ path: "items", index_field: "POS" }] }),
+    N("g", "flatten", { source: "DOC", columns: [{ path: "x", type: "boolean" }] })], [E("s", "f"), E("f", "g")]);
+  const fields = { s: ["ID", "AMT", "DOC"], f: ["ID", "AMT", "a_b", "c", "dd", "POS"], g: [] };
+  assert.deepEqual(nodeOutputTypes(model, "f", fields, {}), { ID: "integer", AMT: "decimal", a_b: "integer", dd: "date", POS: "integer" }, "auto has no known type; excluded columns are not listed");
+  assert.deepEqual(nodeOutputTypes(model, "g", fields, {}), { ID: "integer", AMT: "decimal", a_b: "integer", dd: "date", POS: "integer", x: "boolean" }, "without keep_fields every incoming field passes through (here: what the first node produced)");
+});
