@@ -168,6 +168,12 @@ export function cleanConfig(type, config) {
   if (Array.isArray(c.outputs)) c.outputs = c.outputs.filter((o) => o && (o.name || o.expr)).map((o) => dropEmpty(o));
   if (Array.isArray(c.fields)) c.fields = c.fields.filter((f) => f && f.target && f.source).map((f) => ({ target: f.target, source: f.source }));
   if (c.strategy !== "truncate_load") delete c.confirm_truncate;
+  if (c.operation && typeof c.operation === "object") {          // the target operation: drop empty optional values, numbers typed as text become numbers
+    const op = dropEmpty(c.operation);
+    for (const key of ["batch_size", "commit_interval", "max_retries"]) if (typeof op[key] === "string") op[key] = op[key].trim() === "" ? undefined : Number(op[key]);
+    if (op.enabled === true) delete op.enabled;
+    c.operation = dropEmpty(op);
+  }
   if (Array.isArray(c.conditions) && type === "row_existence") c.conditions = c.conditions.filter((x) => x && (x.primary || x.reference)).map((x) => ({ primary: x.primary || "", reference: x.reference || "", operator: x.operator || "=" }));
   else if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
@@ -495,7 +501,11 @@ export function summary(node) {
     }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";
-    case "pg_target": case "mysql_target": return c.object ? `${cut(c.object, 18)} · ${c.strategy || ""}` : "choose a table";
+    case "pg_target": case "mysql_target": {
+      if (!c.object) return "choose a table";
+      const op = c.operation && c.operation.enabled !== false && c.operation.mode;
+      return `${cut(c.object, 18)} · ${op ? op.replace("_", " ") : c.strategy || ""}`;
+    }
     default: return node.type;
   }
 }

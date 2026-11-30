@@ -103,6 +103,31 @@ def get_columns(cfg, schema, table):
     return [{"name": r[0], "data_type": r[1], "nullable": r[2] == "YES", "precision": r[3], "scale": r[4]} for r in rows]
 
 
+def get_unique_column_sets(cfg, schema, table):
+    """Column lists covered by a unique index or primary key (partial indexes excluded), or None when it cannot be read.
+    Used only for warnings: a failure here never blocks a mapping."""
+    try:
+        rows = _query(cfg, "SELECT array_agg(a.attname::text ORDER BY k.ord) FROM pg_index i "
+                           "JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                           "CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) "
+                           "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum "
+                           "WHERE n.nspname = %s AND c.relname = %s AND i.indisunique AND i.indpred IS NULL GROUP BY i.indexrelid",
+                      (schema, table))
+        return [list(r[0]) for r in rows if r and r[0]]
+    except Exception:
+        return None
+
+
+def safe_db_message(exc):
+    """A database error text without the row values: the server's 'detail' line (which quotes data) is left out."""
+    diag = getattr(exc, "diag", None)
+    primary = getattr(diag, "message_primary", None)
+    constraint = getattr(diag, "constraint_name", None)
+    if primary:
+        return primary + (f" (constraint {constraint})" if constraint and constraint not in primary else "")
+    return short_error(exc)
+
+
 def describe(cfg, sql):
     """Column names a query would return (runs it with LIMIT 0 inside a read-only transaction)."""
     conn = connect_ro(cfg)

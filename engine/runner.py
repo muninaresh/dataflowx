@@ -120,27 +120,43 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
     limit = next(iter(plan.ops.values())).ctx["limit_rows"]
     stats = {nid: {"type": op.kind, "rows_in": 0, "rows_out": 0, "rejected": 0, "filtered": 0, "written": 0}
              for nid, op in plan.ops.items()}
-    sample, total_rejected = [], 0
+    sample, total_rejected, total_counted = [], 0, 0
+    extended = any(getattr(op, "extended_rejects", False) for op in plan.ops.values())   # operation-aware targets add context columns
     reject_fh = reject_writer = None
     if settings.get("rejects_path"):
         rp = resolve_path(data_root, settings["rejects_path"])
         rp.parent.mkdir(parents=True, exist_ok=True)
         reject_fh = open(rp, "w", newline="", encoding="utf-8")
         reject_writer = csv.writer(reject_fh, lineterminator="\n")
-        reject_writer.writerow(["node", "code", "message", "row_json"])
+        reject_writer.writerow(["node", "code", "message", "row_json"] + (["operation", "category", "run_id", "timestamp"] if extended else []))
 
     def record_rejects(nid, rejected):
-        nonlocal total_rejected
-        for row, code, message in rejected:
+        """A reject is (row, code, message) or (row, code, message, extras). extras may carry the operation attempted,
+        the error category and deliberate=True for rows an operation expression chose to reject (DF_REJECT): those are
+        written and counted like any reject but are not errors, so they never trip error_policy 'fail' or max_errors."""
+        nonlocal total_rejected, total_counted
+        errors = []
+        for item in rejected:
+            row, code, message = item[:3]
+            extras = item[3] if len(item) > 3 else {}
             total_rejected += 1
+            if not extras.get("deliberate"):
+                total_counted += 1
+                errors.append(item)
             if reject_writer:
-                reject_writer.writerow([nid, code, message, json.dumps(row, default=str)])
+                line = [nid, code, message, json.dumps(row, default=str)]
+                if extended:
+                    line += [extras.get("operation") or "", extras.get("category") or "", result["run_id"], _now()]
+                reject_writer.writerow(line)
             if len(sample) < 20:
-                sample.append({"node": nid, "code": code, "message": message})
-        if rejected and policy == "fail":
-            raise RunFailed(f"[{nid}] {rejected[0][1]}: {rejected[0][2]} (error_policy is 'fail')")
-        if max_errors is not None and total_rejected > max_errors:
-            raise RunFailed(f"Error threshold exceeded: {total_rejected} rejected rows (max_errors={max_errors})")
+                entry = {"node": nid, "code": code, "message": message}
+                if extras.get("category"):
+                    entry.update(category=extras["category"], operation=extras.get("operation"))
+                sample.append(entry)
+        if errors and policy == "fail":
+            raise RunFailed(f"[{nid}] {errors[0][1]}: {errors[0][2]} (error_policy is 'fail')")
+        if max_errors is not None and total_counted > max_errors:
+            raise RunFailed(f"Error threshold exceeded: {total_counted} rejected rows (max_errors={max_errors})")
 
     def account(nid, rows_in, res):
         st = stats[nid]
@@ -289,7 +305,9 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         outcomes = {}
         for tid in started_targets:
             plan.ops[tid].rollback()
-            outcomes[tid] = {"status": "rolled_back", "rows_written": 0}
+            early = getattr(plan.ops[tid], "early_committed_rows", 0)   # rows a commit interval had already made permanent
+            outcomes[tid] = ({"status": "partially_committed", "rows_written": early, "rows_committed": early} if early
+                             else {"status": "rolled_back", "rows_written": 0})
         status, error = "failed", f"{type(exc).__name__}: {exc}"
     finally:
         for it in all_iters:                            # release files and database connections of unfinished streams
@@ -306,7 +324,8 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         if details:
             st["details"] = dict(details)
         st["balanced"] = bool(op.balanced(st))
-    result.update(status=status, error=error, nodes=stats, node_order=list(plan.order), targets=outcomes,
+    warnings = [{"node": nid, "message": m} for nid, op in plan.ops.items() for m in getattr(op, "warnings", [])]
+    result.update(status=status, error=error, nodes=stats, warnings=warnings, node_order=list(plan.order), targets=outcomes,
                   rejected_total=total_rejected, rejects_sample=sample,
                   balanced=all(s["balanced"] for s in stats.values()),
                   finished_at=_now(), duration_ms=int((time.time() - t0) * 1000))
