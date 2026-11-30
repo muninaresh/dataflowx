@@ -9,7 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sample = (name) => JSON.parse(readFileSync(path.join(here, "..", "..", "samples", name), "utf8"));
 
 test("sample specs survive a round trip unchanged", () => {
-  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json", "customer_validation.json"]) {
+  for (const f of ["customer_load.json", "pg_customer_load.json", "orders_report.json", "orders_pivot.json", "customer_validation.json", "customer_dedup_exists.json"]) {
     const spec = sample(f);
     assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec, f);
   }
@@ -326,4 +326,70 @@ test("Pivot and Unpivot: defaults, cleaned config and summaries", () => {
   assert.equal(sum("pivot", { pivot_key: "Q", function: "sum", pivot_values: [{ value: "Q1" }, { value: "Q2" }] }), "sum · 2 columns by Q");
   assert.equal(sum("unpivot", { columns: [] }), "choose columns to unpivot");
   assert.equal(sum("unpivot", { columns: ["a", "b"], name_column: "K", value_column: "V" }), "2 columns → K, V");
+});
+
+
+// ---------------------------------------------------------------- Deduplicate and Row Existence
+test("Deduplicate and Row Existence: ports, defaults and the routed-output descriptor", () => {
+  assert.deepEqual(M.outPortsOf("deduplicate"), ["out", "duplicates"]);
+  assert.deepEqual(M.outPortsOf("row_existence"), ["out"]);
+  assert.deepEqual(M.inPortsOf("deduplicate").map((p) => p.name), ["in"]);
+  assert.deepEqual(M.inPortsOf("row_existence").map((p) => p.name), ["primary", "reference"]);
+  assert.deepEqual(M.routePortOf("remove_null_rows"), { port: "rejected", key: "rejected_rows", what: "the removed rows", unlinked: "The rejected output is no longer linked: set “Removed rows” to Discard or Count as rejected, or link it again." });
+  assert.deepEqual(M.routePortOf("deduplicate"), { port: "duplicates", key: "duplicate_rows", what: "the duplicate rows", unlinked: "The duplicates output is no longer linked: set “Duplicate rows” to Discard, or link it again." });
+  assert.deepEqual(M.routePortOf("data_validation"), { port: "invalid", key: "invalid_rows", what: "the invalid records", unlinked: "The invalid output is no longer linked: set “Invalid records” to Discard, Reject or Flag, or link it again." });
+  assert.equal(M.routePortOf("row_existence"), null); assert.equal(M.routePortOf("filter"), null);
+  const m = { base: {}, nodes: [], edges: [] };
+  assert.deepEqual(M.addNode(m, "deduplicate").config, { scope: "columns", columns: [], keep: "first", null_handling: "equal", duplicate_rows: "discard" });
+  assert.deepEqual(M.addNode(m, "row_existence").config, { mode: "exists", conditions: [{ primary: "", reference: "", operator: "=" }], logic: "and", null_handling: "no_match" });
+  assert.deepEqual(m.nodes.map((n) => n.id), ["dedup_1", "exists_1"]);
+});
+
+test("Row Existence takes two named inputs and Deduplicate a second output; the links are refused or saved like the engine expects", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const a = M.addNode(m, "csv_source"), b = M.addNode(m, "csv_source"), x = M.addNode(m, "row_existence"), d = M.addNode(m, "deduplicate"), t = M.addNode(m, "csv_target"), t2 = M.addNode(m, "csv_target");
+  assert.equal(M.connect(m, a.id, x.id, "primary").ok, true);
+  assert.equal(M.connect(m, b.id, x.id, "reference").ok, true);
+  assert.match(M.connect(m, b.id, x.id, "primary").reason, /already has an input on primary/);
+  assert.match(M.connect(m, b.id, x.id, "left").reason, /no input called left/);
+  assert.equal(M.connect(m, a.id, d.id).ok, true);
+  assert.equal(M.connect(m, d.id, t.id, "in", "out").ok, true);
+  assert.equal(M.connect(m, d.id, t2.id, "in", "duplicates").ok, true);
+  assert.match(M.connect(m, x.id, t2.id, "in", "duplicates").reason, /no output called duplicates/);
+  const spec = M.toSpec(m);
+  assert.deepEqual(spec.edges.map((e) => `${e.from}>${e.to}`), [`${a.id}.out>${x.id}.primary`, `${b.id}.out>${x.id}.reference`, `${a.id}.out>${d.id}.in`, `${d.id}.out>${t.id}.in`, `${d.id}.duplicates>${t2.id}.in`]);
+  assert.deepEqual(M.fromSpec(spec).edges.map((e) => [e.toPort, M.fromPortOf(e)]), [["primary", "out"], ["reference", "out"], ["in", "out"], ["in", "out"], ["in", "duplicates"]]);
+});
+
+test("cleanConfig keeps Deduplicate and Row Existence to the settings the engine accepts", () => {
+  assert.deepEqual(M.cleanConfig("deduplicate", { scope: "columns", columns: ["a", "", "b"], exclude: ["x"], keep: "max", value_column: "v", sort: [{ field: "q" }], null_handling: "distinct", duplicate_rows: "route", trim: true, case_sensitive: false, output_columns: ["a", ""] }),
+    { scope: "columns", columns: ["a", "b"], keep: "max", value_column: "v", null_handling: "distinct", duplicate_rows: "route", trim: true, case_sensitive: false, output_columns: ["a"] });
+  assert.deepEqual(M.cleanConfig("deduplicate", { scope: "all", columns: ["a"], exclude: ["load", ""], keep: "sorted_last", value_column: "v", sort: [{ field: "ts", order: "desc" }, { field: "" }, { field: "id" }] }),
+    { scope: "all", exclude: ["load"], keep: "sorted_last", sort: [{ field: "ts", order: "desc", nulls: "last" }, { field: "id", order: "asc", nulls: "last" }] });
+  assert.deepEqual(M.cleanConfig("deduplicate", { scope: "columns", columns: ["a"], keep: "first", value_column: "v", sort: [{ field: "q" }] }), { scope: "columns", columns: ["a"], keep: "first" });
+  // Row Existence conditions are {primary, reference, operator}: never turned into Joiner's {left, right}
+  assert.deepEqual(M.cleanConfig("row_existence", { mode: "not_exists", conditions: [{ primary: "id", reference: "cid" }, { primary: "", reference: "" }, { primary: "amt", reference: "", operator: ">" }], expression: "  ", reference_prefix: "", output_columns: ["id", ""], trim: false }),
+    { mode: "not_exists", conditions: [{ primary: "id", reference: "cid", operator: "=" }, { primary: "amt", reference: "", operator: ">" }], output_columns: ["id"], trim: false });
+  assert.deepEqual(M.cleanConfig("joiner", { conditions: [{ left: "a", right: "b" }, { left: "", right: "" }] }), { conditions: [{ left: "a", right: "b" }] }, "the Joiner is unchanged");
+});
+
+test("summaries for Deduplicate and Row Existence", () => {
+  const sum = (type, config) => M.summary({ type, config });
+  assert.equal(sum("deduplicate", { columns: [] }), "choose the key fields");
+  assert.equal(sum("deduplicate", { columns: ["ID"] }), "ID · keep first");
+  assert.equal(sum("deduplicate", { columns: ["A", "B"], keep: "last" }), "2 fields · keep last");
+  assert.equal(sum("deduplicate", { scope: "all", keep: "max", value_column: "AMT" }), "all fields · largest AMT");
+  assert.equal(sum("deduplicate", { columns: ["ID"], keep: "sorted_first" }), "ID · first by sort");
+  assert.equal(sum("row_existence", { conditions: [{ primary: "", reference: "" }] }), "add match conditions");
+  assert.equal(sum("row_existence", { conditions: [{ primary: "ID", reference: "CID", operator: "=" }] }), "exists · ID=CID");
+  assert.equal(sum("row_existence", { mode: "not_exists", conditions: [{ primary: "ID", reference: "CID" }, { primary: "E", reference: "M" }], logic: "or" }), "not exists · ID=CID or E=M");
+  assert.equal(sum("row_existence", { mode: "not_exists", conditions: [], expression: "a > REF_b" }), "not exists · expression");
+});
+
+test("statLine: the canvas line after a run", () => {
+  assert.equal(M.statLine({ rows_in: 8, rows_out: 6, rejected: 0, filtered: 2, written: 0, details: {} }, "filter"), "in 8 · out 6");
+  assert.equal(M.statLine({ rows_in: 8, rows_out: 4, rejected: 0, filtered: 4, written: 0, details: { rows_removed: 4 } }, "remove_null_rows"), "in 8 · out 4 · removed 4");
+  assert.equal(M.statLine({ rows_in: 8, rows_out: 6, rejected: 1, filtered: 0, written: 0, details: { duplicates_found: 2 } }, "deduplicate"), "in 8 · out 6 · duplicates 2 · rejected 1");
+  assert.equal(M.statLine({ rows_in: 12, rows_out: 2, rejected: 0, filtered: 5, written: 0, details: { primary_in: 7, reference_in: 5 } }, "row_existence"), "primary 7 · ref 5 · out 2");
+  assert.equal(M.statLine({ rows_in: 3, rows_out: 0, rejected: 0, filtered: 0, written: 3 }, "csv_target"), "in 3 · out 0 · written 3");
 });

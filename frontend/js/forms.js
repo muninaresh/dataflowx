@@ -285,7 +285,10 @@ function mappingGrid(ctx, node) {
 
 /** Friendly names for the statistics an operator reports (run results and the node form). */
 const STAT_LABELS = {
-  rows_checked: "Rows checked", rows_kept: "Rows kept", rows_removed: "Rows removed (NULL found)", rows_routed: "Rows sent to the rejected output",
+  rows_checked: "Rows checked", rows_kept: "Rows kept", rows_removed: "Rows removed (NULL found)", rows_routed: "Rows sent to the second output",
+  duplicates_found: "Duplicate rows (not kept)", duplicate_groups: "Keys that had duplicates", distinct_keys: "Distinct keys", null_key_rows: "Rows with a NULL key (never duplicates)",
+  primary_in: "Primary rows", reference_in: "Reference rows", matched: "Primary rows with a match", unmatched: "Primary rows without a match",
+  reference_keys: "Reference entries held in memory", strategy: "Matching strategy",
   rows_valid: "Valid records", rows_warning: "Valid records with warnings", rows_invalid: "Invalid records", rows_to_invalid_output: "Records sent to the invalid output", failed_rule_total: "Rule failures in total",
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
@@ -301,12 +304,12 @@ export function statLabel(key) {
 
 /** Choose fields from the incoming ones: click to add or remove. `ordered` also lists the choice with up / down / remove (order matters for a hash).
  *  Without known incoming fields (input not linked yet) it falls back to a comma separated text box. `list` is edited in place. */
-function columnPicker(ctx, list, onChange, { ordered = false } = {}) {
+function columnPicker(ctx, list, onChange, { ordered = false, port = "in" } = {}) {
   const box = h("div", { class: "colpick", "data-role": "column-picker" });
-  let seen = JSON.stringify(ctx.fields("in"));
+  let seen = JSON.stringify(ctx.fields(port));
   const set = (next) => { list.splice(0, list.length, ...next); onChange(); render(); };
   const render = () => {
-    const incoming = ctx.fields("in");
+    const incoming = ctx.fields(port);
     const missing = incoming.length ? list.filter((c) => !incoming.includes(c)) : [];
     const move = (i, d) => { const next = list.slice(); const j = i + d; if (j < 0 || j >= next.length) return; [next[i], next[j]] = [next[j], next[i]]; set(next); };
     box.replaceChildren(...[
@@ -328,7 +331,7 @@ function columnPicker(ctx, list, onChange, { ordered = false } = {}) {
     ].filter(Boolean));
   };
   render();
-  ctx.onFields(() => { const now = JSON.stringify(ctx.fields("in")); if (now !== seen) { seen = now; render(); } });
+  ctx.onFields(() => { const now = JSON.stringify(ctx.fields(port)); if (now !== seen) { seen = now; render(); } });
   return box;
 }
 
@@ -603,6 +606,88 @@ export function nodeForm(node, ctx) {
         c.columns.length ? h("details", { class: "advanced" }, h("summary", {}, "Names for the old columns (optional)"), labelBox,
           h("p", { class: "help" }, "By default the name column holds the column's own name.")) : null,
         h("p", { class: "help" }, "Every other incoming field is kept on each new row as an identifier."),
+        lastRunStats(ctx, node),
+      ].filter(Boolean);
+      break;
+    }
+    case "deduplicate": {
+      if (!Array.isArray(c.columns)) c.columns = [];
+      if (!Array.isArray(c.exclude)) c.exclude = [];
+      if (!Array.isArray(c.output_columns)) c.output_columns = [];
+      const all = c.scope === "all", keep = c.keep || "first", mode = c.duplicate_rows || "discard", linked = ctx.outLinks ? ctx.outLinks("duplicates") : 0;
+      if ((keep === "sorted_first" || keep === "sorted_last") && !Array.isArray(c.sort)) c.sort = [{ field: "", order: "asc", nulls: "last" }];
+      const KEEP_HELP = { first: "The first row that arrives for each key. Rows are passed on as they arrive.", last: "The last row that arrives for each key. Rows are held until the end of the input.",
+        min: "The row with the smallest value of the field below. A NULL is never the smallest; if equal, the earliest row is kept.", max: "The row with the largest value of the field below. A NULL is never the largest; if equal, the earliest row is kept.",
+        sorted_first: "Sort the rows of each key as below and keep the first one. If the sort fields are equal, the earliest row is kept.", sorted_last: "Sort the rows of each key as below and keep the last one. If the sort fields are equal, the latest row is kept." };
+      body = [
+        h("div", { class: "optgrid" },
+          field("Duplicates are rows with the same", selectInput(all ? "all" : "columns", [["columns", "Selected fields (a composite key when several)"], ["all", "Values in every field"]], (v) => { c.scope = v; t(); ctx.refreshPanel(); }),
+            all ? "Every incoming field is compared, except the ones you leave out below." : "Rows are the same when all the selected fields are the same.")),
+        all ? field("Leave out of the comparison (optional)", columnPicker(ctx, c.exclude, t), "For example load dates or other audit fields that should not make two rows different.")
+          : field("Key fields", columnPicker(ctx, c.columns, t), "The fields that identify a duplicate, for example CUSTOMER_ID."),
+        h("div", { class: "optgrid" },
+          field("Row to keep", selectInput(keep, [["first", "First row"], ["last", "Last row"], ["min", "Smallest value of a field"], ["max", "Largest value of a field"], ["sorted_first", "First row of a sort order"], ["sorted_last", "Last row of a sort order"]],
+            (v) => { c.keep = v; if (v === "min" || v === "max") c.value_column = c.value_column || ""; t(); ctx.refreshPanel(); }), KEEP_HELP[keep]),
+          keep === "min" || keep === "max" ? field(keep === "min" ? "Smallest value of" : "Largest value of", fieldPicker(ctx, "in", c.value_column || "", (v) => { c.value_column = v; t(); }, "choose a field")) : null),
+        keep === "sorted_first" || keep === "sorted_last" ? field("Sort order", rowsEditor({
+          rows: c.sort, columns: [{ key: "field", pick: pick("in", "field") }, { key: "order", options: [["asc", "ascending"], ["desc", "descending"]] }, { key: "nulls", options: [["last", "empty last"], ["first", "empty first"]] }],
+          onChange: t, addLabel: "+ add sort field", blank: () => ({ field: "", order: "asc", nulls: "last" }),
+        }), "Several fields can be used: the next one decides when the previous ones are equal.") : null,
+        h("div", { class: "optgrid" },
+          field("Rows with an empty (NULL) key field", selectInput(c.null_handling || "equal", [["equal", "Are duplicates of each other"], ["distinct", "Are never duplicates (all kept)"]], (v) => { c.null_handling = v; t(); })),
+          field("Duplicate rows", selectInput(mode, [["discard", "Discard (counted as filtered)"], ["route", "Send to the “duplicates” output"]], (v) => { c.duplicate_rows = v; t(); ctx.refreshPanel(); }),
+            mode === "route" ? "Drag from this node's lower “duplicates” dot to another node, for example a target file." : "They are dropped. Their number is shown in the run statistics."),
+          h("div", { class: "field" },
+            checkInput(c.trim === true, (v) => { c.trim = v; t(); }, "Ignore spaces at the start and end of text"),
+            checkInput(c.case_sensitive === false, (v) => { c.case_sensitive = !v; t(); }, "Ignore upper / lower case"))),
+        mode === "route" && !linked ? h("p", { class: "warn", "data-role": "route-unlinked" }, "The “duplicates” output is not linked yet: link it to a node, or choose Discard.") : null,
+        mode !== "route" && linked ? h("p", { class: "warn", "data-role": "route-ignored" }, "The “duplicates” output is linked but duplicate rows are not sent there. Choose “Send to the duplicates output”.") : null,
+        h("details", { class: "advanced" }, h("summary", {}, "Fields that leave this node (optional)"),
+          field("Only these fields", columnPicker(ctx, c.output_columns, t, { ordered: true }), "Leave empty to pass every incoming field. The key and sort fields do not have to be among them.")),
+        h("p", { class: "help" }, "Kept rows leave in the order they arrived. Memory: one entry per distinct key (and, except for “first row”, one held row per key); the run stops with a message if there are more than the mapping's buffered-rows limit."),
+        lastRunStats(ctx, node),
+      ].filter(Boolean);
+      break;
+    }
+    case "row_existence": {
+      if (!Array.isArray(c.conditions)) c.conditions = [];
+      if (!Array.isArray(c.output_columns)) c.output_columns = [];
+      const prefix = c.reference_prefix || "REF_", exists = c.mode !== "not_exists";
+      const warnings = h("div", { "data-role": "match-problems" });
+      const logicShown = c.conditions.length > 1;                    // the AND / OR choice only makes sense with several conditions
+      const showProblems = () => warnings.replaceChildren(...(ctx.matchProblems ? ctx.matchProblems() : []).map((m) => h("p", { class: "warn", "data-role": "match-problem" }, m)));
+      showProblems();
+      ctx.onFields(showProblems);
+      const chips = h("div", { class: "chips" });
+      const fillChips = () => {
+        const p = ctx.fields("primary"), r = ctx.fields("reference");
+        chips.replaceChildren(...(p.length || r.length ? [...p.map((n) => chipButton(n)), ...r.map((n) => chipButton(`${prefix}${n}`, { class: "chip fn" }))] : [h("small", { class: "help" }, "Connect both inputs to see their fields.")]));
+      };
+      fillChips();
+      let chipsSeen = JSON.stringify([ctx.fields("primary"), ctx.fields("reference")]);
+      ctx.onFields(() => { const now = JSON.stringify([ctx.fields("primary"), ctx.fields("reference")]); if (now !== chipsSeen) { chipsSeen = now; fillChips(); } });
+      body = [
+        field("Pass primary rows that", selectInput(exists ? "exists" : "not_exists", [["exists", "Exist: have a matching reference row"], ["not_exists", "Do not exist: have no matching reference row"]], (v) => { c.mode = v; t(); ctx.refreshPanel(); }),
+          exists ? "Like SQL EXISTS (a semi-join): each primary row comes out once, however many reference rows match. No reference field is added."
+            : "Like SQL NOT EXISTS (an anti-join): primary rows with no match. A row with an empty (NULL) key has no match, so it passes."),
+        field("Match when", rowsEditor({
+          rows: c.conditions, columns: [{ key: "primary", pick: pick("primary", "primary field") }, { key: "operator", options: [["=", "="], ["<>", "<>"], ["<", "<"], ["<=", "<="], [">", ">"], [">=", ">="]] }, { key: "reference", pick: pick("reference", "reference field") }],
+          onChange: () => { t(); showProblems(); if ((c.conditions.length > 1) !== logicShown) ctx.refreshPanel(); }, addLabel: "+ add condition", blank: () => ({ primary: "", reference: "", operator: "=" }),
+        }), "Several conditions make a composite key. Equal fields (=) are matched through a hash lookup, which is the fast way."),
+        logicShown ? field("Conditions are combined with", selectInput(c.logic || "and", [["and", "AND: all of them must match"], ["or", "OR: any of them may match"]], (v) => { c.logic = v; t(); })) : null,
+        warnings,
+        field("Advanced condition (optional)", trackFocus(textArea(c.expression ?? "", (v) => { c.expression = v; t(); }, 3, { placeholder: `amount >= ${prefix}limit AND ${prefix}status = 'ACTIVE'` })),
+          `Use primary fields by name and reference fields with the prefix ${prefix}. With conditions above, both must hold. Without an equality condition every primary row is compared with every reference row, which is slow for large inputs.`),
+        h("div", { class: "helper" }, h("h4", {}, `Primary fields, and reference fields (${prefix}…): click to insert`), chips, ...functionPanel(ctx)),
+        h("div", { class: "optgrid" },
+          field("Empty (NULL) values", selectInput(c.null_handling || "no_match", [["no_match", "Match nothing, not even another NULL"], ["match", "A NULL matches a NULL (with =)"]], (v) => { c.null_handling = v; t(); })),
+          h("div", { class: "field" },
+            checkInput(c.trim === true, (v) => { c.trim = v; t(); }, "Ignore spaces at the start and end of text"),
+            checkInput(c.case_sensitive === false, (v) => { c.case_sensitive = !v; t(); }, "Ignore upper / lower case"))),
+        h("details", { class: "advanced" }, h("summary", {}, "More options"),
+          h("div", { class: "optgrid" }, field("Prefix of reference fields in the advanced condition", textInput(c.reference_prefix ?? "", (v) => { c.reference_prefix = v; t(); ctx.refreshPanel(); }, { placeholder: "REF_" }), "Change it when a primary field already starts with REF_.")),
+          field("Fields that leave this node (optional)", columnPicker(ctx, c.output_columns, t, { ordered: true, port: "primary" }), "Only primary fields can leave. Leave empty to pass every primary field.")),
+        h("p", { class: "help" }, "Put the smaller input on the reference side: it is read completely and held in memory before the primary rows are checked."),
         lastRunStats(ctx, node),
       ].filter(Boolean);
       break;

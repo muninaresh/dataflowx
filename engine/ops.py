@@ -117,7 +117,8 @@ class Op:
     max_inputs = 1  # kept for older code; the graph uses input_ports
     input_ports = {"in": 1}  # port name -> maximum number of links; sources have none
     multi_input = False      # True: out_fields receives {port: [fields of each link]}
-    shape = "unary"          # how the runner drives it: source, unary, union, blocking, join, split
+    shape = "unary"          # how the runner drives it: source, unary, union, blocking, join, split, blocking_split
+    join_ports = ("left", "right")  # a "join" operator: (the input that is streamed, the input that is read completely and held first)
     is_target = False
     output_ports = ("out",)  # a "split" operator has more than one, e.g. ("out", "rejected"); rows for the others come back in Batch.ports
     linked_outputs = frozenset()  # output ports that have a link; the graph builder fills it in before out_fields() runs

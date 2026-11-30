@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 18, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 20, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +862,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "pivot", "unpivot", "csv_target", "pg_target"];
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "deduplicate", "row_existence", "pivot", "unpivot", "csv_target", "pg_target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -1990,4 +1990,129 @@ test("Data Validation: the sample template loads as a valid mapping with two out
   assert.deepEqual(spec.edges.filter((e) => e.from.startsWith("dv_customers")).map((e) => e.from), ["dv_customers.out", "dv_customers.invalid"]);
   const M = await import("../../frontend/js/model.js");
   assert.deepEqual(M.toSpec(M.fromSpec(spec)), spec);
+});
+
+
+// ---------------------------------------------------------------- Deduplicate and Row Existence
+const nodeConfig = async (id) => (await savedSpec()).nodes.find((n) => n.id === id).config;
+const selectsOf = (el) => findAll(el, (e) => e.tagName === "select");
+const rowsOf = () => findAll(root(), (e) => e.classList.contains("row") && selectsOf(e).length);
+const setSelect = (sel, value) => { sel.value = value; sel.dispatch("change"); };
+
+test("Deduplicate has a second output; linking it switches the node to route mode, and deleting the link says so", async () => {
+  await openDesigner(); await analyzed();
+  addNode("deduplicate"); addNode("csv_target");
+  const outs = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "dedup_1");
+  assert.deepEqual(outs.map((o) => o.attrs["data-out-port"]), ["out", "duplicates"]);
+  assert.ok(find(nodes().find((n) => n.attrs["data-node"] === "dedup_1"), (e) => e.classList.contains("plabel") && text(e) === "duplicates"));
+  dragLink("flt_active", "out", "dedup_1");
+  dragLink("dedup_1", "duplicates", "tgt_1");
+  assert.match(text(document.getElementById("toasts")), /Deduplicate now routes the duplicate rows to this link/);
+  assert.equal(allByClass(root(), "edge").filter((e) => e.classList.contains("rejected")).length, 1, "the routed link is drawn in the second-output colour");
+  const spec = await savedSpec();
+  assert.ok(spec.edges.some((e) => e.from === "dedup_1.duplicates" && e.to === "tgt_1.in"));
+  assert.equal(spec.nodes.find((n) => n.id === "dedup_1").config.duplicate_rows, "route");
+  const hit = findAll(root(), (e) => e.classList.contains("edge-hit") && e.attrs["data-from-port"] === "duplicates")[0];
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: hit, clientX: 1, clientY: 1 });
+  click(byAttr(root(), "data-action", "delete"));
+  assert.match(text(document.getElementById("toasts")), /duplicates output is no longer linked/);
+});
+
+test("Deduplicate form: key fields, retention rule with its own settings, NULLs and what happens to duplicates", async () => {
+  await openDesigner(); await analyzed();
+  addNode("deduplicate"); addNode("csv_target");
+  dragLink("flt_active", "out", "dedup_1");
+  reselect("dedup_1");
+  const pickers = findAll(root(), (e) => e.attrs["data-role"] === "column-picker");
+  assert.equal(pickers.length, 2, "one picker for the key fields, one (folded away) for the fields that leave the node");
+  assert.deepEqual(findAll(pickers[0], (e) => e.classList.contains("chip") && e.attrs["data-col"] && e.tagName === "button").map((c) => c.attrs["data-col"]), ["CUSTOMER_ID", "STATUS", "BALANCE"]);
+  click(chip("CUSTOMER_ID"));
+  assert.equal(chip("CUSTOMER_ID").attrs["aria-pressed"], "true");
+  // first row: no extra setting is asked for
+  assert.equal(selectsOf(root()).filter((e) => e.childNodes.some((o) => o.value === "BALANCE")).length, 0, "no value field is asked for with 'first row'");
+  choose("max");
+  assert.equal(selectsOf(root()).filter((e) => e.childNodes.some((o) => o.value === "BALANCE")).length, 1, "'largest value' asks for the field");
+  setSelect(selectsOf(root()).filter((e) => e.childNodes.some((o) => o.value === "BALANCE"))[0], "BALANCE");
+  choose("distinct");
+  assert.deepEqual(await nodeConfig("dedup_1"), { scope: "columns", columns: ["CUSTOMER_ID"], keep: "max", value_column: "BALANCE", null_handling: "distinct", duplicate_rows: "discard" });
+  // a sort order replaces the value field, and the value field is no longer saved
+  choose("sorted_last");
+  const sortRow = rowsOf()[0];
+  setSelect(selectsOf(sortRow)[0], "BALANCE"); setSelect(selectsOf(sortRow)[1], "desc");
+  const cfg = await nodeConfig("dedup_1");
+  assert.deepEqual(cfg, { scope: "columns", columns: ["CUSTOMER_ID"], keep: "sorted_last", sort: [{ field: "BALANCE", order: "desc", nulls: "last" }], null_handling: "distinct", duplicate_rows: "discard" });
+  // routing needs a link
+  choose("route");
+  assert.ok(byAttr(root(), "data-role", "route-unlinked"));
+  dragLink("dedup_1", "duplicates", "tgt_1");
+  reselect("dedup_1");
+  assert.equal(byAttr(root(), "data-role", "route-unlinked"), undefined);
+  choose("discard");
+  assert.ok(byAttr(root(), "data-role", "route-ignored"), "a linked duplicates output with Discard is flagged");
+});
+
+test("Deduplicate form: every field as the key, with fields left out", async () => {
+  await openDesigner(); await analyzed();
+  addNode("deduplicate"); addNode("csv_target");
+  dragLink("flt_active", "out", "dedup_1");
+  reselect("dedup_1");
+  click(chip("CUSTOMER_ID"));
+  choose("all");
+  reselect("dedup_1");
+  assert.match(text(sectionOf("properties-panel")), /Leave out of the comparison/);
+  click(chip("BALANCE"));
+  assert.deepEqual(await nodeConfig("dedup_1"), { scope: "all", exclude: ["BALANCE"], keep: "first", null_handling: "equal", duplicate_rows: "discard" }, "the key list of the other scope is not saved");
+});
+
+test("Row Existence form: two inputs, mode, conditions with operators, OR logic, advanced condition and output fields", async () => {
+  await openDesigner(); await analyzed();
+  addNode("row_existence"); addNode("csv_target");
+  const ins = findAll(nodes().find((n) => n.attrs["data-node"] === "exists_1"), (e) => e.classList.contains("port-in")).map((p) => p.attrs["data-port"]);
+  assert.deepEqual(ins, ["primary", "reference"]);
+  dragLink("flt_active", "out", "exists_1", "primary");
+  dragLink("src_customers", "out", "exists_1", "reference");
+  reselect("exists_1");
+  const row = () => rowsOf()[0];
+  setSelect(selectsOf(row())[0], "CUSTOMER_ID"); setSelect(selectsOf(row())[2], "CUSTOMER_ID");
+  assert.equal(byAttr(root(), "data-role", "match-problem"), undefined, "integer matches integer");
+  assert.equal(selectHavingOption("or"), undefined, "the AND / OR choice only appears with several conditions");
+  click(find(root(), (e) => e.classList.contains("add") && /add condition/.test(text(e))));
+  assert.ok(selectHavingOption("or"), "with two conditions the logic can be chosen");
+  setSelect(selectsOf(rowsOf()[1])[0], "BALANCE"); setSelect(selectsOf(rowsOf()[1])[1], ">="); setSelect(selectsOf(rowsOf()[1])[2], "BALANCE");
+  choose("not_exists"); choose("or"); choose("match");
+  const box = findAll(root(), (e) => e.tagName === "textarea" && /REF_/.test(e.attrs.placeholder || ""))[0];
+  box.value = "BALANCE > REF_BALANCE"; box.dispatch("input");
+  const cfg = await nodeConfig("exists_1");
+  assert.deepEqual(cfg, { mode: "not_exists", conditions: [{ primary: "CUSTOMER_ID", reference: "CUSTOMER_ID", operator: "=" }, { primary: "BALANCE", reference: "BALANCE", operator: ">=" }],
+    logic: "or", null_handling: "match", expression: "BALANCE > REF_BALANCE" });
+  assert.ok(find(root(), (e) => e.attrs["data-insert"] === "REF_BALANCE"), "reference fields can be inserted with their prefix");
+  assert.ok(find(root(), (e) => e.attrs["data-insert"] === "BALANCE"), "and primary fields without");
+});
+
+test("Row Existence warns about datatypes that can never match, and the warning goes away when fixed", async () => {
+  await openDesigner(); await analyzed();
+  addNode("row_existence");
+  dragLink("flt_active", "out", "exists_1", "primary");
+  dragLink("src_customers", "out", "exists_1", "reference");
+  reselect("exists_1");
+  setSelect(selectsOf(rowsOf()[0])[0], "CUSTOMER_ID"); setSelect(selectsOf(rowsOf()[0])[2], "STATUS");     // integer against text
+  await act("save");
+  const warn = () => findAll(root(), (e) => e.attrs["data-role"] === "match-problem");
+  reselect("exists_1");
+  assert.equal(warn().length, 1);
+  assert.match(text(warn()[0]), /CUSTOMER_ID is a number \(integer\) but STATUS is text \(string\): they can never match/);
+  setSelect(selectsOf(rowsOf()[0])[2], "CUSTOMER_ID");
+  assert.equal(warn().length, 0);
+});
+
+test("Row Existence: statistics from a run on the canvas and in the form", async () => {
+  await openDesigner(); await analyzed();
+  addNode("row_existence");
+  overrides["POST /mappings/m1/run"] = { execution_id: "e8", status: "succeeded", revision: 2, version: null, result: { status: "succeeded", duration_ms: 5, balanced: true, rejected_total: 0, node_order: ["src_customers", "exists_1"],
+    nodes: { src_customers: { type: "csv_source", rows_in: 8, rows_out: 8, rejected: 0, filtered: 0, written: 0, balanced: true },
+      exists_1: { type: "row_existence", rows_in: 12, rows_out: 2, rejected: 0, filtered: 5, written: 0, balanced: true, details: { primary_in: 7, reference_in: 5, matched: 2, unmatched: 5, reference_keys: 2, strategy: "hash_set" } } }, targets: {}, rejects_sample: [] } };
+  await act("run-draft");
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "exists_1")), /primary 7 · ref 5 · out 2/);
+  assert.match(text(root()), /Matching strategy/);
+  assert.match(text(root()), /Primary rows without a match/);
 });

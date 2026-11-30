@@ -1,0 +1,5 @@
+CUSTOMER_ID,REASON
+2,fraud
+2,chargeback
+4,sanctions
+99,not a customer
