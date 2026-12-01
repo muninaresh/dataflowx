@@ -612,9 +612,9 @@ class DataValidationTests(Base):
 
     def test_the_same_message_from_several_rules_is_said_once_but_every_rule_is_listed(self):
         rules = [{"name": f"r{i}", "type": "data_type", "column": "n", "expected": "integer"} for i in (1, 2, 3)]
-        self.flow(rules=rules, csv_text="id,n\n1,abc\n", metadata={"messages": "M", "failed_rules": "R", "error_count": "N", "details": "D"})
+        self.flow(rules=rules, csv_text="id,n\n1,abc\n", metadata={"messages": "M", "failed_rules": "R", "error_count": "ERR_N", "details": "D"})   # not "N": the data column is "n" and names are compared ignoring case (M20)
         row = self.read("invalid.csv")[0]
-        self.assertEqual((row["M"], row["R"], row["N"]), ("n is not a valid whole number", "r1, r2, r3", "3"))
+        self.assertEqual((row["M"], row["R"], row["ERR_N"]), ("n is not a valid whole number", "r1, r2, r3", "3"))
         self.assertEqual(len(json.loads(row["D"])), 3)
 
     def test_custom_messages_and_placeholders(self):

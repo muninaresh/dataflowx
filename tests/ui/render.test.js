@@ -1653,7 +1653,7 @@ test("Unpivot form: choose columns, rename name / value columns, labels, mixed d
   assert.equal(c.name_column, "FIELD"); assert.equal(c.value_column, "AMOUNT");
 });
 
-// ================= MySQL connector =================
+// ================= MySQL connector ==========
 const MYSQL_CONN = { id: "c2", name: "demo_mysql", type: "mysql", config: { host: "mysql", port: 3306, database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable" }, secret_ref: "env:DFX_SECRET_DEMO_MYSQL" };
 const PG_CONN = { id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u", sslmode: "prefer" }, secret_ref: "env:DFX_SECRET_DEMO_PG" };
 const mysqlSpec = JSON.parse(JSON.stringify(pgSpec).replaceAll("pg_source", "mysql_source").replaceAll("pg_target", "mysql_target")
@@ -2203,4 +2203,229 @@ test("Flatten run statistics: the canvas and the form show rows in and out, and 
   await act("run-draft");
   assert.match(text(nodes().find((n) => n.attrs["data-node"] === "flat_1")), /in 2 · out 5/);
   assert.match(text(root()), /Rows produced/); assert.match(text(root()), /Empty arrays/);
+});
+
+// ---------------------------------------------------------------- M15: the Joiner (datatype check, advanced condition, output columns, save blocking)
+const joinSubtab = (k) => byAttr(root(), "data-subtab", k);
+const openJoiner = async () => { await openOrders(); selectNode("join_customers"); };
+const joinSpec = async () => (await savedSpec()).nodes.find((n) => n.id === "join_customers").config;
+const condSelects = () => findAll(find(root(), (e) => e.classList.contains("row")), (e) => e.tagName === "select");
+const setSel = (sel, v) => { sel.value = v; sel.dispatch("change"); };
+const MISMATCH = "[join_customers] data type mismatch in the join condition: left field 'STATUS' is string but right field 'BALANCE' is decimal. Choose columns of the same type";
+
+test("M15 Joiner: three tabs, the simple column pairs stay the default", async () => {
+  await openJoiner();
+  assert.deepEqual(findAll(root(), (e) => e.attrs["data-subtab"]).map((e) => text(e)), ["Join", "Advanced Condition", "Output Columns"]);
+  assert.equal(joinSubtab("join").attrs["aria-selected"], "true");
+  assert.match(text(sectionOf("properties-panel")), /Join condition/);
+  assert.ok(!byAttr(root(), "data-role", "join-advanced-active"));
+  assert.equal(condSelects()[0].value, "CUSTOMER_ID");
+  assert.equal(condSelects()[1].value, "CUSTOMER_ID");
+  assert.equal(text(byAttr(root(), "data-role", "join-type-ok")), "CUSTOMER_ID (integer) = CUSTOMER_ID (integer)");
+  const cfg = await joinSpec();
+  assert.equal(cfg.condition_mode, undefined, "simple mode is not written to the mapping");
+  assert.equal(cfg.output_columns, undefined, "nothing is customised until you change it");
+  assert.deepEqual(cfg.conditions, [{ left: "CUSTOMER_ID", right: "CUSTOMER_ID" }]);
+});
+
+test("M15 Joiner: choosing columns of different datatypes shows both columns and types at once", async () => {
+  await openJoiner();
+  setSel(condSelects()[0], "STATUS");                                   // string (an unlisted CSV column)
+  setSel(condSelects()[1], "BALANCE");                                  // decimal
+  const bad = byAttr(root(), "data-role", "join-type-error");
+  assert.ok(bad, "mismatch shown immediately");
+  assert.match(text(bad), /left STATUS is string but right BALANCE is decimal/);
+  assert.ok(!byAttr(root(), "data-role", "join-type-ok"));
+  setSel(condSelects()[0], "AMOUNT");                                   // decimal: number types are compatible
+  assert.ok(!byAttr(root(), "data-role", "join-type-error"));
+  assert.match(text(byAttr(root(), "data-role", "join-type-ok")), /AMOUNT \(decimal\) = BALANCE \(decimal\)/);
+  setSel(condSelects()[0], "ORDER_ID");                                 // integer against decimal is fine as well
+  assert.ok(!byAttr(root(), "data-role", "join-type-error"));
+});
+
+test("M15 Joiner: the engine's message is listed, the node is marked, and Save is blocked until it is fixed", async () => {
+  await openJoiner();
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([MISMATCH], expFields);
+  setSel(find(root(), (e) => e.tagName === "select" && e.value === "inner"), "left");            // any edit asks the engine to check again
+  await waitFor(() => !byAttr(root(), "data-role", "join-errors").hidden, "the engine's message appears");
+  assert.match(text(byAttr(root(), "data-role", "join-errors")), /data type mismatch .*STATUS.*string.*BALANCE.*decimal/);
+  assert.ok(nodes().find((n) => n.attrs["data-node"] === "join_customers").classList.contains("err"), "marked on the canvas");
+  await waitFor(() => byAttr(root(), "data-action", "save").hasAttribute("disabled"), "Save is disabled");
+  assert.match(byAttr(root(), "data-action", "save").attrs.title, /datatype or column name/);
+  const puts = () => calls.filter((c) => c.method === "PUT").length;
+  const before = puts();
+  click(byAttr(root(), "data-action", "save")); await sleep(50); await flush();
+  assert.equal(puts(), before, "nothing was saved");
+  assert.match(text(document.getElementById("toasts")), /cannot be saved until these are resolved/);
+  assert.match(text(sectionOf("properties-panel")), /data type mismatch/, "the results tab lists what blocks the save");
+  click(byAttr(root(), "data-tab", "node"));
+  // fixed: the engine is happy again and Save works
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], expFields);
+  setSel(find(root(), (e) => e.tagName === "select" && e.value === "left"), "inner");
+  await waitFor(() => !byAttr(root(), "data-action", "save").hasAttribute("disabled"), "Save is enabled again");
+  await act("save");
+  assert.equal(puts(), before + 1);
+});
+
+test("M15 Joiner: a run or publish that needs a save is blocked too (the save is refused first)", async () => {
+  await openJoiner();
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([MISMATCH], expFields);
+  setSel(find(root(), (e) => e.tagName === "select" && e.value === "inner"), "left");
+  await waitFor(() => byAttr(root(), "data-action", "save").hasAttribute("disabled"), "blocked");
+  await act("run-draft");
+  assert.ok(!calls.some((c) => c.method === "PUT" || c.path === "/mappings/m1/run"), "neither saved nor run");
+});
+
+test("M15 Joiner: the Advanced Condition tab lists both inputs' columns with datatypes and inserts them into the formula", async () => {
+  await openJoiner();
+  click(joinSubtab("advanced"));
+  const area = byAttr(root(), "data-role", "join-condition");
+  assert.ok(area);
+  const chips = findAll(root(), (e) => e.attrs["data-insert"] && e.classList.contains("chip")).filter((e) => !e.classList.contains("op"));
+  const names = chips.map((e) => e.attrs["data-insert"]);
+  for (const n of ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "cust_CUSTOMER_ID", "CUSTOMER_NAME", "cust_STATUS", "BALANCE", "SIGNUP_DATE"]) assert.ok(names.includes(n), n);
+  assert.match(text(chips.find((e) => e.attrs["data-insert"] === "BALANCE")), /BALANCE\s*decimal/);
+  assert.match(chips.find((e) => e.attrs["data-insert"] === "cust_STATUS").attrs.title, /already used on the left/);
+  area.dispatch("focus");
+  click(chips.find((e) => e.attrs["data-insert"] === "AMOUNT"));
+  assert.match(area.value, /AMOUNT/);
+  click(find(root(), (e) => e.classList.contains("op") && e.attrs["data-insert"] === " AND "));
+  assert.match(area.value, /AMOUNT AND $/);
+});
+
+test("M15 Joiner: the advanced condition is only used once switched on, and switching off keeps the text", async () => {
+  await openJoiner();
+  click(joinSubtab("advanced"));
+  const area = byAttr(root(), "data-role", "join-condition");
+  area.value = "CUSTOMER_ID = cust_CUSTOMER_ID AND (AMOUNT > BALANCE OR STATUS = 'PAID')"; area.dispatch("input");
+  let cfg = await joinSpec();
+  assert.equal(cfg.condition_mode, undefined, "typing alone does not switch the mode");
+  assert.equal(cfg.condition, "CUSTOMER_ID = cust_CUSTOMER_ID AND (AMOUNT > BALANCE OR STATUS = 'PAID')");
+  const use = find(root(), (e) => e.tagName === "input" && e.attrs.type === "checkbox");
+  use.checked = true; use.dispatch("change");
+  cfg = await joinSpec();
+  assert.equal(cfg.condition_mode, "advanced");
+  assert.match(text(nodes().find((n) => n.attrs["data-node"] === "join_customers")), /advanced condition/);
+  assert.match(text(byAttr(root(), "data-subtab", "advanced")), /in use/);
+  click(joinSubtab("join"));
+  assert.ok(byAttr(root(), "data-role", "join-advanced-active"), "the Join tab says the column pairs are ignored");
+  click(byAttr(root(), "data-action", "use-simple"));
+  cfg = await joinSpec();
+  assert.equal(cfg.condition_mode, undefined);
+  assert.match(cfg.condition, /AMOUNT > BALANCE/, "the text is kept");
+  assert.deepEqual(cfg.conditions, [{ left: "CUSTOMER_ID", right: "CUSTOMER_ID" }], "the column pairs are kept too");
+});
+
+test("M15 Joiner: Validate condition asks the engine about the draft text, without saving anything", async () => {
+  await openJoiner();
+  click(joinSubtab("advanced"));
+  const area = byAttr(root(), "data-role", "join-condition");
+  area.value = "AMOUNT > 5"; area.dispatch("input");
+  const puts = calls.filter((c) => c.method === "PUT").length;
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], expFields);
+  click(byAttr(root(), "data-action", "validate-join-condition"));
+  await waitFor(() => /is valid/.test(text(byAttr(root(), "data-role", "join-condition-result"))), "valid answer");
+  const sent = calls.filter((c) => c.path === "/mappings/m1/analyze").pop().body.spec.nodes.find((n) => n.id === "join_customers").config;
+  assert.equal(sent.condition_mode, "advanced", "the draft is checked as the advanced condition even while the switch is off");
+  assert.equal(sent.condition, "AMOUNT > 5");
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer(["[join_customers] advanced condition uses unknown column 'AMOUN' (did you mean 'AMOUNT'?)"], expFields);
+  area.value = "AMOUN > 5"; area.dispatch("input");
+  click(byAttr(root(), "data-action", "validate-join-condition"));
+  await waitFor(() => /unknown column/.test(text(byAttr(root(), "data-role", "join-condition-result"))), "error answer");
+  assert.match(text(byAttr(root(), "data-role", "join-condition-result")), /did you mean 'AMOUNT'/);
+  assert.equal(calls.filter((c) => c.method === "PUT").length, puts, "validating never saves");
+});
+
+const outRows = () => allByClass(root(), "outrow");
+const outRow = (side, col) => outRows().find((r) => r.attrs["data-side"] === side && r.attrs["data-col"] === col);
+const outInput = (r) => find(r, (e) => e.attrs["data-role"] === "out-name");
+const outTick = (r) => find(r, (e) => e.attrs["data-role"] === "out-include");
+const toggle = (r, on) => { const b = outTick(r); b.checked = on; b.dispatch("change"); };
+const rename = (r, v) => { const i = outInput(r); i.value = v; i.dispatch("input"); };
+
+test("M15 Output Columns: every left and right column is listed with its type, default names and a count", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  assert.equal(outRows().length, 9);
+  assert.deepEqual(outRows().slice(0, 4).map((r) => r.attrs["data-side"]), ["left", "left", "left", "left"]);
+  assert.equal(outInput(outRow("right", "CUSTOMER_ID")).value, "cust_CUSTOMER_ID", "the default naming is shown");
+  assert.equal(outInput(outRow("left", "CUSTOMER_ID")).value, "CUSTOMER_ID");
+  assert.match(text(outRow("right", "BALANCE")), /decimal/);
+  assert.match(text(outRow("left", "STATUS")), /string/);
+  assert.equal(text(byAttr(root(), "data-role", "output-count")), "9 of 9 columns selected");
+  assert.equal((await joinSpec()).output_columns, undefined, "looking does not customise");
+});
+
+test("M15 Output Columns: include, exclude and rename; only the chosen columns are saved", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  toggle(outRow("right", "CUSTOMER_NAME"), false);
+  toggle(outRow("left", "STATUS"), false);
+  rename(outRow("left", "AMOUNT"), "ORDER_AMOUNT");
+  assert.equal(text(byAttr(root(), "data-role", "output-count")), "7 of 9 columns selected");
+  assert.ok(outInput(outRow("right", "CUSTOMER_NAME")).hasAttribute("disabled"), "an excluded column's name is not editable");
+  const cols = (await joinSpec()).output_columns;
+  assert.equal(cols.length, 9);
+  assert.deepEqual(cols.find((o) => o.name === "CUSTOMER_NAME"), { side: "right", name: "CUSTOMER_NAME", include: false });
+  assert.deepEqual(cols.find((o) => o.name === "AMOUNT"), { side: "left", name: "AMOUNT", output: "ORDER_AMOUNT" });
+  assert.deepEqual(cols.find((o) => o.name === "CUSTOMER_ID" && o.side === "right"), { side: "right", name: "CUSTOMER_ID", output: "cust_CUSTOMER_ID" });
+  assert.deepEqual(cols.find((o) => o.name === "ORDER_ID"), { side: "left", name: "ORDER_ID" }, "included columns with their own name are saved plainly");
+});
+
+test("M15 Output Columns: duplicate names are highlighted ignoring case, and cleared when fixed", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  rename(outRow("right", "BALANCE"), "amount");                           // AMOUNT already leaves the node
+  assert.ok(outRow("right", "BALANCE").classList.contains("dupe")); assert.ok(outRow("left", "AMOUNT").classList.contains("dupe"));
+  assert.match(text(find(outRow("right", "BALANCE"), (e) => e.attrs["data-role"] === "out-dup")), /Duplicate name: also used by AMOUNT \(left\)/);
+  assert.equal(allByClass(root(), "dupe").length, 2);
+  toggle(outRow("left", "AMOUNT"), false);                                // excluding one of them resolves it
+  assert.equal(allByClass(root(), "dupe").length, 0);
+  toggle(outRow("left", "AMOUNT"), true);
+  assert.equal(allByClass(root(), "dupe").length, 2);
+  rename(outRow("right", "BALANCE"), "BALANCE");
+  assert.equal(allByClass(root(), "dupe").length, 0);
+});
+
+test("M15 Output Columns: select all, clear all and reset to default", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  click(byAttr(root(), "data-action", "clear-all"));
+  assert.equal(text(byAttr(root(), "data-role", "output-count")), "0 of 9 columns selected");
+  assert.ok(outRows().every((r) => !outTick(r).checked));
+  click(byAttr(root(), "data-action", "select-all"));
+  assert.equal(text(byAttr(root(), "data-role", "output-count")), "9 of 9 columns selected");
+  assert.ok((await joinSpec()).output_columns.every((o) => o.include !== false));
+  rename(outRow("left", "AMOUNT"), "X");
+  click(byAttr(root(), "data-action", "reset-output"));
+  assert.equal(outInput(outRow("left", "AMOUNT")).value, "AMOUNT");
+  assert.equal((await joinSpec()).output_columns, undefined, "back to the default: nothing stored");
+});
+
+test("M15 Output Columns: a column that is new upstream is offered unticked, one that disappeared is flagged", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  toggle(outRow("left", "STATUS"), false);                                // customise first
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], { ...expFields, flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "NEW_COL"], join_customers: JOIN9 });
+  click(joinSubtab("join"));
+  setSel(find(root(), (e) => e.tagName === "select" && e.value === "inner"), "left");   // an edit makes the designer ask the engine again
+  click(joinSubtab("output"));
+  await waitFor(() => outRow("left", "NEW_COL"), "the new column is listed");
+  assert.ok(!outTick(outRow("left", "NEW_COL")).checked, "a new column is not passed on by surprise");
+  assert.match(text(outRow("left", "NEW_COL")), /new column/);
+  assert.ok(!outTick(outRow("left", "STATUS")).checked, "earlier choices are kept");
+  assert.match(text(outRow("left", "AMOUNT")), /AMOUNT/);
+  assert.match(text(outRow("left", "STATUS")), /no longer in the input/, "an unticked column that disappeared upstream is flagged and can be removed");
+});
+
+test("M15 Joiner: 'Fields leaving this node' follows the output columns as the engine re-checks", async () => {
+  await openJoiner();
+  const leaving = () => text(byAttr(root(), "data-role", "leaving"));
+  assert.match(leaving(), /ORDER_ID, CUSTOMER_ID, AMOUNT, STATUS, cust_CUSTOMER_ID/);
+  assert.equal(allByClass(root(), "fieldlist").filter((e) => e.attrs["data-role"] === "leaving").length, 1, "still exactly one list");
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], { ...expFields, join_customers: ["ORDER_ID", "customer"] });
+  click(joinSubtab("output"));
+  toggle(outRow("left", "AMOUNT"), false);
+  await waitFor(() => /ORDER_ID, customer/.test(leaving()), "the list follows the engine");
+  assert.doesNotMatch(leaving(), /AMOUNT/);
 });

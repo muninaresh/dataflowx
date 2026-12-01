@@ -43,6 +43,10 @@ class PgSource(Op):
         if len(set(names)) != len(names):
             raise self.err("the source returns duplicate column names; alias them in the query")
         self.cfg, self.names = cfg, names
+        try:                                    # only for the datatype checks: if it cannot be read, the types are simply unknown
+            self.types = pg.describe_types(cfg, self.sql + " LIMIT 0")
+        except Exception:
+            self.types = {}
         return list(names)
 
     def read_batches(self, batch_size):

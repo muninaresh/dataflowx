@@ -284,6 +284,10 @@ class ExpressionOp(Op):
             name, inp, out, var, p = f
             if name in seen:
                 msgs.append(f"port {name!r} is defined twice")
+            else:
+                twin = next((x for x in seen if x.lower() == name.lower()), None)
+                if twin:
+                    msgs.append(f"column name conflict: ports {twin!r} and {name!r} are the same name (names are compared ignoring upper/lower case; rename one of them)")
             seen.add(name)
             if var and (inp or out):
                 msgs.append(f"port {name!r} is a variable, so it cannot also be input or output: expose it through an output port")

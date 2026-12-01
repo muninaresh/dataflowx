@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import types as tp
 from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_flatten import FLATTEN_OPS
 from .ops_keys import KEY_OPS
@@ -35,6 +36,26 @@ class Plan:
     links: dict = field(default_factory=dict)    # node -> {port: [(upstream node id, its output port)]}
     outputs: dict = field(default_factory=dict)  # node -> {output port: [downstream node ids]}
     port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
+
+
+def _name_conflicts(names):
+    """Names that are the same when upper/lower case is ignored, e.g. "'CustomerID' and 'customerid'". Empty text when there are none."""
+    seen, clashes = {}, []
+    for n in names or []:
+        key = str(n).lower()
+        if key in seen:
+            clashes.append(f"{seen[key]!r} and {n!r}")
+        else:
+            seen[key] = n
+    return "; ".join(clashes)
+
+
+# Errors that stop a mapping from being saved as well as from running: the designer and the save endpoint look for these phrases.
+SAVE_BLOCKERS = ("data type mismatch", "column name conflict")
+
+
+def save_blockers(messages):
+    return [m for m in messages if any(b in m for b in SAVE_BLOCKERS)]
 
 
 def _node_of(endpoint):
@@ -183,34 +204,48 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         errors.append("the mapping needs at least one target")
 
     # field propagation: the validator is the source of truth for field metadata
-    fields, port_fields = {}, {}
+    fields, port_fields, types = {}, {}, {}
 
     def fields_at(link):
         """Field names arriving through one link (upstream node, its output port): an output port may have its own columns."""
         a, port = link
         return port_fields.get((a, port), fields.get(a)) if port != "out" else fields.get(a)
 
+    def types_at(link):
+        """Datatypes of those fields, where known (see engine/types.py)."""
+        a, port = link
+        t = types.get(a) or {}
+        names = port_fields.get((a, port)) if port != "out" else None
+        return {n: t[n] for n in names if n in t} if names is not None else t
+
     if len(order) == len(ops):
         for nid in order:
             op = ops[nid]
             if not op.input_ports:
-                in_fields = None
+                in_fields, up_types = None, {}
             elif op.multi_input:
                 per_port = {p: [fields_at(x) for x in links[nid].get(p, [])] for p in op.input_ports}
                 if any(f is None for lst in per_port.values() for f in lst) or any(not lst for lst in per_port.values()):
                     fields[nid] = None  # an input is missing or invalid: already reported
                     continue
                 in_fields = per_port
+                up_types = {p: [types_at(x) for x in links[nid].get(p, [])] for p in op.input_ports}
             else:
                 ups = links[nid].get("in", [])
                 if not ups or fields_at(ups[0]) is None:
                     fields[nid] = None
                     continue
                 in_fields = fields_at(ups[0])
+                up_types = types_at(ups[0])
+            op.upstream_types = up_types
             try:
                 fields[nid] = op.out_fields(in_fields)
                 for port, names in (op.extra_fields or {}).items():
                     port_fields[(nid, port)] = list(names)
+                types[nid] = tp.out_types(op, fields[nid], up_types)
+                clash = _name_conflicts(fields[nid])
+                if clash:
+                    errors.append(f"[{nid}] column name conflict: {clash} (column names are compared ignoring upper/lower case; rename one of them)")
             except SpecError as exc:
                 errors.extend(exc.messages)
                 fields[nid] = None

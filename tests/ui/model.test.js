@@ -416,3 +416,24 @@ test("Flatten / Explode: palette entry, defaults, cleanConfig, summary and colum
   assert.equal(sum({ source: "doc", columns: [] }), "add columns");
   assert.equal(sum({ source: "doc", columns: [{ path: "a" }, { path: "b", include: false }], explode: [{ path: "x" }] }), "doc → 1 column · 1 array");
 });
+
+test("M15 cleanConfig: a Joiner keeps simple mode unwritten and stores only what differs in its output columns", () => {
+  const c = M.cleanConfig("joiner", { join_type: "inner", conditions: [{ left: "A", right: "B" }], condition_mode: "simple", condition: "A = B",
+    output_columns: [{ side: "left", name: "A", output: "A", include: true }, { side: "right", name: "B", output: "B2", include: true }, { side: "right", name: "C", output: "C", include: false }, { side: "up", name: "X" }, { side: "left", name: "" }] });
+  assert.equal(c.condition_mode, undefined);
+  assert.equal(c.condition, "A = B", "the text is kept so switching modes loses nothing");
+  assert.deepEqual(c.output_columns, [{ side: "left", name: "A" }, { side: "right", name: "B", output: "B2" }, { side: "right", name: "C", include: false }]);
+  assert.equal(M.cleanConfig("joiner", { condition_mode: "advanced", condition: "A = B" }).condition_mode, "advanced");
+  assert.equal("output_columns" in M.cleanConfig("joiner", { output_columns: undefined, conditions: [] }), false);
+});
+
+test("M15 saveBlockers picks out datatype mismatches and column name conflicts only", () => {
+  const errs = ["[j] data type mismatch in the join condition: x", "[e] column name conflict: 'a' and 'A'", "[f] condition uses unknown field 'q'"];
+  assert.deepEqual(M.saveBlockers(errs), errs.slice(0, 2));
+  assert.deepEqual(M.saveBlockers(undefined), []);
+});
+
+test("M15 summary: a Joiner says when its advanced condition is in use", () => {
+  assert.equal(M.summary({ type: "joiner", config: { join_type: "left", condition_mode: "advanced", condition: "A = B" } }), "left · advanced condition");
+  assert.equal(M.summary({ type: "joiner", config: { join_type: "inner", conditions: [{ left: "A", right: "B" }] } }), "inner on A=B");
+});

@@ -2,6 +2,24 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M20: Joiner checks, advanced condition and output columns
+
+Built on the M19 code. Existing Joiner mappings run exactly as before, with the three exceptions listed under "What changes".
+
+**1. Datatype check on join conditions.** Both columns of a column pair must have compatible types: the same type, or any two number types (integer, decimal, float). A mismatch is an error that names both columns and their types, for example `left field 'STATUS' is string but right field 'BALANCE' is decimal`. The Join tab shows the types next to every pair and marks a mismatch as soon as it is chosen. Types come from the CSV schema, PostgreSQL column types and the engine's own rules; a column whose type is not known (for example a SQL override) is never reported.
+
+**2. Advanced Condition tab.** A formula instead of column pairs, using the existing expression language: `AND`, `OR`, `NOT`, brackets, comparisons, calculations and functions, with columns of both inputs (a right column whose name is already used on the left is called `right_` plus its name, i.e. the prefix on the Join tab). It is checked for syntax, unknown columns (with a "did you mean" hint when only the case differs) and datatypes. The column pairs stay the default: the formula is used only when "Use this condition instead of the column pairs" is ticked (`condition_mode: "advanced"`); switching back keeps both. Validate condition asks the engine about the draft and saves nothing. At run time the engine looks candidates up by key when the formula has plain `left = right` parts joined by AND, and compares every pair otherwise, so a formula with no equality (for example `AMOUNT > LIMIT`) is a nested loop: keep the right input small. A row the formula cannot judge is rejected (`JOIN_CONDITION_ERROR`) and counted.
+
+**3. Column names are compared ignoring upper/lower case.** `CustomerID`, `customerid` and `CUSTOMERID` are duplicates. Every transformation's output fields are checked (sources, Joiner, Aggregator, Expression ports, Pivot and so on): `[node] column name conflict: 'CustomerID' and 'customerid' ...`. This is per transformation (the fields leaving one node), not across the whole mapping: a Filter that passes `CustomerID` on obviously keeps its name. The Joiner's default naming now adds the prefix to a right column that differs only by case.
+
+**4. Output Columns tab.** Every left and right column with its type, a tick to include it, and an output name to rename it. Duplicate names (ignoring case) are highlighted on both rows. Only ticked columns leave the Joiner: the engine's field list, the types and everything downstream use the chosen columns, and an excluded column is "unknown" to the next transformation. Nothing is stored until you change something (`output_columns`, absent = all columns as before); a column that is new upstream is offered unticked, one that disappeared is flagged. The conditions can use columns that are not in the output.
+
+**Blocking.** A datatype mismatch or a column name conflict stops the run (validation error), stops the Save button (the node is marked red and the problem is listed) and is refused by the save endpoint (`422`). Other unfinished work can still be saved as a draft.
+
+**What changes.** (a) A join of a text column with a number column is now a validation error; before, it ran and matched nothing. (b) Names that differ only by case are now conflicts. (c) Saving is refused while a datatype mismatch or name conflict is present.
+
+Tests: 690 Python (`python3 -m pytest -q tests`, 24 of them in `tests/test_joiner_m15.py`) and 250 UI (`cd tests/ui && node --test`). One existing Data Validation test now names its error-count column `ERR_N` instead of `N`, because the data column there is `n` and the two are the same name when case is ignored. MySQL column types are shown in the designer, but the engine does not know them yet, so a MySQL column is never reported as a datatype mismatch when the job runs (PostgreSQL, CSV and everything computed from them are). The save endpoint and the database column types were not run against real servers here; the engine, the designer and the save rule were run together in a real browser against the real engine.
+
 ## Version M19: Data Driven target operations
 
 A database target (PostgreSQL and MySQL) can now decide, **row by row**, whether to Insert, Update, Upsert, Delete or Reject. This is a setting of the target (`config.operation`), not a transformation node, and it uses the normal expression engine.

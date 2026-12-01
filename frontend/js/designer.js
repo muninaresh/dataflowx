@@ -65,10 +65,16 @@ export async function designerPage(root, routeParams) {
     }
   }
 
+  // What the canvas and the panel mark: the last Validate result, plus datatype and name problems the engine reported while you edit.
+  function blockingAndValidation() {
+    const all = [...((st.validation && st.validation.errors) || []), ...M.saveBlockers(st.live.errors)];
+    return [...new Set(all)];
+  }
+
   function renderCanvas() {
     gEdges.replaceChildren(); gNodes.replaceChildren();
     nodeEls = new Map(); edgeEls = [];
-    const errs = M.errorsByNode(st.validation && st.validation.errors);
+    const errs = M.errorsByNode(blockingAndValidation());
     const stats = st.run && st.run.result && st.run.result.nodes || {};
     for (const e of st.model.edges) {
       const fromPort = M.fromPortOf(e);
@@ -237,7 +243,9 @@ export async function designerPage(root, routeParams) {
       const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(st.model) });
       if (disposed || seq !== analyzeSeq) return;
       st.live = { fields: r.fields || {}, portFields: r.port_fields || {}, errors: r.errors || [] };
+      const blockKey = JSON.stringify(M.saveBlockers(st.live.errors));
       st.hooks.forEach((fn) => fn());
+      if (blockKey !== st.blockKey) { st.blockKey = blockKey; renderToolbar(); renderCanvas(); }     // Save and the canvas follow datatype / name problems as they appear and go
     } catch { /* keep the last known fields; Validate reports real problems */ }
   }
   const fieldsAt = (nodeId, port) => {
@@ -272,6 +280,15 @@ export async function designerPage(root, routeParams) {
     const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(copy) });
     return interpretCheck(r, node.id, port.name);
   }
+  // Validate in the Joiner's Advanced Condition tab: the engine checks the whole DRAFT mapping with this text as the advanced condition. Nothing is saved.
+  async function checkJoinCondition(node, text) {
+    const copy = JSON.parse(JSON.stringify(st.model));
+    const draft = M.getNode(copy, node.id);
+    draft.config.condition_mode = "advanced"; draft.config.condition = text;
+    const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(copy) });
+    const mine = M.errorsByNode(r.errors || [])[node.id] || [];
+    return { ok: mine.length === 0, messages: mine };
+  }
   const colKey = (node) => `${node.config.connection || ""}|${node.config.object || ""}`;
   async function loadTargetColumns(node, quiet = false) {
     const c = node.config, id = connIds[c.connection];
@@ -288,13 +305,15 @@ export async function designerPage(root, routeParams) {
   const btn = (label, action, handler, cls = "") => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: handler } }, label);
 
   function renderToolbar() {
+    const blocked = M.saveBlockers(st.live.errors).length > 0;
     const published = st.versions.length ? `published: ${st.versions.map((v) => v.label).join(", ")}` : "not published yet";
     mount(toolbar,
       h("a", { class: "back", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, "← Mappings"),
       h("strong", { class: "mname" }, data.name),
       h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`),
       h("span", { class: "spacer" }),
-      btn("Save", "save", () => guard(save), st.dirty ? "primary" : ""),
+      h("button", { class: `btn ${st.dirty ? "primary" : ""}`, type: "button", "data-action": "save", disabled: st.busy || blocked, on: { click: () => guard(save) },
+        title: blocked ? "Resolve the datatype or column name problems first (see the nodes marked in red)" : null }, "Save"),
       btn("Validate", "validate", () => guard(validate)),
       btn("Run draft", "run-draft", () => guard(() => run(true))),
       btn("Publish…", "publish", () => guard(publish)),
@@ -340,7 +359,14 @@ export async function designerPage(root, routeParams) {
       fill(); st.refreshLeaving = fill;
       return h("div", { class: "fieldlist", "data-role": "leaving" }, h("h4", {}, "Fields leaving this node"), box);
     }
-    return fields[node.id] ? h("div", { class: "fieldlist", "data-role": "leaving" }, h("h4", {}, "Fields leaving this node"), h("p", {}, fields[node.id].join(", "))) : null;
+    // Other nodes: the list the engine last worked out. It follows your edits (a Joiner's output columns, for example) and is absent while the engine cannot tell.
+    const holder = h("div", { class: "leaving-slot" });
+    const fill = () => {
+      const now = st.live.fields[node.id];
+      holder.replaceChildren(...(now ? [h("div", { class: "fieldlist", "data-role": "leaving" }, h("h4", {}, "Fields leaving this node"), h("p", {}, now.join(", ")))] : []));
+    };
+    fill(); st.hooks.push(fill);
+    return holder;
   }
 
   function propertiesBody() {
@@ -358,7 +384,7 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
-      analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n) => incomingTypes(st.model, n.id, st.live.fields, st.srcCols), ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
+      analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n, port = "in") => incomingTypes(st.model, n.id, st.live.fields, st.srcCols, port), checkJoinCondition, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
       matchProblems: () => matchProblems(st.model, node.id, st.live.fields, st.srcCols),                    // Row Existence conditions between incompatible datatypes
       inferFlatten: (body) => post("/transformations/flatten/infer", body),          // describes sample JSON documents: structure, arrays, suggested columns
@@ -370,8 +396,8 @@ export async function designerPage(root, routeParams) {
     if (M.isDbTarget(node.type) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
-    if (node.type === "expression" || node.type === "row_existence") ensureSourceTypes(node);
-    const mine = (M.errorsByNode(st.validation && st.validation.errors))[node.id];
+    if (node.type === "expression" || node.type === "row_existence" || node.type === "joiner") ensureSourceTypes(node);
+    const mine = node.type === "joiner" ? null : (M.errorsByNode(blockingAndValidation()))[node.id];   // the Joiner lists the engine's live messages itself
     const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
     idInput.addEventListener("change", (e) => {
       const r = M.renameNode(st.model, node.id, e.target.value.trim());
@@ -404,6 +430,10 @@ export async function designerPage(root, routeParams) {
     } finally { st.busy = false; renderToolbar(); }
   }
   async function save() {
+    // A fresh check first: a datatype mismatch or a column name conflict stops the save (the server refuses it as well).
+    await runAnalyze();
+    const blockers = M.saveBlockers(st.live.errors);
+    if (blockers.length) throw new ApiError(422, `The mapping cannot be saved until these are resolved: ${blockers.join("; ")}`, { detail: { message: "the mapping cannot be saved until these are resolved", errors: blockers } });
     const r = await put(`/mappings/${mappingId}/spec`, { spec: M.toSpec(st.model), note: "saved in designer", base_revision: st.rev });
     st.rev = r.revision; st.dirty = false; renderToolbar();
     toast(`Saved as revision ${r.revision}`, "ok");

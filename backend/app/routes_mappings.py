@@ -22,7 +22,7 @@ from engine.expression import OPERATOR_DOCS, SYSTEM_VARIABLE_DOCS, describe_func
 from engine.jsonx import JsonPathError, designer_view
 from engine.ops import SpecError
 from engine.runner import run_spec
-from engine.spec import build_plan
+from engine.spec import build_plan, save_blockers
 
 from .deps import Ctx, audit, current_ctx, current_session, require, tenant_tx
 from .routes_assets import _project_or_404
@@ -178,6 +178,13 @@ def get_mapping(mapping_id: uuid.UUID, revision: int | None = Query(default=None
 def save_spec(mapping_id: uuid.UUID, body: SpecIn, ctx: Ctx = Depends(current_ctx)):
     require(ctx, "asset.write")
     _structure_or_422(body.spec)
+    with tenant_tx(ctx) as conn:
+        workspace_id = _mapping(conn, ctx, mapping_id)["workspace_id"]
+    # A datatype mismatch or a column name conflict stops the save (other, unfinished work may still be saved as a draft).
+    # Checked here with no transaction open, because validating may connect to a database.
+    blockers = save_blockers(_validate(ctx, workspace_id, body.spec)["errors"])
+    if blockers:
+        raise HTTPException(422, {"message": "the mapping cannot be saved until these are resolved", "errors": blockers})
     with tenant_tx(ctx) as conn:
         _mapping(conn, ctx, mapping_id)
         # serialise concurrent saves of the same mapping
