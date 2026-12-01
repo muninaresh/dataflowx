@@ -1104,4 +1104,209 @@ export const TEMPLATES = {
     }
   }
 } },
+  lookup_window_router_sample: { label: "Sample: lookup customers, window per customer, route by size (needs the sample files)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_m12_lookup_window_router",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "out/m12_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_orders",
+      "type": "csv_source",
+      "config": {
+        "path": "orders.csv",
+        "schema": {
+          "ORDER_ID": "integer",
+          "CUSTOMER_ID": "integer",
+          "AMOUNT": "decimal"
+        }
+      }
+    },
+    {
+      "id": "lkp_customer",
+      "type": "lookup",
+      "config": {
+        "source": {
+          "type": "csv",
+          "path": "customers.csv",
+          "schema": {
+            "CUSTOMER_ID": "integer"
+          }
+        },
+        "conditions": [
+          {
+            "input": "CUSTOMER_ID",
+            "operator": "=",
+            "lookup": "CUSTOMER_ID"
+          }
+        ],
+        "return_fields": [
+          {
+            "field": "CUSTOMER_NAME",
+            "output": "CUST_NAME",
+            "default": "(unknown customer)"
+          },
+          {
+            "field": "STATUS",
+            "output": "CUST_STATUS"
+          }
+        ],
+        "multiple_match": "first",
+        "no_match": "null"
+      }
+    },
+    {
+      "id": "win_orders",
+      "type": "window",
+      "config": {
+        "partition_by": [
+          "CUSTOMER_ID"
+        ],
+        "order_by": [
+          {
+            "field": "ORDER_ID",
+            "order": "asc",
+            "nulls": "last"
+          }
+        ],
+        "functions": [
+          {
+            "name": "ORDER_NO",
+            "function": "row_number"
+          },
+          {
+            "name": "PREV_AMOUNT",
+            "function": "lag",
+            "field": "AMOUNT",
+            "offset": 1
+          },
+          {
+            "name": "RUNNING_TOTAL",
+            "function": "running_sum",
+            "field": "AMOUNT"
+          },
+          {
+            "name": "AVG_LAST_2",
+            "function": "moving_avg",
+            "field": "AMOUNT",
+            "preceding": 1,
+            "following": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "rtr_size",
+      "type": "router",
+      "config": {
+        "mode": "all_matches",
+        "groups": [
+          {
+            "name": "large",
+            "match": "all",
+            "conditions": [
+              {
+                "expr": "AMOUNT >= 200"
+              }
+            ]
+          },
+          {
+            "name": "refunded",
+            "match": "all",
+            "conditions": [
+              {
+                "expr": "STATUS = 'REFUNDED'"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_large",
+      "type": "csv_target",
+      "config": {
+        "path": "out/m12_large.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "tgt_refunded",
+      "type": "csv_target",
+      "config": {
+        "path": "out/m12_refunded.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "tgt_other",
+      "type": "csv_target",
+      "config": {
+        "path": "out/m12_other.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_orders.out",
+      "to": "lkp_customer.in"
+    },
+    {
+      "from": "lkp_customer.out",
+      "to": "win_orders.in"
+    },
+    {
+      "from": "win_orders.out",
+      "to": "rtr_size.in"
+    },
+    {
+      "from": "rtr_size.large",
+      "to": "tgt_large.in"
+    },
+    {
+      "from": "rtr_size.refunded",
+      "to": "tgt_refunded.in"
+    },
+    {
+      "from": "rtr_size.default",
+      "to": "tgt_other.in"
+    }
+  ],
+  "layout": {
+    "src_orders": {
+      "x": 60,
+      "y": 60
+    },
+    "lkp_customer": {
+      "x": 285,
+      "y": 60
+    },
+    "win_orders": {
+      "x": 510,
+      "y": 60
+    },
+    "rtr_size": {
+      "x": 735,
+      "y": 60
+    },
+    "tgt_large": {
+      "x": 960,
+      "y": 10
+    },
+    "tgt_refunded": {
+      "x": 960,
+      "y": 120
+    },
+    "tgt_other": {
+      "x": 960,
+      "y": 230
+    }
+  }
+} },
 };

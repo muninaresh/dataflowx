@@ -43,7 +43,15 @@ export function runResult(result, onNode, showStatus = true) {
     box.appendChild(table(["Node", "In", "Out", "Rejected", "Filtered", "Written", "Balanced"],
       orderedNodes(result).map(([id, n]) => [id, n.rows_in, n.rows_out, n.rejected, n.filtered, n.written, n.balanced ? "✓" : "✗"])));
   }
-  const detailRows = orderedNodes(result).flatMap(([id, n]) => Object.entries(n.details || {}).filter(([, v]) => v !== null && v !== undefined && typeof v !== "object").map(([k, v]) => [id, statLabel(k), v]));
+  const detailRows = orderedNodes(result).flatMap(([id, n]) => {
+    const rows = Object.entries(n.details || {}).filter(([, v]) => v !== null && v !== undefined && typeof v !== "object").map(([k, v]) => [id, statLabel(k, n.type), v]);
+    if (n.type === "router" && n.details) {     // a router reports rows per group and the outputs nobody is linked to
+      for (const [group, count] of Object.entries(n.details.groups || {})) rows.push([id, `Rows to “${group}”`, count]);
+      const dropped = n.details.unlinked_outputs || [];
+      if (dropped.length) rows.push([id, statLabel("unlinked_outputs"), dropped.join(", ")]);
+    }
+    return rows;
+  });
   if (detailRows.length) {
     box.appendChild(h("h4", {}, "Transformation statistics"));
     box.appendChild(table(["Node", "Statistic", "Value"], detailRows));

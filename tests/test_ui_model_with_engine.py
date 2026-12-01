@@ -50,6 +50,24 @@ console.log(JSON.stringify(M.toSpec(m)));
 """
 
 
+BUILD_M12 = r"""
+import * as M from './frontend/js/model.js';
+const m = { base: { spec_version: '1.0', mapping_id: 'built_m12', settings: { error_policy: 'reject' } }, nodes: [], edges: [] };
+const s = M.addNode(m, 'csv_source'), l = M.addNode(m, 'lookup'), w = M.addNode(m, 'window'), r = M.addNode(m, 'router');
+const big = M.addNode(m, 'csv_target'), other = M.addNode(m, 'csv_target');
+s.config = { path: 'orders.csv', schema: { ORDER_ID: 'integer', CUSTOMER_ID: 'integer', AMOUNT: 'decimal' } };
+l.config = { source: { type: 'csv', path: 'customers.csv', schema: { CUSTOMER_ID: 'integer' } }, conditions: [{ input: 'CUSTOMER_ID', operator: '=', lookup: 'CUSTOMER_ID' }, { input: '', operator: '=', lookup: '' }],
+  advanced_conditions: [{ expr: 'LKP_STATUS <> IN_STATUS OR IN_AMOUNT > 0' }, { expr: '' }], return_fields: [{ field: 'CUSTOMER_NAME', output: 'CUST', default: '?' }], multiple_match: 'first', no_match: 'null' };
+w.config = { partition_by: ['CUSTOMER_ID'], order_by: [{ field: 'ORDER_ID', order: 'asc', nulls: 'last' }], functions: [{ name: 'N', function: 'row_number' }, { name: 'TOTAL', function: 'running_sum', field: 'AMOUNT' }, { name: '', function: 'row_number' }] };
+r.config = { mode: 'all_matches', groups: [{ name: 'big', match: 'all', conditions: [{ expr: 'AMOUNT >= 200' }, { expr: '' }] }] };
+big.config = { path: 'out/canvas_big.csv', strategy: 'truncate_load', confirm_truncate: true, fields: [] };
+other.config = { path: 'out/canvas_other.csv', strategy: 'truncate_load', confirm_truncate: true, fields: [] };
+const links = [[s, l, 'in', 'out'], [l, w, 'in', 'out'], [w, r, 'in', 'out'], [r, big, 'in', 'big'], [r, other, 'in', 'default']];
+for (const [a, b, port, from] of links) { const x = M.connect(m, a.id, b.id, port, from); if (!x.ok) throw new Error(x.reason); }
+console.log(JSON.stringify(M.toSpec(m)));
+"""
+
+
 BUILD_VALIDATION = r"""
 import * as M from './frontend/js/model.js';
 const m = { base: { spec_version: '1.0' }, nodes: [], edges: [] };
@@ -165,6 +183,30 @@ class CanvasModelWithEngine(unittest.TestCase):
         self.assertEqual((len(good) - 1, len(bad) - 1), (6, 2))                              # customers 4 (BALANCE abc) and 8 (not-a-date)
         self.assertTrue(bad[0].endswith("VALIDATION_STATUS,VALIDATION_ERROR_COUNT,VALIDATION_FAILED_RULES,VALIDATION_FAILED_COLUMNS,VALIDATION_MESSAGES"))
         self.assertTrue(res["balanced"], res["nodes"])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+    def test_lookup_window_router_built_on_the_canvas_run_in_the_engine(self):
+        from engine.runner import run_spec
+        out = subprocess.run(["node", "--input-type=module", "-e", BUILD_M12], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        spec = json.loads(out)
+        self.assertIn({"from": "rtr_1.big", "to": "tgt_1.in"}, spec["edges"])           # a group's output survives into the spec
+        self.assertIn({"from": "rtr_1.default", "to": "tgt_2.in"}, spec["edges"])
+        by_id = {n["id"]: n["config"] for n in spec["nodes"]}
+        self.assertEqual(len(by_id["lkp_1"]["conditions"]), 1, "the empty condition row is not sent")
+        self.assertEqual(len(by_id["win_1"]["functions"]), 2, "the unnamed function row is not sent")
+        self.assertEqual(by_id["rtr_1"]["groups"][0]["conditions"], [{"expr": "AMOUNT >= 200"}])
+        tmp = Path(tempfile.mkdtemp())
+        for f in ("customers.csv", "orders.csv"):
+            shutil.copy(ROOT / "samples" / f, tmp / f)
+        res = run_spec(spec, None, str(tmp))
+        self.assertIn(res["status"], ("succeeded", "succeeded_with_warnings"), res)
+        self.assertTrue(res["balanced"], res["nodes"])
+        big = (tmp / "out" / "canvas_big.csv").read_text().splitlines()
+        other = (tmp / "out" / "canvas_other.csv").read_text().splitlines()
+        self.assertEqual(big[0], "ORDER_ID,CUSTOMER_ID,AMOUNT,STATUS,CUST,N,TOTAL")
+        self.assertEqual(len(big) - 1, 3)
+        self.assertEqual(len(big) + len(other) - 2, 9)                                       # every order went to one of the two outputs
         shutil.rmtree(tmp, ignore_errors=True)
 
 

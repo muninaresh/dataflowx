@@ -161,7 +161,7 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
     def account(nid, rows_in, res):
         st = stats[nid]
         st["rows_in"] += rows_in
-        st["rows_out"] += len(res.rows)
+        st["rows_out"] += len(res.rows) + (sum(len(v) for v in res.ports.values()) if plan.ops[nid].ports_are_outputs else 0)
         st["filtered"] += res.filtered
         st["rejected"] += len(res.rejected)
         st["written"] += res.written

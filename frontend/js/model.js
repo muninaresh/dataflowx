@@ -107,6 +107,12 @@ export const NODE_TYPES = {
     defaults: () => ({ columns: [], name_column: "ATTRIBUTE", value_column: "VALUE", value_type: "auto", convert_errors: "reject", include_nulls: false }) },
   flatten: { label: "Flatten / Explode", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flat",
     defaults: () => ({ source: "", root: "", delimiter: "_", columns: [], explode: [], null_elements: "keep", on_error: "reject" }) },
+  lookup: { label: "Lookup", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "lkp",
+    defaults: () => ({ source: { type: "csv", path: "", schema: {} }, conditions: [{ input: "", operator: "=", lookup: "" }], advanced_conditions: [], return_fields: [], multiple_match: "first", no_match: "null" }) },
+  router: { label: "Router", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "rtr",
+    outPorts: (config) => routerPorts(config), defaults: () => ({ mode: "all_matches", groups: [] }) },
+  window: { label: "Window", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "win",
+    defaults: () => ({ partition_by: [], order_by: [], functions: [{ name: "", function: "row_number" }] }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -127,13 +133,43 @@ const endpointNode = (s) => String(s).split(".")[0];
 const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
 export const inPortsOf = (type) => typeInfo(type).inPorts;
 /** Names of the output ports of a node type: ["out"] for most, ["out", "rejected"] for Remove Null Rows, none for targets. */
-export const outPortsOf = (type) => { const i = typeInfo(type); return i.outPorts || (i.outputs > 0 ? ["out"] : []); };
+export const outPortsOf = (typeOrNode) => {
+  const node = typeof typeOrNode === "object" && typeOrNode ? typeOrNode : null;
+  const i = typeInfo(node ? node.type : typeOrNode);
+  if (typeof i.outPorts === "function") return i.outPorts(node ? node.config || {} : {});      // the Router: one output per group
+  return i.outPorts || (i.outputs > 0 ? ["out"] : []);
+};
 /** A node type whose second output carries rows that were set aside (Remove Null Rows: "rejected", Deduplicate: "duplicates", Data Validation: "invalid"):
  *  {port, key, what, unlinked}. `key` is the setting that must be "route" for rows to arrive there; `unlinked` is what the designer says when that
  *  link is deleted. null for every other type. */
 export const routePortOf = (type) => typeInfo(type).route || null;
 /** The output port an edge leaves from (stored on the edge only when it is not the usual "out"). */
 export const fromPortOf = (edge) => edge.fromPort || "out";
+
+export const DEFAULT_GROUP = "default";
+const RESERVED_GROUPS = [DEFAULT_GROUP, "out"];
+/** Output names of a router: the default group first, then every group with a usable, unique name (the same rule as the engine). */
+export function routerPorts(config) {
+  const names = [DEFAULT_GROUP], seen = new Set([DEFAULT_GROUP]);
+  for (const g of (config && Array.isArray(config.groups) ? config.groups : [])) {
+    const n = g && g.name;
+    if (typeof n === "string" && ID_RE.test(n) && !seen.has(n.toLowerCase()) && !RESERVED_GROUPS.includes(n.toLowerCase())) { names.push(n); seen.add(n.toLowerCase()); }
+  }
+  return names;
+}
+/** Taller nodes when there are several outputs to show. */
+export const NODE_H = 62;
+export const nodeHeight = (node) => Math.max(NODE_H, 16 + 22 * outPortsOf(node).length);
+/** A router group is renamed: links that start at its output follow it. */
+export function renameGroupPort(model, nodeId, oldName, newName) {
+  for (const e of model.edges) if (e.from === nodeId && e.fromPort === oldName) e.fromPort = newName;
+}
+/** A router group is removed: links that start at its output are removed with it. Returns how many were removed. */
+export function removeGroupPort(model, nodeId, name) {
+  const before = model.edges.length;
+  model.edges = model.edges.filter((e) => !(e.from === nodeId && e.fromPort === name));
+  return before - model.edges.length;
+}
 
 /** A pivot value row without an empty column name (the value itself may be null: that matches NULL keys). */
 function dropNullless(v) {
@@ -162,6 +198,46 @@ function dropEmpty(obj) {
   return out;
 }
 
+const whole = (v) => (typeof v === "string" && /^-?\d+$/.test(v.trim()) ? Number(v.trim()) : v);
+const hasText = (x) => x && String(x.expr || "").trim() !== "";
+
+function cleanWindow(c) {
+  c.partition_by = (c.partition_by || []).filter(Boolean);
+  c.order_by = (c.order_by || []).filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
+  c.functions = (c.functions || []).filter((f) => f && (f.name || f.field)).map((f) => {
+    const out = { name: f.name || "", function: f.function || "row_number" };
+    if (["lag", "lead", "first_value", "last_value", "running_sum", "moving_avg"].includes(out.function) && f.field) out.field = f.field;
+    if (out.function === "lag" || out.function === "lead") {
+      const offset = whole(f.offset);
+      if (offset !== "" && offset !== undefined && offset !== null) out.offset = offset;
+      if (f.default !== "" && f.default !== undefined && f.default !== null) out.default = f.default;
+    }
+    if (out.function === "moving_avg") {
+      const pre = whole(f.preceding), fol = whole(f.following);
+      if (pre !== "" && pre !== undefined && pre !== null) out.preceding = pre;
+      if (fol !== "" && fol !== undefined && fol !== null) out.following = fol;
+    }
+    return out;
+  });
+}
+
+function cleanRouter(c) {
+  c.mode = c.mode || "all_matches";
+  c.groups = (c.groups || []).filter((g) => g && (g.name || (g.conditions || []).some(hasText))).map((g) => ({
+    name: g.name || "", match: g.match || "all", conditions: (g.conditions || []).filter(hasText).map((x) => ({ expr: x.expr })) }));
+}
+
+function cleanLookup(c) {
+  const src = dropEmpty(c.source || {});
+  if (!src.type || src.type === "csv") delete c.override;                       // an override is SQL: only a database source has one
+  if (src.type === "csv" && src.schema) src.schema = Object.fromEntries(Object.entries(src.schema).filter(([k]) => k));
+  c.source = dropEmpty(src);
+  c.conditions = (c.conditions || []).filter((x) => x && (x.input || x.lookup)).map((x) => ({ input: x.input || "", operator: x.operator || "=", lookup: x.lookup || "" }));
+  c.advanced_conditions = (c.advanced_conditions || []).filter(hasText).map((x) => ({ expr: x.expr }));
+  c.return_fields = (c.return_fields || []).filter((f) => f && f.field).map((f) => dropEmpty({ field: f.field, output: f.output, default: f.default }));
+  if (typeof c.override === "string" && c.override.trim() === "") delete c.override;
+}
+
 /** What the engine receives for a node: empty optional values are removed. */
 export function cleanConfig(type, config) {
   const c = clone(config || {});
@@ -175,7 +251,7 @@ export function cleanConfig(type, config) {
     c.operation = dropEmpty(op);
   }
   if (Array.isArray(c.conditions) && type === "row_existence") c.conditions = c.conditions.filter((x) => x && (x.primary || x.reference)).map((x) => ({ primary: x.primary || "", reference: x.reference || "", operator: x.operator || "=" }));
-  else if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
+  else if (type === "joiner" && Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
   if (type === "joiner") {
     if (c.condition_mode !== "advanced") delete c.condition_mode;                  // simple is the default and is not stored
     if (Array.isArray(c.output_columns)) {
@@ -187,6 +263,9 @@ export function cleanConfig(type, config) {
       });
     } else delete c.output_columns;
   }
+  if (type === "window") cleanWindow(c);
+  if (type === "router") cleanRouter(c);
+  if (type === "lookup") cleanLookup(c);
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
   if (Array.isArray(c.ports)) {
     c.ports = c.ports.filter((p) => p && p.name).map((p) => {
@@ -381,7 +460,7 @@ export function connect(model, from, to, toPort, fromPort = "out") {
   if (!a || !b) return { ok: false, reason: "unknown node" };
   if (from === to) return { ok: false, reason: "a node cannot connect to itself" };
   if (typeInfo(a.type).outputs < 1) return { ok: false, reason: `${typeInfo(a.type).label} has no output` };
-  if (!outPortsOf(a.type).includes(fromPort)) return { ok: false, reason: `${typeInfo(a.type).label} has no output called ${fromPort}` };
+  if (!outPortsOf(a).includes(fromPort)) return { ok: false, reason: `${typeInfo(a.type).label} has no output called ${fromPort}` };
   const ports = inPortsOf(b.type);
   if (!ports.length) return { ok: false, reason: `${typeInfo(b.type).label} has no input` };
   const port = toPort || ports[0].name;
@@ -513,6 +592,13 @@ export function summary(node) {
       if (!c.source) return "choose the JSON field";
       if (!n) return "add columns";
       return cut(`${c.source} → ${n} column${n === 1 ? "" : "s"}${a ? ` · ${a} array${a === 1 ? "" : "s"}` : ""}`);
+    }
+    case "window": { const n = (c.functions || []).filter((f) => f && f.name).length; const p = (c.partition_by || []).filter(Boolean); return n ? `${n} function${n === 1 ? "" : "s"}${p.length ? ` by ${cut(p.join(", "), 14)}` : ""}` : "add functions"; }
+    case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }
+    case "lookup": {
+      const s = c.source || {}, where = s.type && s.type !== "csv" ? (c.override ? "SQL override" : s.object) : s.path;
+      const k = (c.conditions || []).filter((x) => x && x.input && x.lookup).map((x) => `${x.input}${x.operator && x.operator !== "=" ? x.operator : "="}${x.lookup}`).join(", ");
+      return where ? cut(k || (c.advanced_conditions || []).length ? `${where} · ${k || "advanced"}` : where) : "choose a lookup source";
     }
     case "union": return "stacks its inputs";
     case "csv_target": return c.path ? `${cut(c.path, 18)} · ${c.strategy || ""}` : "choose a file";

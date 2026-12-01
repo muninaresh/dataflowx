@@ -7,6 +7,7 @@ import { renderResults } from "./results.js";
 import { mappingExplorer } from "./explorer.js";
 import { newEditorState, interpretCheck } from "./expr_editor.js";
 import { incomingTypes, portTypes, matchProblems, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
+import { closeModal } from "./modal.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
@@ -28,7 +29,7 @@ export async function designerPage(root, routeParams) {
   try { functions = await get("/functions"); } catch { /* the function list is a convenience */ }
 
   const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
-    live: { fields: {}, errors: [] }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
+    live: { fields: {}, errors: [], meta: {} }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
   const editors = new WeakMap();   // per Expression node: open sub-tab, selected port and unconfirmed drafts (kept while you look at other nodes)
   const editorState = (node) => { if (!editors.has(node)) editors.set(node, newEditorState()); return editors.get(node); };
@@ -42,16 +43,17 @@ export async function designerPage(root, routeParams) {
 
   const applyView = () => gView.setAttribute("transform", `translate(${view.tx} ${view.ty}) scale(${view.k})`);
   const toCanvas = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.tx) / view.k, y: (cy - r.top - view.ty) / view.k }; };
+  const hOf = (n) => M.nodeHeight(n);                                   // taller when a node has several outputs
   const outY = (n, port = "out") => {
-    const ports = M.outPortsOf(n.type);
+    const ports = M.outPortsOf(n);
     const i = Math.max(0, ports.indexOf(port));
-    return n.y + (H * (i + 1)) / (ports.length + 1);
+    return n.y + (hOf(n) * (i + 1)) / (ports.length + 1);
   };
   const portOut = (n, port = "out") => ({ x: n.x + W, y: outY(n, port) });
   const inY = (n, port) => {
     const ports = M.inPortsOf(n.type);
     const i = Math.max(0, ports.findIndex((p) => p.name === port));
-    return n.y + (H * (i + 1)) / (ports.length + 1);
+    return n.y + (hOf(n) * (i + 1)) / (ports.length + 1);
   };
   const portIn = (n, port) => ({ x: n.x, y: inY(n, port) });
   const curve = (a, b) => { const dx = Math.max(40, Math.abs(b.x - a.x) / 2); return `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`; };
@@ -79,7 +81,7 @@ export async function designerPage(root, routeParams) {
     for (const e of st.model.edges) {
       const fromPort = M.fromPortOf(e);
       const sel = st.sel && st.sel.kind === "edge" && st.sel.from === e.from && st.sel.to === e.to && st.sel.port === e.toPort && (st.sel.fromPort || "out") === fromPort;
-      const path = s("path", { class: `edge${sel ? " selected" : ""}${fromPort !== "out" ? " rejected" : ""}` });
+      const path = s("path", { class: `edge${sel ? " selected" : ""}${fromPort !== "out" && (M.getNode(st.model, e.from) || {}).type !== "router" ? " rejected" : ""}` });
       const hit = s("path", { class: "edge-hit", "data-from": e.from, "data-to": e.to, "data-port": e.toPort, "data-from-port": fromPort });
       gEdges.appendChild(path); gEdges.appendChild(hit);
       edgeEls.push({ from: e.from, to: e.to, toPort: e.toPort, fromPort, path, hit });
@@ -91,8 +93,8 @@ export async function designerPage(root, routeParams) {
       const stat = stats[n.id];
       const line3 = stat ? M.statLine(stat, n.type) : info.label;
       const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
-        s("rect", { class: "box", width: W, height: H, rx: 8 }),
-        s("rect", { class: "stripe", width: 6, height: H, rx: 3, fill: info.color }),
+        s("rect", { class: "box", width: W, height: hOf(n), rx: 8 }),
+        s("rect", { class: "stripe", width: 6, height: hOf(n), rx: 3, fill: info.color }),
         s("text", { class: "t1", x: 16, y: 21 }, clip(n.id, 20)),
         s("text", { class: "t2", x: 16, y: 39 }, M.summary(n)),
         s("text", { class: "t3", x: 16, y: 55 }, clip(line3, 30)),
@@ -103,10 +105,10 @@ export async function designerPage(root, routeParams) {
         g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: py, r: 7, "data-node": n.id, "data-port": p.name }));
         if (ports.length > 1) g.appendChild(s("text", { class: "plabel", x: -11, y: py - 8, "text-anchor": "end" }, p.name));
       });
-      const outs = M.outPortsOf(n.type);
+      const outs = M.outPortsOf(n);
       outs.forEach((p) => {
         const py = outY(n, p) - n.y;
-        g.appendChild(s("circle", { class: `port port-out${p !== "out" ? " port-rejected" : ""}`, cx: W, cy: py, r: 7, "data-node": n.id, "data-out-port": p }));
+        g.appendChild(s("circle", { class: `port port-out${p !== "out" && n.type !== "router" ? " port-rejected" : ""}`, cx: W, cy: py, r: 7, "data-node": n.id, "data-out-port": p }));
         if (outs.length > 1) g.appendChild(s("text", { class: "plabel", x: W + 11, y: py - 8, "text-anchor": "start" }, p));
       });
       gNodes.appendChild(g);
@@ -190,7 +192,7 @@ export async function designerPage(root, routeParams) {
     const r = svg.getBoundingClientRect();
     if (!st.model.nodes.length || !r.width || !r.height) return;
     const xs = st.model.nodes.map((n) => n.x), ys = st.model.nodes.map((n) => n.y);
-    const minx = Math.min(...xs), maxx = Math.max(...xs) + W, miny = Math.min(...ys), maxy = Math.max(...ys) + H;
+    const minx = Math.min(...xs), maxx = Math.max(...xs) + W, miny = Math.min(...ys), maxy = Math.max(...st.model.nodes.map((n) => n.y + hOf(n)));
     const k = Math.max(0.3, Math.min(1, (r.width - 60) / (maxx - minx), (r.height - 60) / (maxy - miny)));
     view.k = k;
     view.tx = (r.width - (maxx - minx) * k) / 2 - minx * k;
@@ -242,7 +244,7 @@ export async function designerPage(root, routeParams) {
     try {
       const r = await post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(st.model) });
       if (disposed || seq !== analyzeSeq) return;
-      st.live = { fields: r.fields || {}, portFields: r.port_fields || {}, errors: r.errors || [] };
+      st.live = { fields: r.fields || {}, portFields: r.port_fields || {}, errors: r.errors || [], meta: r.meta || {} };
       const blockKey = JSON.stringify(M.saveBlockers(st.live.errors));
       st.hooks.forEach((fn) => fn());
       if (blockKey !== st.blockKey) { st.blockKey = blockKey; renderToolbar(); renderCanvas(); }     // Save and the canvas follow datatype / name problems as they appear and go
@@ -268,6 +270,14 @@ export async function designerPage(root, routeParams) {
   function ensureSourceTypes(node) {
     const todo = upstreamPgSources(st.model, node.id).filter((n) => !st.srcColsTried[sourceKey(n.config)]);
     if (todo.length) Promise.all(todo.map(loadSourceColumns)).then(() => { if (!disposed) st.hooks.forEach((fn) => fn()); });
+  }
+
+  // Asks the engine to check the whole DRAFT mapping (nothing is saved) with one node's settings changed by `mutate(config)`.
+  // Used by the condition editor and the SQL editor: the engine's own messages are shown, there is no second parser in the browser.
+  async function checkNode(node, mutate) {
+    const copy = JSON.parse(JSON.stringify(st.model));
+    mutate(M.getNode(copy, node.id).config);
+    return post(`/mappings/${mappingId}/analyze`, { spec: M.toSpec(copy) });
   }
 
   // Validate in the Expression tab: the engine checks the whole DRAFT mapping (nothing is saved) with only this port's expression replaced,
@@ -384,6 +394,7 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
+      model: st.model, checkNode, lookupFields: () => ((st.live.meta || {})[node.id] || {}).lookup_fields || null,
       analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n, port = "in") => incomingTypes(st.model, n.id, st.live.fields, st.srcCols, port), checkJoinCondition, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
       matchProblems: () => matchProblems(st.model, node.id, st.live.fields, st.srcCols),                    // Row Existence conditions between incompatible datatypes
@@ -442,7 +453,7 @@ export async function designerPage(root, routeParams) {
   async function validate() {
     await ensureSaved();
     st.validation = await post(`/mappings/${mappingId}/validate`);
-    if (st.validation.fields && Object.keys(st.validation.fields).length) st.live = { fields: st.validation.fields, portFields: st.validation.port_fields || {}, errors: st.validation.errors || [] };
+    if (st.validation.fields && Object.keys(st.validation.fields).length) st.live = { fields: st.validation.fields, portFields: st.validation.port_fields || {}, errors: st.validation.errors || [], meta: st.validation.meta || {} };
     st.tab = "results"; renderCanvas(); renderPanel();
     toast(st.validation.valid ? "The mapping is valid" : `${st.validation.errors.length} problem(s) found`, st.validation.valid ? "ok" : "error");
   }
@@ -498,6 +509,7 @@ export async function designerPage(root, routeParams) {
     analyzeNow: runAnalyze,
     cleanup() {
       disposed = true;
+      closeModal(true);
       clearTimeout(analyzeTimer);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);

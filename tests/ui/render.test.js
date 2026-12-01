@@ -13,9 +13,9 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const until = async (fn, label) => { for (let i = 0; i < 50; i++) { if (fn()) return; await flush(); } throw new Error(`timed out waiting for: ${label}`); };
 
 // ---- fake API ----
-let calls, overrides;
+let calls, overrides, extraConnections = [], pendingExtra = [];
 function installFetch() {
-  calls = []; overrides = {};
+  calls = []; overrides = {}; extraConnections = pendingExtra; pendingExtra = [];
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || "GET", p = url.replace("/api/v1", ""), body = opts.body ? JSON.parse(opts.body) : undefined;
     calls.push({ method, path: p, body, headers: opts.headers || {} });
@@ -53,7 +53,7 @@ function route(method, p, body) {
   if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
   if (p === "/mappings/m1/publish") return { label: body.label, revision: 2 };
   if (p === "/mappings/m1/run") return { execution_id: "e1", status: "succeeded_with_warnings", revision: 2, version: body.draft ? null : "v1", result: runResult() };
-  if (p.startsWith("/connections?")) return [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u" }, secret_ref: "env:DFX_SECRET_DEMO_PG" }];
+  if (p.startsWith("/connections?")) return [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u" }, secret_ref: "env:DFX_SECRET_DEMO_PG" }, ...extraConnections];
   if (p === "/connections/c1/test") return { ok: true, database: "dfx_demo", current_user: "u", server_version: "PostgreSQL 16" };
   if (p.startsWith("/connections/c1/columns")) return [{ name: "customer_id" }, { name: "customer_name" }, { name: "balance" }, { name: "tier" }, { name: "loaded_at" }];
   if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
@@ -779,7 +779,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 21, "every source, transformation and target is in the left pane (incl. MySQL source and target)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 24, "every source, transformation and target is in the left pane (incl. MySQL source and target, Lookup, Router and Window)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +862,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "flatten", "deduplicate", "row_existence", "pivot", "unpivot", "csv_target", "pg_target"];
+  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "flatten", "deduplicate", "row_existence", "pivot", "unpivot", "lookup", "router", "window", "csv_target", "pg_target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -2428,4 +2428,565 @@ test("M15 Joiner: 'Fields leaving this node' follows the output columns as the e
   toggle(outRow("left", "AMOUNT"), false);
   await waitFor(() => /ORDER_ID, customer/.test(leaving()), "the list follows the engine");
   assert.doesNotMatch(leaving(), /AMOUNT/);
+});
+
+// =====================================================================================================================
+// Lookup, Router and Window (built on M11, merged into M21): Window, Router and Lookup
+// =====================================================================================================================
+const m12Spec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "m12_lookup_window_router.json"), "utf8"));
+const ORD4 = ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], WITH_LKP = [...ORD4, "CUST_NAME", "CUST_STATUS"], WITH_WIN = [...WITH_LKP, "ORDER_NO", "PREV_AMOUNT", "RUNNING_TOTAL", "AVG_LAST_2"];
+const M12_FIELDS = { src_orders: ORD4, lkp_customer: WITH_LKP, win_orders: WITH_WIN, rtr_size: WITH_WIN, tgt_large: WITH_WIN, tgt_refunded: WITH_WIN, tgt_other: WITH_WIN };
+const LKP_COLS = ["CUSTOMER_ID", "CUSTOMER_NAME", "STATUS", "BALANCE", "SIGNUP_DATE"];
+const M12_META = { lkp_customer: { lookup_fields: LKP_COLS, source_type: "csv" } };
+const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+async function openM12(analyze = {}) {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "M12 sample", revision: 1, spec: JSON.parse(JSON.stringify(m12Spec)), versions: [] };
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: M12_FIELDS, meta: M12_META, ...analyze };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 7, "m12 sample drawn"); await analyzed(); await settle();
+}
+const modalEl = () => byAttr(document.body, "data-role", "modal");
+const inModal = (pred) => find(modalEl(), pred);
+const modalBtn = (action) => byAttr(modalEl(), "data-action", action);
+const typeInto = (el, v) => { el.value = v; el.dispatch("input"); };
+const m12_choose = (el, v) => { el.value = v; el.dispatch("change"); };
+const m12Config = async (id) => { await act("save"); return calls.filter((c) => c.method === "PUT").pop().body.spec.nodes.find((n) => n.id === id).config; };
+const m12Analyze = (errors, fields = M12_FIELDS, meta = M12_META) => ({ valid: !errors.length, errors, fields, meta });
+
+test("M12 palette: Lookup, Router and Window are offered under Transformations and each gets its own form", async () => {
+  await openDesigner();
+  const expect = { lookup: /Lookup source/, router: /Routing mode/, window: /Window functions/ };
+  const groupOf = (type) => text(find(find(root(), (e) => e.attrs["data-add"] === type).parentNode, (e) => e.tagName === "h4"));
+  for (const [type, pattern] of Object.entries(expect)) {
+    assert.equal(groupOf(type), "Transformations", type);
+    click(find(root(), (e) => e.attrs["data-add"] === type));
+    assert.match(text(root()), pattern, type);
+    assert.ok(byAttr(root(), "data-role", "node-id"));
+  }
+  assert.deepEqual(nodes().slice(-3).map((n) => n.attrs["data-node"]), ["lkp_1", "rtr_1", "win_1"]);
+});
+
+test("M12 Router on the canvas: one labelled output per group, the default first", async () => {
+  await openM12();
+  const rtr = nodes().find((n) => n.attrs["data-node"] === "rtr_size");
+  const outs = findAll(rtr, (e) => e.classList.contains("port-out"));
+  assert.deepEqual(outs.map((p) => p.attrs["data-out-port"]), ["default", "large", "refunded"]);
+  assert.deepEqual(findAll(rtr, (e) => e.classList.contains("plabel")).map(text), ["default", "large", "refunded"]);
+  const ys = outs.map((p) => Number(p.attrs.cy));
+  assert.ok(ys[0] < ys[1] && ys[1] < ys[2], "the outputs sit at different heights");
+  assert.equal(Number(find(rtr, (e) => e.classList.contains("box")).attrs.height) > 62, true, "the node grows to fit its outputs");
+  const lkp = nodes().find((n) => n.attrs["data-node"] === "lkp_customer");
+  assert.equal(findAll(lkp, (e) => e.classList.contains("port-out")).length, 1);
+  assert.equal(findAll(lkp, (e) => e.classList.contains("plabel")).length, 0, "single-output nodes show no output label");
+  assert.equal(allByClass(root(), "edge").length, 6);
+});
+
+test("M12 a link dragged from a group's output is saved as router.group and survives the round trip", async () => {
+  await openM12();
+  click(find(root(), (e) => e.attrs["data-add"] === "csv_target"));
+  const svg = byAttr(root(), "class", "canvas");
+  const newTarget = nodes().find((n) => n.attrs["data-node"] === "tgt_1");
+  const out = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "rtr_size" && e.attrs["data-out-port"] === "refunded")[0];
+  document.elementFromPoint = () => findAll(newTarget, (e) => e.classList.contains("port-in"))[0];
+  svg.dispatch("pointerdown", { target: out, clientX: 0, clientY: 0 });
+  dom.win.dispatch("pointerup", { clientX: 10, clientY: 10 });
+  assert.equal(allByClass(root(), "edge").length, 7);
+  await act("save");
+  const spec = calls.filter((c) => c.method === "PUT").pop().body.spec;
+  assert.ok(spec.edges.some((e) => e.from === "rtr_size.refunded" && e.to === "tgt_1.in"));
+  assert.ok(spec.edges.some((e) => e.from === "rtr_size.refunded" && e.to === "tgt_refunded.in"), "the same output can feed several nodes");
+  assert.ok(spec.edges.some((e) => e.from === "rtr_size.default" && e.to === "tgt_other.in"));
+});
+
+test("M12 selecting a link from a router output names the output; deleting removes only that link", async () => {
+  await openM12();
+  const hit = findAll(root(), (e) => e.classList.contains("edge-hit")).find((e) => e.attrs["data-from-port"] === "large");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: hit, clientX: 1, clientY: 1 });
+  assert.match(text(root()), /Link: rtr_size \(large\) → tgt_large/);
+  click(byAttr(root(), "data-action", "delete"));
+  assert.equal(allByClass(root(), "edge").length, 5);
+  assert.equal(findAll(root(), (e) => e.classList.contains("edge-hit")).filter((e) => e.attrs["data-from"] === "rtr_size").length, 2);
+});
+
+// ---- Router form and condition editor
+const groupRows = () => findAll(root(), (e) => e.classList.contains("grouprow") && !e.classList.contains("defaultrow"));
+const condBtn = (i = 0) => find(groupRows()[i], (e) => e.attrs["data-role"] === "group-condition");
+
+test("M12 Router form: the default group is there automatically; groups can be added, renamed, reordered and deleted", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "router"));
+  assert.ok(byAttr(root(), "data-role", "default-group"), "default group exists from the start");
+  assert.match(text(byAttr(root(), "data-role", "default-group")), /Rows that match no group above go here/);
+  assert.equal(findAll(byAttr(root(), "data-role", "default-group"), (e) => e.tagName === "input").length, 0, "the default group cannot be renamed");
+  assert.equal(find(byAttr(root(), "data-role", "default-group"), (e) => e.attrs["data-action"] === "group-delete"), undefined);
+  click(byAttr(root(), "data-action", "group-add")); click(byAttr(root(), "data-action", "group-add"));
+  assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["group_1", "group_2"]);
+  assert.match(text(groupRows()[0]), /Add at least one condition/);
+  const name = find(groupRows()[0], (e) => e.attrs["data-role"] === "group-name");
+  name.value = "premium"; name.dispatch("change");
+  assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["premium", "group_2"]);
+  click(find(groupRows()[1], (e) => e.attrs["data-action"] === "group-up"));
+  assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["group_2", "premium"]);
+  click(find(groupRows()[0], (e) => e.attrs["data-action"] === "group-delete"));
+  assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["premium"]);
+  assert.match(text(root()), /Outputs now: default, premium/);
+});
+
+test("M12 Router form: a bad or duplicate group name is refused and the old name stays", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "router"));
+  click(byAttr(root(), "data-action", "group-add")); click(byAttr(root(), "data-action", "group-add"));
+  const name = (i) => find(groupRows()[i], (e) => e.attrs["data-role"] === "group-name");
+  for (const bad of ["1x", "has space", "default", "OUT", "group_2"]) {
+    name(0).value = bad; name(0).dispatch("change");
+    assert.equal(groupRows()[0].attrs["data-group"], "group_1", `${bad} refused`);
+    assert.equal(name(0).value, "group_1");
+  }
+  assert.match(text(document.getElementById("toasts")), /reserved or already used|letters, digits and underscore/);
+});
+
+test("M12 Router form: renaming a group moves its links, deleting asks first and removes them", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  const name = find(groupRows()[0], (e) => e.attrs["data-role"] === "group-name");
+  name.value = "big"; name.dispatch("change");
+  await act("save");
+  let spec = calls.filter((c) => c.method === "PUT").pop().body.spec;
+  assert.ok(spec.edges.some((e) => e.from === "rtr_size.big" && e.to === "tgt_large.in"), "the link follows the renamed group");
+  assert.ok(!spec.edges.some((e) => e.from === "rtr_size.large"));
+  let asked = null;
+  dom.win.confirm = (m) => { asked = m; return false; };
+  click(find(groupRows()[0], (e) => e.attrs["data-action"] === "group-delete"));
+  assert.match(asked, /Delete group “big” and its 1 link/);
+  assert.equal(groupRows().length, 2, "declined: nothing deleted");
+  dom.win.confirm = () => true;
+  click(find(groupRows()[0], (e) => e.attrs["data-action"] === "group-delete"));
+  assert.equal(groupRows().length, 1);
+  assert.equal(allByClass(root(), "edge").length, 5, "its link is gone");
+  await act("save");
+  spec = calls.filter((c) => c.method === "PUT").pop().body.spec;
+  assert.ok(!spec.edges.some((e) => e.from.startsWith("rtr_size.") && e.to === "tgt_large.in"));
+});
+
+test("M12 clicking a group's condition opens the condition editor window with its conditions", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  assert.equal(modalEl(), undefined);
+  assert.match(text(condBtn(0)), /1 condition: AMOUNT >= 200/);
+  click(condBtn(0));
+  assert.ok(modalEl(), "a dedicated window opens");
+  assert.equal(modalEl().attrs.role, "dialog"); assert.equal(modalEl().attrs["aria-modal"], "true");
+  assert.match(text(modalEl()), /Conditions of group “large”/);
+  assert.equal(findAll(modalEl(), (e) => e.attrs["data-cond-index"] !== undefined && e.tagName === "button" && e.attrs.role === "option").length, 1);
+  assert.equal(inModal((e) => e.attrs["data-role"] === "cond-formula").value, "AMOUNT >= 200");
+  assert.ok(modalBtn("cond-save").hasAttribute("disabled"), "Save waits for a successful Validate");
+  click(modalBtn("cond-cancel"));
+  assert.equal(modalEl(), undefined);
+});
+
+test("M12 condition editor: add, edit and delete conditions; Save only after Validate; the engine is asked with the draft", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0));
+  click(modalBtn("cond-add"));
+  const formula = () => inModal((e) => e.attrs["data-role"] === "cond-formula");
+  typeInto(formula(), "STATUS = 'PAID'");
+  click(modalBtn("cond-add")); typeInto(formula(), "CUSTOMER_ID > 3");
+  const items = () => findAll(modalEl(), (e) => e.attrs.role === "option");
+  assert.deepEqual(items().map((e) => text(find(e, (x) => x.classList.contains("condtext")))), ["AMOUNT >= 200", "STATUS = 'PAID'", "CUSTOMER_ID > 3"]);
+  click(items()[1]);
+  assert.equal(formula().value, "STATUS = 'PAID'", "selecting a condition edits that one");
+  typeInto(formula(), "STATUS = 'REFUNDED'");
+  click(find(modalEl(), (e) => e.attrs["data-action"] === "cond-delete" && e.attrs["data-cond-index"] === "2"));
+  assert.equal(items().length, 2);
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-valid"), "valid");
+  const drafts = calls.filter((c) => c.path === "/mappings/m1/analyze").map((c) => c.body.spec.nodes.find((n) => n.id === "rtr_size")?.config.groups[0].conditions);
+  assert.ok(drafts.some((d) => JSON.stringify(d) === JSON.stringify([{ expr: "AMOUNT >= 200" }, { expr: "STATUS = 'REFUNDED'" }])), "the draft, not the saved text, was checked");
+  assert.equal(m12Spec.nodes.find((n) => n.id === "rtr_size").config.groups[0].conditions.length, 1);
+  assert.ok(!modalBtn("cond-save").hasAttribute("disabled"));
+  typeInto(formula(), "STATUS = 'X'");                                          // editing after Validate: the check is stale
+  assert.ok(modalBtn("cond-save").hasAttribute("disabled"), "a changed text must be validated again");
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-valid"), "valid again");
+  click(modalBtn("cond-save"));
+  assert.equal(modalEl(), undefined, "Save closes the window");
+  assert.match(text(condBtn(0)), /2 conditions: AMOUNT >= 200 …/);
+  assert.match(text(root()), /unsaved changes/);
+  assert.deepEqual((await m12Config("rtr_size")).groups[0].conditions, [{ expr: "AMOUNT >= 200" }, { expr: "STATUS = 'X'" }]);
+});
+
+test("M12 condition editor: engine errors are shown against the condition, the window stays open, the text is kept, Save stays off", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0));
+  click(modalBtn("cond-add"));
+  const formula = () => inModal((e) => e.attrs["data-role"] === "cond-formula");
+  typeInto(formula(), "NOPE > 1");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze(["[rtr_size] group 'large' condition 2 uses unknown field 'NOPE'", "[rtr_size] group 'refunded' condition 1 uses unknown field 'ZZ'"], { ...M12_FIELDS, rtr_size: null });
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-errors"), "errors");
+  const errs = text(inModal((e) => e.attrs["data-role"] === "cond-errors"));
+  assert.match(errs, /Condition 2: group 'large' condition 2 uses unknown field 'NOPE'/);
+  assert.doesNotMatch(errs, /ZZ/, "problems of other groups are not this window's business");
+  assert.equal(formula().value, "NOPE > 1");
+  assert.ok(modalBtn("cond-save").hasAttribute("disabled"));
+  assert.ok(modalEl());
+  assert.ok(find(modalEl(), (e) => e.classList.contains("conditem") && e.classList.contains("active") && /⚠/.test(text(e))), "the bad condition is marked");
+});
+
+test("M12 condition editor: a node whose input is not ready cannot be checked yet, and says why", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0));
+  overrides["POST /mappings/m1/analyze"] = m12Analyze(["[lkp_customer] has no input connected", "[rtr_size] has no input connected"], { src_orders: ORD4, lkp_customer: null, win_orders: null, rtr_size: null });
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-errors"), "pending answer");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "cond-errors")), /cannot be fully checked yet/);
+  assert.ok(modalBtn("cond-save").hasAttribute("disabled"));
+});
+
+test("M12 condition editor: every function, the incoming fields and the system variables insert at the cursor", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0));
+  const formula = () => inModal((e) => e.attrs["data-role"] === "cond-formula");
+  assert.ok(inModal((e) => e.attrs["data-fn"] === "UPPER") && inModal((e) => e.attrs["data-fn"] === "IIF"), "the functions of /functions are listed");
+  assert.ok(inModal((e) => e.attrs["data-role"] === "fn-search"));
+  typeInto(formula(), "");
+  click(inModal((e) => e.attrs["data-fn"] === "UPPER"));
+  assert.equal(formula().value, "UPPER()");
+  click(inModal((e) => e.attrs["data-pick"] === "fields"));
+  assert.deepEqual(findAll(modalEl(), (e) => e.classList.contains("chip")).map((e) => e.attrs["data-insert"]), WITH_WIN);
+  click(inModal((e) => e.attrs["data-insert"] === "STATUS"));
+  assert.match(formula().value, /STATUS/);
+  click(inModal((e) => e.attrs["data-pick"] === "system"));
+  assert.ok(inModal((e) => e.attrs["data-insert"] === "$RUN_DATE"));
+  click(inModal((e) => e.attrs["data-insert"] === "$RUN_DATE"));
+  assert.match(formula().value, /\$RUN_DATE/);
+});
+
+test("M12 condition editor: Escape and Cancel ask before throwing changes away; nothing changes without Save", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0));
+  click(modalBtn("cond-add"));
+  typeInto(inModal((e) => e.attrs["data-role"] === "cond-formula"), "AMOUNT < 5");
+  let asked = 0;
+  dom.win.confirm = () => { asked++; return false; };
+  document.dispatch("keydown", { key: "Escape" });
+  assert.equal(asked, 1); assert.ok(modalEl(), "declined: the window stays");
+  click(modalBtn("cond-cancel"));
+  assert.equal(asked, 2); assert.ok(modalEl());
+  dom.win.confirm = () => true;
+  document.dispatch("keydown", { key: "Escape" });
+  assert.equal(modalEl(), undefined);
+  assert.match(text(condBtn(0)), /1 condition: AMOUNT >= 200$/, "the group is unchanged");
+  assert.doesNotMatch(text(root()), /unsaved changes/);
+  click(condBtn(0));                                                                   // an untouched window closes without asking
+  asked = 0; dom.win.confirm = () => { asked++; return false; };
+  document.dispatch("keydown", { key: "Escape" });
+  assert.equal(asked, 0); assert.equal(modalEl(), undefined);
+});
+
+test("M12 only one dialog window is open at a time, and leaving the designer closes it", async () => {
+  await openM12();
+  selectNode("rtr_size");
+  click(condBtn(0)); click(condBtn(1));
+  assert.equal(findAll(document.body, (e) => e.attrs["data-role"] === "modal").length, 1);
+  assert.match(text(modalEl()), /group “refunded”/);
+  dom.win.location.hash = "#/explore"; await flush(); await flush();
+  assert.equal(modalEl(), undefined);
+});
+
+// ---- Lookup form, Advanced Conditions, Lookup Override
+const lkpBtn = (action) => byAttr(root(), "data-action", action);
+
+test("M12 Lookup form: source, simple conditions with the lookup's own columns, return fields, and the policies", async () => {
+  await openM12();
+  selectNode("lkp_customer");
+  assert.match(text(byAttr(root(), "data-role", "lookup-columns")), /Lookup columns: CUSTOMER_ID, CUSTOMER_NAME, STATUS, BALANCE, SIGNUP_DATE/);
+  const selects = () => findAll(root(), (e) => e.tagName === "select");
+  const optionsOf = (sel) => sel.childNodes.map((o) => (o.value ?? o.attrs.value));
+  const condRow = find(root(), (e) => e.classList.contains("row") && e.children.length === 4 && e.children[1].tagName === "select" && optionsOf(e.children[1]).join() === "=,<>,<,<=,>,>=");
+  assert.ok(condRow, "a simple condition row: incoming field, operator, lookup column");
+  assert.deepEqual(optionsOf(find(condRow.children[0], (e) => e.tagName === "select")).slice(1), ORD4, "incoming side lists the incoming fields");
+  assert.deepEqual(optionsOf(find(condRow.children[2], (e) => e.tagName === "select")).slice(1), LKP_COLS, "lookup side lists the lookup source's columns");
+  assert.ok(selects().some((s) => optionsOf(s).join() === "first,last,error"));
+  assert.ok(selects().some((s) => optionsOf(s).join() === "null,reject"));
+  assert.equal(lkpBtn("lookup-override"), undefined, "the SQL override belongs to database lookups");
+});
+
+test("M12 Lookup form: more conditions use the standard operators and are saved cleanly", async () => {
+  await openM12();
+  selectNode("lkp_customer");
+  const rows = () => findAll(root(), (e) => e.classList.contains("row") && e.children.length === 4 && e.children[1].tagName === "select" && e.children[1].childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "=,<>,<,<=,>,>=");
+  const addBtn = find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add condition");
+  click(addBtn);
+  assert.equal(rows().length, 2);
+  const r = rows()[1];
+  m12_choose(find(r.children[0], (e) => e.tagName === "select"), "AMOUNT");
+  m12_choose(r.children[1], ">=");
+  m12_choose(find(r.children[2], (e) => e.tagName === "select"), "BALANCE");
+  click(find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add condition"));   // an empty row is not saved
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.conditions, [{ input: "CUSTOMER_ID", operator: "=", lookup: "CUSTOMER_ID" }, { input: "AMOUNT", operator: ">=", lookup: "BALANCE" }]);
+});
+
+test("M12 Lookup form: Add all lookup columns avoids names the input already has", async () => {
+  await openM12();
+  selectNode("lkp_customer");
+  click(lkpBtn("add-all-lookup"));
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.return_fields.map((f) => [f.field, f.output || null]), [["CUSTOMER_NAME", "CUST_NAME"], ["STATUS", "CUST_STATUS"], ["CUSTOMER_ID", "lkp_CUSTOMER_ID"], ["BALANCE", null], ["SIGNUP_DATE", null]],
+    "the two columns already returned stay as they are; CUSTOMER_ID would clash with an incoming field, so it gets a prefix");
+});
+
+test("M12 Advanced Conditions opens its own window with IN_ and LKP_ names; validate and save", async () => {
+  await openM12();
+  selectNode("lkp_customer");
+  assert.match(text(lkpBtn("advanced-conditions")), /^Advanced Conditions…$/);
+  click(lkpBtn("advanced-conditions"));
+  assert.match(text(modalEl()), /Advanced lookup conditions/);
+  assert.match(text(modalEl()), /incoming fields start with IN_ and lookup columns with LKP_/);
+  assert.match(text(modalEl()), /No conditions yet/);
+  click(modalBtn("cond-add"));
+  const formula = () => inModal((e) => e.attrs["data-role"] === "cond-formula");
+  click(inModal((e) => e.attrs["data-pick"] === "fields"));
+  const chips = () => findAll(modalEl(), (e) => e.classList.contains("chip")).map((e) => e.attrs["data-insert"]);
+  assert.deepEqual(chips(), [...ORD4.map((f) => `IN_${f}`), ...LKP_COLS.map((f) => `LKP_${f}`)]);
+  click(inModal((e) => e.attrs["data-insert"] === "IN_AMOUNT"));
+  typeInto(formula(), `${formula().value} >= LKP_BALANCE`);
+  click(modalBtn("cond-add")); typeInto(formula(), "IN_AMOUNT <");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze(["[lkp_customer] advanced condition 2: Unexpected end of expression"], { ...M12_FIELDS, lkp_customer: null });
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-errors"), "errors");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "cond-errors")), /Condition 2: advanced condition 2: Unexpected end of expression/);
+  assert.ok(find(modalEl(), (e) => e.classList.contains("conditem") && /⚠/.test(text(e)) && /IN_AMOUNT </.test(text(e))));
+  click(find(modalEl(), (e) => e.attrs["data-action"] === "cond-delete" && e.attrs["data-cond-index"] === "1"));
+  overrides["POST /mappings/m1/analyze"] = m12Analyze([]);
+  click(modalBtn("cond-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "cond-valid"), "valid");
+  assert.ok(calls.filter((c) => c.path === "/mappings/m1/analyze").some((c) => JSON.stringify(c.body.spec.nodes.find((n) => n.id === "lkp_customer")?.config.advanced_conditions) === JSON.stringify([{ expr: "IN_AMOUNT >= LKP_BALANCE" }])), "the draft was what the engine checked");
+  click(modalBtn("cond-save"));
+  assert.equal(modalEl(), undefined);
+  assert.match(text(lkpBtn("advanced-conditions")), /Advanced Conditions… \(1\)/);
+  assert.match(text(byAttr(root(), "data-role", "advanced-summary")), /IN_AMOUNT >= LKP_BALANCE/);
+  assert.deepEqual((await m12Config("lkp_customer")).advanced_conditions, [{ expr: "IN_AMOUNT >= LKP_BALANCE" }]);
+});
+
+async function openPgLookup() {
+  await openM12();
+  selectNode("lkp_customer");
+  const sourceType = find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql");
+  m12_choose(sourceType, "postgres");
+}
+const sqlText = () => inModal((e) => e.attrs["data-role"] === "sql-text");
+
+test("M12 Lookup Override: a database lookup offers it, and it opens a dedicated SQL editor window", async () => {
+  await openPgLookup();
+  const connection = find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name");
+  typeInto(connection, "demo_pg");
+  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "schema.table"), "public.customers");
+  assert.ok(lkpBtn("lookup-override"), "the Lookup Override option is there");
+  assert.equal(lkpBtn("clear-override"), undefined);
+  click(lkpBtn("lookup-override"));
+  assert.match(text(modalEl()), /Lookup override/);
+  assert.equal(sqlText().value, "SELECT * FROM public.customers", "starts from the table's own query");
+  assert.ok(modalBtn("sql-validate")); assert.ok(modalBtn("sql-save")); assert.ok(modalBtn("sql-cancel"));
+  click(modalBtn("sql-cancel"));
+  assert.equal(modalEl(), undefined);
+  assert.equal(lkpBtn("clear-override"), undefined, "cancel changed nothing");
+});
+
+test("M12 Lookup Override: Validate shows the engine's plain message, then the columns; Save only after success", async () => {
+  await openPgLookup();
+  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), "demo_pg");
+  click(lkpBtn("lookup-override"));
+  typeInto(sqlText(), "DELETE FROM customers");
+  assert.ok(modalBtn("sql-save").hasAttribute("disabled"));
+  overrides["POST /mappings/m1/analyze"] = m12Analyze(["[lkp_customer] lookup override: only a SELECT statement is allowed (it may start with WITH): this starts with 'DELETE'"], { ...M12_FIELDS, lkp_customer: null }, {});
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-errors"), "error shown");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "sql-errors")), /only a SELECT statement is allowed/);
+  assert.equal(sqlText().value, "DELETE FROM customers", "the SQL is kept");
+  assert.ok(modalBtn("sql-save").hasAttribute("disabled"));
+  // (the designer's own debounced background check can arrive between: look for the call made by Validate)
+  assert.ok(calls.some((c) => c.path === "/mappings/m1/analyze" && c.body.spec.nodes.find((n) => n.id === "lkp_customer")?.config.override === "DELETE FROM customers"), "the engine is asked about the draft text");
+  typeInto(sqlText(), "SELECT customer_id, customer_name FROM public.customers");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze([], M12_FIELDS, { lkp_customer: { lookup_fields: ["customer_id", "customer_name"], source_type: "postgres" } });
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-valid"), "valid");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "sql-valid")), /returns 2 column/);
+  assert.deepEqual(findAll(inModal((e) => e.attrs["data-role"] === "sql-columns"), (e) => e.classList.contains("chip")).map(text), ["customer_id", "customer_name"]);
+  typeInto(sqlText(), "SELECT customer_id, customer_name FROM public.customers WHERE active");     // changed after Validate
+  assert.ok(modalBtn("sql-save").hasAttribute("disabled"));
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-valid"), "valid again");
+  click(modalBtn("sql-save"));
+  assert.equal(modalEl(), undefined);
+  assert.match(text(byAttr(root(), "data-role", "override-preview")), /WHERE active/);
+  assert.match(text(lkpBtn("lookup-override")), /Edit Lookup Override/);
+  assert.equal((await m12Config("lkp_customer")).override, "SELECT customer_id, customer_name FROM public.customers WHERE active");
+});
+
+test("M12 Lookup Override: a query that cannot be checked without a connection says so; clearing returns to the table", async () => {
+  await openPgLookup();
+  click(lkpBtn("lookup-override"));
+  typeInto(sqlText(), "SELECT 1 AS a");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze(["[lkp_customer] config.connection is required"], { ...M12_FIELDS, lkp_customer: null }, {});
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-errors"), "error");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "sql-errors")), /config\.connection is required/);
+  typeInto(sqlText(), "");
+  assert.ok(!modalBtn("sql-save").hasAttribute("disabled"), "an empty text means no override and can be saved");
+  assert.match(text(inModal((e) => e.attrs["data-role"] === "sql-empty")), /No override/);
+  click(modalBtn("sql-cancel"));                                                                 // declined/confirmed by the stub: closes
+  click(lkpBtn("lookup-override")); typeInto(sqlText(), "SELECT 1 AS a");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze([], M12_FIELDS, { lkp_customer: { lookup_fields: ["a"], source_type: "postgres" } });
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-valid"), "valid");
+  click(modalBtn("sql-save"));
+  assert.ok(lkpBtn("clear-override"));
+  click(lkpBtn("clear-override"));
+  assert.equal(lkpBtn("clear-override"), undefined);
+  assert.equal(byAttr(root(), "data-role", "override-preview"), undefined);
+  assert.equal((await m12Config("lkp_customer")).override, undefined);
+});
+
+test("M12 Lookup Override: switching back to a file lookup drops the override", async () => {
+  await openPgLookup();
+  click(lkpBtn("lookup-override")); typeInto(sqlText(), "SELECT 1 AS a");
+  overrides["POST /mappings/m1/analyze"] = m12Analyze([], M12_FIELDS, { lkp_customer: { lookup_fields: ["a"], source_type: "postgres" } });
+  click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-valid"), "valid"); click(modalBtn("sql-save"));
+  m12_choose(find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql"), "csv");
+  assert.equal(lkpBtn("lookup-override"), undefined);
+  const cfg = await m12Config("lkp_customer");
+  assert.equal(cfg.override, undefined); assert.equal(cfg.source.type, "csv");
+});
+
+// ---- Window form
+const fnCards = () => findAll(root(), (e) => e.classList.contains("winfn"));
+const fnSelect = (card) => find(card, (e) => e.tagName === "select" && e.childNodes.some((o) => (o.value ?? o.attrs.value) === "row_number"));
+const fnName = (card) => find(card, (e) => e.attrs["data-role"] === "fn-name");
+
+test("M12 Window form: partition, order and functions; each function shows only the controls it needs", async () => {
+  await openM12();
+  selectNode("win_orders");
+  assert.equal(fnCards().length, 4);
+  assert.deepEqual(fnCards().map((c) => fnName(c).value), ["ORDER_NO", "PREV_AMOUNT", "RUNNING_TOTAL", "AVG_LAST_2"]);
+  const has = (card, role) => !!find(card, (e) => e.attrs["data-role"] === role);
+  assert.ok(!has(fnCards()[0], "fn-offset"), "ROW_NUMBER takes nothing");
+  assert.ok(has(fnCards()[1], "fn-offset") && has(fnCards()[1], "fn-default"), "LAG: offset and default");
+  assert.ok(!has(fnCards()[2], "fn-offset") && !has(fnCards()[2], "fn-preceding"), "running SUM needs only a field");
+  assert.ok(has(fnCards()[3], "fn-preceding") && has(fnCards()[3], "fn-following"), "moving AVG: rows before and after");
+  assert.deepEqual(fnSelect(fnCards()[0]).childNodes.map((o) => (o.value ?? o.attrs.value)), ["row_number", "rank", "dense_rank", "lag", "lead", "first_value", "last_value", "running_sum", "moving_avg"]);
+  assert.match(text(root()), /Partition by/); assert.match(text(root()), /Order by/);
+  const fieldChoices = (card) => { const s = find(card, (e) => e.tagName === "select" && e.childNodes.some((o) => (o.value ?? o.attrs.value) === "AMOUNT")); return s && s.childNodes.map((o) => (o.value ?? o.attrs.value)).slice(1); };
+  assert.deepEqual(fieldChoices(fnCards()[1]), WITH_LKP, "input field choices are the fields that arrive");
+});
+
+test("M12 Window form: adding functions of every kind saves clean, typed settings", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "window"));
+  const add = () => click(byAttr(root(), "data-action", "fn-add"));
+  const setFn = (i, kind, name) => { m12_choose(fnSelect(fnCards()[i]), kind); typeInto(fnName(fnCards()[i]), name); };
+  setFn(0, "row_number", "rn");
+  add(); setFn(1, "lag", "prev"); typeInto(find(fnCards()[1], (e) => e.attrs["data-role"] === "fn-offset"), "2"); typeInto(find(fnCards()[1], (e) => e.attrs["data-role"] === "fn-default"), "0");
+  add(); setFn(2, "moving_avg", "avg3"); typeInto(find(fnCards()[2], (e) => e.attrs["data-role"] === "fn-preceding"), "2");
+  add(); setFn(3, "rank", "rk");
+  const fieldBox = (card) => find(card, (e) => e.tagName === "input" && e.attrs.placeholder === "input field");      // the node has no input yet: a text box, not a list
+  typeInto(fieldBox(fnCards()[1]), "CUSTOMER_ID"); typeInto(fieldBox(fnCards()[2]), "STATUS");
+  add();                                                                                   // an unnamed, field-less row is not saved
+  const cfg = await m12Config("win_1");
+  assert.deepEqual(cfg.functions, [
+    { name: "rn", function: "row_number" },
+    { name: "prev", function: "lag", field: "CUSTOMER_ID", offset: 2, default: 0 },
+    { name: "avg3", function: "moving_avg", field: "STATUS", preceding: 2 },           // "rows after" was left at its shown default (0): the engine's default
+    { name: "rk", function: "rank" }]);
+});
+
+test("M12 Window form: partition and order rows are saved; a function that needs an order says so until there is one", async () => {
+  await openDesigner();
+  click(find(root(), (e) => e.attrs["data-add"] === "window"));
+  m12_choose(fnSelect(fnCards()[0]), "rank");
+  assert.match(text(byAttr(root(), "data-role", "window-order-note")), /need an order/);
+  const addPart = find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add partition field");
+  const addOrder = find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add order field");
+  click(addPart); click(addOrder);
+  const inputs = findAll(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "partition field" || e.attrs.placeholder === "order field");
+  assert.ok(inputs.length >= 2, "without known fields the pickers are plain text boxes");
+  typeInto(inputs[0], "CUSTOMER_ID"); typeInto(inputs[1], "ORDER_ID");
+  const orderRowSelects = findAll(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "asc,desc");
+  m12_choose(orderRowSelects[0], "desc");
+  typeInto(fnName(fnCards()[0]), "rk");
+  const cfg = await m12Config("win_1");
+  assert.deepEqual(cfg.partition_by, ["CUSTOMER_ID"]);
+  assert.deepEqual(cfg.order_by, [{ field: "ORDER_ID", order: "desc", nulls: "last" }]);
+});
+
+test("M12 Window form: each function shows its own checks; the engine's message for that function is passed on", async () => {
+  await openM12({ ...m12Analyze(["[win_orders] function 'PREV_AMOUNT' (LAG) needs an ORDER BY: add at least one order field", "[win_orders] function 'RUNNING_TOTAL': offset must be a whole number of at least 1"]) });
+  selectNode("win_orders");
+  const [rn, prev, running] = fnCards();
+  assert.ok(find(rn, (e) => e.attrs["data-role"] === "function-ok"));
+  assert.match(text(find(prev, (e) => e.attrs["data-role"] === "function-problem")), /needs an ORDER BY/);
+  assert.match(text(find(running, (e) => e.attrs["data-role"] === "function-problem")), /offset must be a whole number/);
+  typeInto(fnName(rn), "");
+  assert.match(text(find(fnCards()[0], (e) => e.attrs["data-role"] === "function-problem")), /Give the output field a name/);
+  typeInto(fnName(fnCards()[0]), "PREV_AMOUNT");
+  assert.match(text(find(fnCards()[0], (e) => e.attrs["data-role"] === "function-problem")), /Another function has this name|needs an ORDER BY/);
+});
+
+test("M12 Window: functions can be moved and removed, and the order is what is saved", async () => {
+  await openM12();
+  selectNode("win_orders");
+  click(find(fnCards()[1], (e) => e.attrs["data-action"] === "fn-up"));
+  click(find(fnCards()[3], (e) => e.attrs["data-action"] === "fn-remove"));
+  assert.deepEqual(fnCards().map((c) => fnName(c).value), ["PREV_AMOUNT", "ORDER_NO", "RUNNING_TOTAL"]);
+  assert.deepEqual((await m12Config("win_orders")).functions.map((f) => f.name), ["PREV_AMOUNT", "ORDER_NO", "RUNNING_TOTAL"]);
+});
+
+test("M12 the sample mapping is saved exactly as it was loaded", async () => {
+  await openM12();
+  click(byAttr(root(), "data-action", "tidy")); click(byAttr(root(), "data-action", "tidy"));
+  await act("save");
+  const spec = calls.filter((c) => c.method === "PUT").pop().body.spec;
+  const { layout: _a, ...saved } = spec, { layout: _b, ...original } = m12Spec;
+  assert.deepEqual(saved, original);
+});
+
+test("M12 run results show the router's per-group counts, the outputs nobody is linked to, and the lookup and window counters", async () => {
+  await openM12();
+  const node = (type, rows, details) => ({ type, rows_in: rows, rows_out: rows, rejected: 0, filtered: 0, written: 0, balanced: true, details });
+  overrides["POST /mappings/m1/run"] = { execution_id: "e7", status: "succeeded", revision: 1, version: null, result: { status: "succeeded", duration_ms: 5, balanced: true, rejected_total: 0,
+    node_order: ["src_orders", "lkp_customer", "win_orders", "rtr_size"],
+    nodes: { lkp_customer: node("lookup", 9, { lookup_rows: 8, matched: 8, unmatched: 1, multiple_matches: 0 }), win_orders: node("window", 9, { partitions: 6, windowed_rows: 9 }),
+      rtr_size: node("router", 9, { groups: { default: 5, large: 3, refunded: 1 }, routed_rows: 9, unlinked_outputs: ["refunded"] }) }, targets: {} } };
+  await act("run-draft");
+  const stat = nodes().find((n) => n.attrs["data-node"] === "rtr_size");
+  assert.match(text(stat), /in 9 · out 9/);
+  click(byAttr(root(), "data-tab", "results")); await flush();
+  const shown = text(root());
+  for (const expected of [/Rows to “default”/, /Rows to “large”/, /Rows to “refunded”/, /Outputs not linked/, /Rows matched/, /Rows not matched/, /Lookup rows loaded/, /Partitions/, /Rows routed/]) assert.match(shown, expected);
+});
+
+// ---- the Lookup source follows the connection type
+const connsOverride = [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "d", user: "u" }, secret_ref: null },
+  { id: "c2", name: "demo_mysql", type: "mysql", config: { host: "mysql", port: 3306, database: "shop", user: "u" }, secret_ref: null }];
+const lkpSourceSelect = () => find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql");
+
+test("Lookup source: the choices are a file and every connection type; each type offers only its own connections", async () => {
+  pendingExtra = [connsOverride[1]];
+  await openM12();
+  selectNode("lkp_customer");
+  m12_choose(lkpSourceSelect(), "mysql");
+  const names = (id) => (byAttr(root(), "id", id) ? byAttr(root(), "id", id).childNodes.map((o) => o.value ?? o.attrs.value) : null);
+  assert.deepEqual(names("dl-lkp-conns"), ["demo_mysql"], "a MySQL lookup lists MySQL connections only");
+  assert.match(text(root()), /MySQL connection/);
+  assert.ok(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "database.table"), "MySQL names a table as database.table");
+  assert.ok(lkpBtn("lookup-override"), "a MySQL lookup has the Lookup Override too");
+  m12_choose(lkpSourceSelect(), "postgres");
+  assert.deepEqual(names("dl-lkp-conns"), ["demo_pg"]);
+});
+
+test("Lookup source: a MySQL lookup is saved with its type, and the override goes with it", async () => {
+  pendingExtra = [connsOverride[1]];
+  await openM12();
+  selectNode("lkp_customer");
+  m12_choose(lkpSourceSelect(), "mysql");
+  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), "demo_mysql");
+  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "database.table"), "shop.customers");
+  const c = await m12Config("lkp_customer");
+  assert.deepEqual(c.source, { type: "mysql", connection: "demo_mysql", object: "shop.customers" });
 });
