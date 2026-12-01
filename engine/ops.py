@@ -125,6 +125,7 @@ class Op:
     is_target = False
     output_ports = ("out",)  # a "split" operator has more than one, e.g. ("out", "rejected"); rows for the others come back in Batch.ports
     linked_outputs = frozenset()  # output ports that have a link; the graph builder fills it in before out_fields() runs
+    ports_are_outputs = False     # True: the rows in Batch.ports count as this node's rows_out (the Router has no "out" output)
     extra_fields = {}             # {port: field names} for an output port whose columns differ from the node's main ("out") fields; out_fields() may set it
 
     def link_errors(self):

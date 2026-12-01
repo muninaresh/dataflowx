@@ -51,7 +51,7 @@ table.grid th, table.grid td { text-align: left; padding: 6px 10px; border-botto
 .palgroup { display: flex; flex-direction: column; gap: 4px; }
 .palette .pal { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; } .palette .pal:hover { border-color: var(--brand); }
 .dot { width: 10px; height: 10px; border-radius: 3px; background: #777; flex: none; }
-.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression, .dot.t-joiner, .dot.t-aggregator, .dot.t-sorter, .dot.t-union, .dot.t-hash_key, .dot.t-surrogate_key, .dot.t-remove_null_rows, .dot.t-deduplicate, .dot.t-row_existence, .dot.t-pivot, .dot.t-unpivot { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
+.dot.t-csv_source, .dot.t-pg_source { background: #2b7a78; } .dot.t-filter, .dot.t-expression, .dot.t-joiner, .dot.t-aggregator, .dot.t-sorter, .dot.t-union, .dot.t-hash_key, .dot.t-surrogate_key, .dot.t-remove_null_rows, .dot.t-deduplicate, .dot.t-row_existence, .dot.t-pivot, .dot.t-unpivot, .dot.t-lookup, .dot.t-router, .dot.t-window { background: #3a6ea5; } .dot.t-csv_target, .dot.t-pg_target { background: #a5573a; }
 .canvas-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; background: #fafbfc; background-image: radial-gradient(#d4d9e1 1px, transparent 1px); background-size: 20px 20px; }
 .canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none; cursor: grab; }
 .zoomctl { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; }
@@ -234,3 +234,33 @@ textarea.joincond { font-family: ui-monospace, Menlo, Consolas, monospace; font-
 .sidebadge { display: inline-block; text-align: center; font-size: 10px; font-weight: 700; padding: 2px 0; border-radius: 10px; width: 28px; }
 .sb-left { background: #dbeafe; color: #1e40af; } .sb-right { background: #ffedd5; color: #9a3412; }
 @media (max-width: 760px) { .outhead { display: none; } .outrow { grid-template-columns: 24px 36px 1fr; } .outrow input[type=text], .outrow .onote { grid-column: 1 / -1; } }
+
+/* ---- Lookup, Router, Window: dialog windows (condition editor, SQL editor), Window / Router / Lookup forms ---- */
+.modal-overlay { position: fixed; inset: 0; background: rgba(20, 28, 40, .45); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.modal { background: var(--panel); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); width: min(720px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; outline: none; }
+.modal.wide { width: min(1100px, 100%); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.modal-head h3 { margin: 0; } .modal-head .x { border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 9px; }
+.modal-body { padding: 14px 18px; overflow: auto; flex: 1; min-height: 0; }
+.modal-foot { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); background: #fafbfc; border-radius: 0 0 12px 12px; }
+.modal-foot .help { margin-left: auto; }
+.condgrid { display: grid; grid-template-columns: minmax(180px, 250px) minmax(260px, 1fr) minmax(260px, 340px); gap: 14px; align-items: start; }
+.condlist { display: flex; flex-direction: column; gap: 6px; }
+.conditem { display: flex; gap: 4px; align-items: stretch; }
+.conditem .condpick-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-left: 4px solid #9aa5b5; border-radius: 6px; background: #fff; cursor: pointer; }
+.conditem.active .condpick-btn { background: #e3ecfa; border-color: var(--brand); border-left-color: var(--brand); }
+.conditem .x, .condlist .add { border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; padding: 2px 8px; } .condlist .add { align-self: flex-start; }
+.condnum { font-weight: 700; color: var(--muted); } .condtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, Menlo, Consolas, monospace; }
+.condmid .formula { min-height: 200px; } .condpick { max-height: 360px; }
+.sqlarea { width: 100%; min-height: 260px; font: 13px ui-monospace, Menlo, Consolas, monospace; tab-size: 2; }
+@media (max-width: 900px) { .condgrid { grid-template-columns: 1fr; } }
+
+.groups, .winfuncs { display: flex; flex-direction: column; gap: 8px; }
+.grouprow { display: grid; grid-template-columns: minmax(120px, 190px) minmax(150px, 190px) minmax(0, 1fr) auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-left: 4px solid #3a6ea5; border-radius: 8px; padding: 6px 8px; background: #fff; }
+.grouprow.defaultrow { border-left-color: #9aa5b5; background: #f7f8fa; grid-template-columns: minmax(120px, 190px) minmax(150px, 190px) minmax(0, 1fr) auto; }
+.grouprow .grow { min-width: 0; } .grouprow-warn { grid-column: 1 / -1; }
+.groups .add, .winfuncs .add { align-self: flex-start; border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; padding: 2px 8px; }
+.winfn { gap: 6px; } .winfn-top { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; } .winfn-params { display: flex; gap: 10px; flex-wrap: wrap; }
+.fparam { display: flex; flex-direction: column; gap: 3px; min-width: 130px; } .fparam.grow { flex: 1; min-width: 160px; } .fparam .num { max-width: 110px; }
+.overriderow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .overridepreview { font: 12px ui-monospace, Menlo, Consolas, monospace; background: #f4f6fa; padding: 3px 8px; border-radius: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node .plabel.outlabel { text-anchor: end; }

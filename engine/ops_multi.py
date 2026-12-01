@@ -31,6 +31,14 @@ def _key(row, fields):
     return tuple(out)
 
 
+def _sort_rows(rows, keys):
+    """Stable in-place sort by several keys [(field, descending, nulls_last)], last key first. Raises TypeError when a
+    key mixes values that cannot be compared. Shared by the Sorter and the Window transformation."""
+    for field, desc, nulls_last in reversed(keys):
+        null_rank = (1 if nulls_last else -1) * (-1 if desc else 1)
+        rows.sort(key=lambda r, f=field, nr=null_rank: (nr, 0) if r[f] is None else (0, r[f]), reverse=desc)
+
+
 # ----------------------------------------------------------------------------- Sorter
 class SorterOp(Op):
     kind = "sorter"
@@ -64,9 +72,7 @@ class SorterOp(Op):
     def finish(self, batch_size):
         rows = self.rows
         try:
-            for field, desc, nulls_last in reversed(self.keys):          # stable sorts, last key first
-                null_rank = (1 if nulls_last else -1) * (-1 if desc else 1)
-                rows.sort(key=lambda r, f=field, nr=null_rank: (nr, 0) if r[f] is None else (0, r[f]), reverse=desc)
+            _sort_rows(rows, self.keys)
         except TypeError as exc:
             raise RuntimeError(f"[{self.id}] cannot sort: a sort field mixes values that cannot be compared ({exc})")
         self.details = {"sorted_rows": len(rows)}

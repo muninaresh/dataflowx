@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from engine.analysis import analyze_spec
 from engine.expression import OPERATOR_DOCS, SYSTEM_VARIABLE_DOCS, describe_functions
 from engine.jsonx import JsonPathError, designer_view
 from engine.ops import SpecError
@@ -109,17 +110,10 @@ def _versions(conn, ctx, mapping_id):
 
 
 def _validate(ctx, workspace_id, spec) -> dict:
-    """Run the engine's validation (checks fields, expressions, connections). Holds no database transaction open."""
-    try:
-        plan = build_plan(spec, DATA_ROOT, None, make_resolver(ctx, workspace_id))
-    except SpecError as exc:
-        return {"valid": False, "errors": exc.messages, "fields": getattr(exc, "fields", {}), "port_fields": _port_fields(getattr(exc, "port_fields", {}))}
-    return {"valid": True, "errors": [], "fields": plan.fields, "port_fields": _port_fields(plan.port_fields)}
-
-
-def _port_fields(port_fields) -> dict:
-    """Field names of output ports whose columns differ from the node's own (for example Data Validation's "invalid"), keyed "node.port"."""
-    return {f"{node}.{port}": names for (node, port), names in (port_fields or {}).items()}
+    """Run the engine's validation (checks fields, expressions, connections). Holds no database transaction open.
+    'port_fields' carries the columns of output ports that differ from the node's own (Data Validation's \"invalid\");
+    'meta' carries extra facts for the designer's pickers (for example the columns of a Lookup source)."""
+    return analyze_spec(spec, DATA_ROOT, make_resolver(ctx, workspace_id))
 
 
 def _structure_or_422(spec):

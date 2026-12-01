@@ -3,7 +3,10 @@
 // onFields(fn) -> run fn whenever the field lists are refreshed, functions {functions, operators},
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
-import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName } from "./model.js";
+import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName, routerPorts, renameGroupPort, removeGroupPort, ID_RE } from "./model.js";
+import { openConditionEditor, interpretDraft } from "./condition_editor.js";
+import { openSqlEditor } from "./sql_editor.js";
+import { DB_TYPES, typeLabel as connTypeLabel } from "./connections.js";
 import { validationBody } from "./validation_form.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
 import { sameFamily, joinerRightNames } from "./types.js";
@@ -285,6 +288,348 @@ function mappingGrid(ctx, node) {
 }
 
 
+// ---------------------------------------------------------------- Window
+export const WINDOW_FUNCTIONS = [
+  ["row_number", "ROW_NUMBER: 1, 2, 3 … in the partition"], ["rank", "RANK: ties share a rank, gaps after"], ["dense_rank", "DENSE_RANK: ties share a rank, no gaps"],
+  ["lag", "LAG: value from an earlier row"], ["lead", "LEAD: value from a later row"], ["first_value", "FIRST_VALUE: first row of the partition"],
+  ["last_value", "LAST_VALUE: last row of the partition"], ["running_sum", "Running SUM: total up to this row"], ["moving_avg", "Moving AVG: average of nearby rows"],
+];
+const NEEDS_FIELD = ["lag", "lead", "first_value", "last_value", "running_sum", "moving_avg"];
+const FUNCTION_HELP = {
+  row_number: "Numbers the rows of each partition 1, 2, 3 … in the order above.",
+  rank: "Rows with equal order values share a rank; the next rank skips (1, 1, 3). Needs an order.",
+  dense_rank: "Rows with equal order values share a rank; no gaps (1, 1, 2). Needs an order.",
+  lag: "The value of the field from `offset` rows BEFORE this one; the default is used when there is no such row.",
+  lead: "The value of the field from `offset` rows AFTER this one; the default is used when there is no such row.",
+  first_value: "The value of the field in the first row of the partition.",
+  last_value: "The value of the field in the last row of the partition (the whole partition, for every row).",
+  running_sum: "Adds up the field from the first row of the partition to this row. Empty values add nothing.",
+  moving_avg: "Average of the field over `preceding` rows before, this row and `following` rows after. Empty values are ignored.",
+};
+
+/** Text typed in a Default box becomes a number when it looks like one, true/false when it says so, otherwise stays text. Empty means none. */
+export function parseDefault(text) {
+  const t = String(text ?? "").trim();
+  if (t === "") return "";
+  if (/^-?\d+$/.test(t)) return Number(t);
+  if (/^-?\d+\.\d+$/.test(t)) return Number(t);
+  if (t === "true" || t === "false") return t === "true";
+  return String(text);
+}
+
+function windowForm(ctx, node) {
+  const c = node.config, t = ctx.touch;
+  if (!Array.isArray(c.partition_by)) c.partition_by = [];
+  if (!Array.isArray(c.order_by)) c.order_by = [];
+  if (!Array.isArray(c.functions)) c.functions = [];
+  const pick = (port, placeholder) => (value, set) => fieldPicker(ctx, port, value, set, placeholder);
+  const box = h("div", { class: "winfuncs", "data-role": "window-functions" });
+  let checkCells = [];
+
+  const problems = (f, i) => {
+    const own = [];
+    if (!f.name) own.push("Give the output field a name.");
+    else if (c.functions.some((g, j) => j !== i && g.name === f.name)) own.push("Another function has this name.");
+    else if (!ID_RE.test(f.name)) own.push("Use letters, digits and underscore, not starting with a digit.");
+    if (NEEDS_FIELD.includes(f.function) && !f.field) own.push("Choose the input field.");
+    if (own.length) return own;
+    const re = new RegExp(`^function '${String(f.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`);
+    return (ctx.engineMessages ? ctx.engineMessages(node) : []).filter((m) => re.test(m));
+  };
+  const fillCheck = (cell, f, i) => {
+    const warns = problems(f, i);
+    cell.replaceChildren(warns.length ? h("small", { class: "warn", "data-role": "function-problem" }, warns.join(" ")) : h("small", { class: "good", "data-role": "function-ok" }, "✓ ok"));
+  };
+  const numberBox = (value, onInput, placeholder, attrs = {}) => textInput(value ?? "", onInput, { placeholder, class: "num", ...attrs });
+
+  const card = (f, i) => {
+    const cell = h("div", { class: "pc-check" });
+    checkCells.push([cell, f, i]);
+    fillCheck(cell, f, i);
+    const params = [];
+    if (NEEDS_FIELD.includes(f.function)) params.push(h("label", { class: "fparam" }, h("span", { class: "flabel" }, "Input field"), fieldPicker(ctx, "in", f.field || "", (v) => { f.field = v; t(); render(); }, "input field")));
+    if (f.function === "lag" || f.function === "lead") {
+      params.push(h("label", { class: "fparam" }, h("span", { class: "flabel" }, "Offset (rows)"), numberBox(f.offset ?? 1, (v) => { f.offset = v; t(); }, "1", { "data-role": "fn-offset" })));
+      params.push(h("label", { class: "fparam" }, h("span", { class: "flabel" }, "Default if no row"), textInput(f.default ?? "", (v) => { f.default = parseDefault(v); t(); }, { placeholder: "empty", "data-role": "fn-default" })));
+    }
+    if (f.function === "moving_avg") {
+      params.push(h("label", { class: "fparam" }, h("span", { class: "flabel" }, "Rows before"), numberBox(f.preceding ?? "", (v) => { f.preceding = v; t(); }, "e.g. 2", { "data-role": "fn-preceding" })));
+      params.push(h("label", { class: "fparam" }, h("span", { class: "flabel" }, "Rows after"), numberBox(f.following ?? 0, (v) => { f.following = v; t(); }, "0", { "data-role": "fn-following" })));
+    }
+    return h("div", { class: "portcard winfn", "data-function": f.name || "" },
+      h("div", { class: "winfn-top" },
+        h("label", { class: "fparam grow" }, h("span", { class: "flabel" }, "Output field"), textInput(f.name || "", (v) => { f.name = v; t(); checkCells.forEach(([cl, g, k]) => fillCheck(cl, g, k)); }, { placeholder: "new field name", "data-role": "fn-name" })),
+        h("label", { class: "fparam grow" }, h("span", { class: "flabel" }, "Function"), selectInput(f.function || "row_number", WINDOW_FUNCTIONS, (v) => { f.function = v; t(); render(); note(); })),
+        h("div", { class: "pc-actions" },
+          h("button", { class: "x", type: "button", title: "Move up", "data-action": "fn-up", on: { click: () => { if (i > 0) { [c.functions[i - 1], c.functions[i]] = [c.functions[i], c.functions[i - 1]]; t(); render(); } } } }, "↑"),
+          h("button", { class: "x", type: "button", title: "Move down", "data-action": "fn-down", on: { click: () => { if (i < c.functions.length - 1) { [c.functions[i + 1], c.functions[i]] = [c.functions[i], c.functions[i + 1]]; t(); render(); } } } }, "↓"),
+          h("button", { class: "x", type: "button", title: "Remove", "data-action": "fn-remove", on: { click: () => { c.functions.splice(i, 1); t(); render(); } } }, "×"))),
+      params.length ? h("div", { class: "winfn-params" }, ...params) : null,
+      h("small", { class: "help" }, FUNCTION_HELP[f.function] || ""),
+      cell);
+  };
+  const render = () => {
+    checkCells = [];
+    box.replaceChildren(...(c.functions.length ? c.functions.map(card) : [h("p", { class: "help" }, "No functions yet. Add one: each adds a new field to every row.")]),
+      h("button", { class: "add", type: "button", "data-action": "fn-add", on: { click: () => { c.functions.push({ name: "", function: "row_number" }); t(); render(); } } }, "+ add function"));
+  };
+  render();
+  ctx.onFields(() => checkCells.forEach(([cell, f, i]) => fillCheck(cell, f, i)));
+
+  const hasOrder = () => c.order_by.some((k) => k.field);
+  const orderNote = h("small", { class: "warn", "data-role": "window-order-note" });
+  function note() {
+    const needs = c.functions.filter((f) => f.function && f.function !== "row_number").map((f) => f.name || f.function);
+    orderNote.textContent = needs.length && !hasOrder() ? `These functions need an order: ${needs.join(", ")}. Add at least one order field.` : "";
+  }
+  note();
+  return [
+    field("Partition by", rowsEditor({
+      rows: c.partition_by.map((f) => ({ field: f })), columns: [{ key: "field", pick: pick("in", "partition field") }],
+      onChange: (rows) => { c.partition_by = rows.map((r) => r.field).filter(Boolean); t(); }, addLabel: "+ add partition field", blank: () => ({ field: "" }),
+    }), "Rows with the same values in these fields form one group; the functions start again in each. Leave empty to treat all rows as one group."),
+    field("Order by", rowsEditor({
+      rows: c.order_by, columns: [{ key: "field", pick: pick("in", "order field") }, { key: "order", options: [["asc", "ascending"], ["desc", "descending"]] }, { key: "nulls", options: [["last", "empty last"], ["first", "empty first"]] }],
+      onChange: () => { t(); note(); }, addLabel: "+ add order field", blank: () => ({ field: "", order: "asc", nulls: "last" }),
+    }), "The order of the rows inside each group. Every function except ROW_NUMBER needs it."),
+    orderNote,
+    field("Window functions", box, "Each function adds one field. Rows leave grouped by partition, in this order. The node holds every row in memory."),
+  ];
+}
+
+// ---------------------------------------------------------------- Router
+function routerForm(ctx, node) {
+  const c = node.config, t = ctx.touch;
+  if (!Array.isArray(c.groups)) c.groups = [];
+  const box = h("div", { class: "groups", "data-role": "router-groups" });
+  const summary = (g) => {
+    const n = (g.conditions || []).filter((x) => x && String(x.expr || "").trim()).length;
+    if (!n) return "(no condition yet: click to add one)";
+    const first = String(g.conditions.find((x) => String(x.expr || "").trim()).expr).trim().replace(/\s+/g, " ");
+    return `${n} condition${n === 1 ? "" : "s"}: ${first.length > 60 ? first.slice(0, 59) + "…" : first}${n > 1 ? " …" : ""}`;
+  };
+
+  function openEditor(g) {
+    const fields = ctx.fields("in");
+    openConditionEditor({
+      title: `Conditions of group “${g.name || "(unnamed)"}”`,
+      intro: `A row goes to this group when ${g.match === "any" ? "AT LEAST ONE" : "EVERY"} condition below is true. Each condition is an expression that gives true or false; every DataFlowX function can be used. An unknown (NULL) result counts as not true.`,
+      conditions: g.conditions || [], ctx,
+      fieldSets: [{ title: "Incoming fields", names: fields, empty: "Connect this node's input to see its fields." }],
+      validate: async (drafts) => {
+        const r = await ctx.checkNode(node, (cfg) => { const target = cfg.groups[c.groups.indexOf(g)]; target.conditions = drafts; });
+        const name = String(g.name || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const mineRe = new RegExp(`^group '${name}'`);
+        return interpretDraft(r, node.id, (m) => mineRe.test(m), (m) => { const x = /^group '[^']*' condition (\d+)/.exec(m); return x ? Number(x[1]) - 1 : null; });
+      },
+      onSave: (conds) => { g.conditions = conds; t(); ctx.refreshPanel(); },
+    });
+  }
+
+  const render = () => {
+    const rows = c.groups.map((g, i) => h("div", { class: "grouprow", "data-group": g.name || "" },
+      h("span", { class: "gname" }, textInput(g.name || "", () => {}, { placeholder: "group name", "data-role": "group-name" })),
+      selectInput(g.match || "all", [["all", "all conditions (AND)"], ["any", "any condition (OR)"]], (v) => { g.match = v; t(); render(); }),
+      h("button", { class: `exprprev${(g.conditions || []).some((x) => x && String(x.expr || "").trim()) ? "" : " empty"}`, type: "button", "data-role": "group-condition", title: "Open the condition editor", on: { click: () => openEditor(g) } }, summary(g)),
+      h("span", { class: "pc-actions" },
+        h("button", { class: "x", type: "button", title: "Move up", "data-action": "group-up", on: { click: () => { if (i > 0) { [c.groups[i - 1], c.groups[i]] = [c.groups[i], c.groups[i - 1]]; t(); render(); } } } }, "↑"),
+        h("button", { class: "x", type: "button", title: "Move down", "data-action": "group-down", on: { click: () => { if (i < c.groups.length - 1) { [c.groups[i + 1], c.groups[i]] = [c.groups[i], c.groups[i + 1]]; t(); render(); } } } }, "↓"),
+        h("button", { class: "x", type: "button", title: "Delete this group", "data-action": "group-delete", on: { click: () => deleteGroup(i) } }, "×"))));
+    // the name boxes commit on change (leaving the box), so a link follows the group only when the new name is a valid output name
+    rows.forEach((row, i) => {
+      const input = row.children[0].children[0], g = c.groups[i];
+      input.addEventListener("change", (e) => commitName(g, e.target.value.trim(), input));
+      const msgs = groupMessages(g, i);
+      if (msgs.length) row.appendChild(h("small", { class: "warn grouprow-warn", "data-role": "group-problem" }, msgs.join(" ")));
+    });
+    box.replaceChildren(
+      h("div", { class: "grouprow defaultrow", "data-group": "default", "data-role": "default-group" },
+        h("span", { class: "gname" }, h("strong", {}, "default")), h("span", { class: "help" }, "created automatically"),
+        h("span", { class: "help grow" }, "Rows that match no group above go here. It cannot be renamed or deleted."), h("span", {})),
+      ...rows,
+      h("button", { class: "add", type: "button", "data-action": "group-add", on: { click: addGroup } }, "+ add group"));
+  };
+
+  function groupMessages(g, i) {
+    const out = [];
+    const name = g.name || "";
+    if (!name) out.push("Give the group a name.");
+    else if (!ID_RE.test(name)) out.push("Use letters, digits and underscore, not starting with a digit.");
+    else if (["default", "out"].includes(name.toLowerCase())) out.push(`“${name}” is reserved.`);
+    else if (c.groups.some((o, j) => j !== i && (o.name || "").toLowerCase() === name.toLowerCase())) out.push("Another group has this name.");
+    if (!(g.conditions || []).some((x) => x && String(x.expr || "").trim())) out.push("Add at least one condition.");
+    return out;
+  }
+
+  function nextName() { for (let n = 1; ; n++) { const name = `group_${n}`; if (!c.groups.some((g) => g.name === name)) return name; } }
+  function addGroup() { c.groups.push({ name: nextName(), match: "all", conditions: [] }); t(); ctx.refreshPanel(); }
+  function commitName(g, value, input) {
+    const old = g.name || "";
+    if (value === old) return;
+    const others = c.groups.filter((o) => o !== g).map((o) => (o.name || "").toLowerCase());
+    if (!ID_RE.test(value) || ["default", "out"].includes(value.toLowerCase()) || others.includes(value.toLowerCase())) {
+      toast(!ID_RE.test(value) ? "Group names use letters, digits and underscore, and start with a letter or underscore." : `“${value}” is reserved or already used by another group.`, "error");
+      input.value = old;
+      return;
+    }
+    g.name = value;
+    if (old) renameGroupPort(ctx.model, node.id, old, value);
+    t(); ctx.refreshPanel();
+  }
+  function deleteGroup(i) {
+    const g = c.groups[i], linked = ctx.model.edges.filter((e) => e.from === node.id && e.fromPort === g.name).length;
+    if ((linked || (g.conditions || []).length) && !window.confirm(`Delete group “${g.name || "(unnamed)"}”${linked ? ` and its ${linked} link${linked === 1 ? "" : "s"}` : ""}?`)) return;
+    c.groups.splice(i, 1);
+    if (g.name) removeGroupPort(ctx.model, node.id, g.name);
+    t(); ctx.refreshPanel();
+  }
+  render();
+  ctx.onFields(() => { /* names and conditions are edited here; nothing depends on the incoming fields */ });
+  return [
+    field("Routing mode", selectInput(c.mode || "all_matches", [["all_matches", "Every group a row satisfies (a row can go to several)"], ["first_match", "Only the first group a row satisfies"]], (v) => { c.mode = v; t(); }),
+      "Rows that satisfy no group always go to the default group."),
+    field("Groups", box, `Each group is an output of this node: drag from its dot on the node's right edge to link it. Outputs now: ${routerPorts(c).join(", ")}.`),
+  ];
+}
+
+// ---------------------------------------------------------------- Lookup
+const LOOKUP_OPERATORS = [["=", "="], ["<>", "<>"], ["<", "<"], ["<=", "<="], [">", ">"], [">=", ">="]];
+
+function lookupForm(ctx, node) {
+  const c = node.config, t = ctx.touch;
+  if (!c.source || typeof c.source !== "object") c.source = { type: "csv", path: "" };
+  const src = c.source;
+  if (!Array.isArray(c.conditions)) c.conditions = [];
+  if (!Array.isArray(c.advanced_conditions)) c.advanced_conditions = [];
+  if (!Array.isArray(c.return_fields)) c.return_fields = [];
+  const lookupFields = () => (ctx.lookupFields && ctx.lookupFields()) || [];
+  const lookupPicker = (placeholder) => (value, set) => {
+    const wrap = h("span", { class: "picker" });
+    const build = () => {
+      const names = lookupFields();
+      if (!names.length) return textInput(value, (v) => { value = v; set(v); }, { placeholder });
+      const opts = [["", `(${placeholder})`], ...names.map((f) => [f, f])];
+      if (value && !names.includes(value)) opts.push([value, `${value} (not available)`]);
+      return selectInput(value || "", opts, (v) => { value = v; set(v); });
+    };
+    let seen = JSON.stringify(lookupFields());
+    wrap.appendChild(build());
+    ctx.onFields(() => { const now = JSON.stringify(lookupFields()); if (now !== seen) { seen = now; wrap.replaceChildren(build()); } });
+    return wrap;
+  };
+  const inPick = (value, set) => fieldPicker(ctx, "in", value, set, "incoming field");
+
+  // --- source
+  // The source is chosen by the kind of connection: a file, or any database type that has a connector. The connection list below
+  // then offers only the connections of that type, so a new connector shows up here without changes to this form.
+  const isDb = !!src.type && src.type !== "csv";
+  const kinds = [["csv", "CSV file"], ...DB_TYPES.map(([v, label]) => [v, `${label} table or SQL override`])];
+  if (isDb && !kinds.some(([v]) => v === src.type)) kinds.push([src.type, `${connTypeLabel(src.type)} table or SQL override`]);
+  const sourceBlock = [
+    field("Lookup source", selectInput(src.type || "csv", kinds, (v) => {
+      if (v === src.type) return;
+      c.source = v === "csv" ? { type: "csv", path: "", schema: {} } : { type: v, connection: "", object: "" };
+      delete c.override; t(); ctx.refreshPanel();
+    }), "Read once into memory when the run starts; every incoming row is looked up in it."),
+  ];
+  if (!isDb) {
+    if (!src.schema) src.schema = {};
+    sourceBlock.push(
+      field("File path", textInput(src.path, (v) => { src.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
+      field("Column types", rowsEditor({
+        rows: Object.entries(src.schema).map(([column, type]) => ({ column, type })),
+        columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
+        onChange: (rows) => { src.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
+        addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
+      }), "Give key columns the same type as the incoming field: text never equals a number."));
+  } else {
+    const names = ctx.connectionsByType ? ctx.connectionsByType(src.type) : (ctx.connections || []);
+    sourceBlock.push(
+      h("datalist", { id: "dl-lkp-conns" }, names.map((n) => h("option", { value: n }))),
+      field(`${connTypeLabel(src.type)} connection`, textInput(src.connection, (v) => { src.connection = v; t(); }, { list: "dl-lkp-conns", placeholder: "connection name", "data-role": "lookup-connection" }),
+        names.length ? `Only ${connTypeLabel(src.type)} connections are offered. Created on the Connections page.` : `There is no ${connTypeLabel(src.type)} connection yet: create one on the Connections page.`),
+      field("Table", textInput(src.object, (v) => { src.object = v; t(); }, { placeholder: src.type === "mysql" ? "database.table" : "schema.table" }), c.override ? "Not used while a Lookup override is set." : "Reads every column. Use the Lookup override for your own SELECT."),
+      h("div", { class: "field overridebox", "data-role": "override-box" },
+        h("span", { class: "flabel" }, "Lookup override"),
+        h("div", { class: "overriderow" },
+          h("button", { class: "btn", type: "button", "data-action": "lookup-override", on: { click: openOverride } }, c.override ? "Edit Lookup Override…" : "Lookup Override…"),
+          c.override ? h("button", { class: "btn small", type: "button", "data-action": "clear-override", on: { click: () => { delete c.override; t(); ctx.refreshPanel(); } } }, "Clear") : null,
+          c.override ? h("code", { class: "overridepreview", "data-role": "override-preview", title: c.override }, c.override.replace(/\s+/g, " ").slice(0, 120)) : h("small", { class: "help" }, "none: the table above is read")),
+        h("small", { class: "help" }, "Your own SELECT replaces the table. It opens in its own window and is validated before it is saved.")));
+  }
+
+  function openOverride() {
+    openSqlEditor({
+      sql: c.override || (src.object ? `SELECT * FROM ${src.object}` : ""),
+      validate: async (sql) => {
+        const r = await ctx.checkNode(node, (cfg) => { cfg.override = sql; });
+        const mine = ((r.errors || []).filter((e) => e.startsWith(`[${node.id}] `)).map((e) => e.slice(node.id.length + 3)))
+          .filter((m) => /^(lookup (source|override)|a Lookup override|the Lookup override|config\.(source|connection)|source\.type|connection )/.test(m));
+        const info = (r.meta || {})[node.id];
+        if (mine.length) return { ok: false, messages: mine };
+        if (!info || !info.lookup_fields) return { ok: false, messages: ["The query could not be checked yet: choose the connection first."] };
+        return { ok: true, messages: [], columns: info.lookup_fields };
+      },
+      onSave: (sql) => { if (sql) c.override = sql; else delete c.override; t(); ctx.refreshPanel(); },
+    });
+  }
+
+  // --- conditions
+  const condBox = rowsEditor({
+    rows: c.conditions, columns: [{ key: "input", pick: (v, set) => inPick(v, set) }, { key: "operator", options: LOOKUP_OPERATORS }, { key: "lookup", pick: lookupPicker("lookup column") }],
+    onChange: t, addLabel: "+ add condition", blank: () => ({ input: "", operator: "=", lookup: "" }),
+  });
+  const advCount = () => c.advanced_conditions.filter((x) => x && String(x.expr || "").trim()).length;
+  function openAdvanced() {
+    const incoming = ctx.fields("in").map((f) => `IN_${f}`), lk = lookupFields().map((f) => `LKP_${f}`);
+    openConditionEditor({
+      title: "Advanced lookup conditions", noun: "condition", ctx,
+      intro: "Write conditions over both sides: incoming fields start with IN_ and lookup columns with LKP_ (for example IN_AMOUNT >= LKP_MIN_AMOUNT). All conditions, and the simple conditions above, must be true together.",
+      conditions: c.advanced_conditions,
+      fieldSets: [{ title: "Incoming fields (IN_)", names: incoming, empty: "Connect this node's input to see its fields." }, { title: "Lookup columns (LKP_)", names: lk, empty: "Choose the lookup source to see its columns." }],
+      validate: async (drafts) => {
+        const r = await ctx.checkNode(node, (cfg) => { cfg.advanced_conditions = drafts; });
+        return interpretDraft(r, node.id, (m) => /^advanced condition \d+/.test(m) || /^(lookup (source|override)|config\.source)/.test(m), (m) => { const x = /^advanced condition (\d+)/.exec(m); return x ? Number(x[1]) - 1 : null; });
+      },
+      onSave: (conds) => { c.advanced_conditions = conds; t(); ctx.refreshPanel(); },
+    });
+  }
+
+  // --- return fields
+  const returnBox = rowsEditor({
+    rows: c.return_fields, columns: [{ key: "field", pick: lookupPicker("lookup column") }, { key: "output", placeholder: "output name (same as column)" },
+      { key: "default", placeholder: "default if no match", pick: (v, set) => textInput(v ?? "", (x) => set(parseDefault(x)), { placeholder: "default if no match" }) }],
+    onChange: t, addLabel: "+ add return field", blank: () => ({ field: "", output: "", default: "" }),
+  });
+  const addAll = () => {
+    const have = new Set(c.return_fields.map((r) => r.field)), incoming = new Set(ctx.fields("in")), used = new Set([...incoming, ...c.return_fields.map((r) => r.output || r.field)]);
+    const fresh = lookupFields().filter((f) => !have.has(f)).map((f) => {
+      let out = f;
+      if (used.has(out)) out = `lkp_${f}`;
+      used.add(out);
+      return out === f ? { field: f, output: "", default: "" } : { field: f, output: out, default: "" };
+    });
+    if (!fresh.length) { toast(lookupFields().length ? "Every lookup column is already returned." : "The lookup columns are not known yet: choose the source first.", "info"); return; }
+    c.return_fields.push(...fresh); t(); ctx.refreshPanel();
+  };
+
+  const columnsNote = () => (lookupFields().length ? `Lookup columns: ${lookupFields().join(", ")}` : "The lookup columns appear once the source can be read.");
+  const colsEl = h("small", { class: "help", "data-role": "lookup-columns" }, columnsNote());
+  ctx.onFields(() => { colsEl.textContent = columnsNote(); });
+
+  return [
+    ...sourceBlock, colsEl,
+    field("Lookup conditions", condBox, "Each row compares an incoming field with a lookup column; every row must be true. A NULL never matches. Equality (=) conditions make the lookup fast."),
+    h("div", { class: "field" }, h("span", { class: "flabel" }, "Advanced conditions"),
+      h("div", { class: "overriderow" }, h("button", { class: "btn", type: "button", "data-action": "advanced-conditions", on: { click: openAdvanced } }, `Advanced Conditions…${advCount() ? ` (${advCount()})` : ""}`),
+        h("small", { class: "help", "data-role": "advanced-summary" }, advCount() ? c.advanced_conditions.filter((x) => String(x.expr || "").trim()).map((x) => String(x.expr).trim().replace(/\s+/g, " ")).join("  AND  ").slice(0, 140) : "none: use this for ranges and expressions over both sides"))),
+    field("Return fields", returnBox, "The lookup columns added to every row. The output name must be new; the default is used when nothing matches."),
+    h("div", { class: "mapbar" }, h("button", { class: "btn small", type: "button", "data-action": "add-all-lookup", on: { click: addAll } }, "Add all lookup columns")),
+    field("When several lookup rows match", selectInput(c.multiple_match || "first", [["first", "Use the first row"], ["last", "Use the last row"], ["error", "Reject the incoming row"]], (v) => { c.multiple_match = v; t(); }), "First and last follow the order of the lookup source."),
+    field("When no lookup row matches", selectInput(c.no_match || "null", [["null", "Return empty values (or the defaults)"], ["reject", "Reject the incoming row"]], (v) => { c.no_match = v; t(); })),
+  ];
+}
+
 /** Friendly names for the statistics an operator reports (run results and the node form). */
 const STAT_LABELS = {
   rows_checked: "Rows checked", rows_kept: "Rows kept", rows_removed: "Rows removed (NULL found)", rows_routed: "Rows sent to the second output",
@@ -295,9 +640,15 @@ const STAT_LABELS = {
   records_in: "JSON records read", records_ok: "Records flattened", rows_generated: "Rows produced", records_without_rows: "Records that gave no row",
   empty_arrays: "Empty arrays", null_arrays: "Null or missing arrays", null_elements: "Null array elements", malformed_records: "Malformed JSON records",
   structure_errors: "Unexpected structure", values_set_to_null: "Values set to NULL (could not convert)", largest_record_rows: "Most rows from one record",
+  routed_rows: "Rows routed", unlinked_outputs: "Outputs not linked (their rows are dropped)", lookup_rows: "Lookup rows loaded",
+  multiple_matches: "Rows with several matches", partitions: "Partitions", windowed_rows: "Rows windowed",
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
-export function statLabel(key) {
+/** Statistics whose key means something else for one node type (Row Existence and Lookup both report "matched"). */
+const STAT_LABELS_BY_TYPE = { lookup: { matched: "Rows matched", unmatched: "Rows not matched" } };
+export function statLabel(key, nodeType) {
+  const own = nodeType && STAT_LABELS_BY_TYPE[nodeType];
+  if (own && own[key]) return own[key];
   if (STAT_LABELS[key]) return STAT_LABELS[key];
   const m = /^nulls_in_(.+)$/.exec(key);
   if (m) return `NULL values in ${m[1]}`;
@@ -508,7 +859,7 @@ export function lastRunStats(ctx, node) {
   const st = ctx.lastStats ? ctx.lastStats(node) : null;
   if (!st) return null;
   const rows = [["Rows in", st.rows_in], ["Rows out", st.rows_out], ["Filtered (discarded)", st.filtered], ["Rejected (counted as errors)", st.rejected],
-    ...Object.entries(st.details || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [statLabel(k), v])];
+    ...Object.entries(st.details || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [statLabel(k, node.type), v])];
   return h("div", { class: "statsbox", "data-role": "node-stats" }, h("h4", {}, "Last run"),
     h("table", { class: "grid" }, h("tbody", {}, rows.map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, String(v)))))));
 }
@@ -977,6 +1328,9 @@ export function nodeForm(node, ctx) {
     case "flatten":
       body = flattenForm(node, ctx);
       break;
+    case "window": body = windowForm(ctx, node); break;
+    case "router": body = routerForm(ctx, node); break;
+    case "lookup": body = lookupForm(ctx, node); break;
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;

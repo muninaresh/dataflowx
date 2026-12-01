@@ -7,14 +7,18 @@ from . import types as tp
 from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_flatten import FLATTEN_OPS
 from .ops_keys import KEY_OPS
+from .ops_lookup import LOOKUP_OPS
 from .ops_multi import MULTI_OPS
 from .ops_quality import QUALITY_OPS
 from .mysql_ops import MYSQL_OPS
 from .ops_dedup import DEDUP_OPS
 from .ops_reshape import RESHAPE_OPS
+from .ops_router import ROUTER_OPS
+from .ops_window import WINDOW_OPS
 from .pg_ops import PG_OPS
 
-ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS}
+ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS,
+           **WINDOW_OPS, **ROUTER_OPS, **LOOKUP_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -36,6 +40,7 @@ class Plan:
     links: dict = field(default_factory=dict)    # node -> {port: [(upstream node id, its output port)]}
     outputs: dict = field(default_factory=dict)  # node -> {output port: [downstream node ids]}
     port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
+    meta: dict = field(default_factory=dict)     # node -> extra facts for the designer (for example the columns of a Lookup source)
 
 
 def _name_conflicts(names):
@@ -150,6 +155,9 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             errors.append(f"edge connects node {a!r} to itself")
             continue
         from_port = _port_of(e.get("from"), "out")
+        if ops[a].is_target:
+            errors.append(f"[{a}] is a target: it has no output to link from")
+            continue
         if from_port not in ops[a].output_ports:
             outs = list(ops[a].output_ports)
             errors.append(f"[{a}] has only an 'out' output, not {from_port!r}" if outs == ["out"]
@@ -179,7 +187,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         op.linked_outputs = frozenset(outputs[nid])
         if not op.is_target and not children[nid]:
             errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
-        elif not op.is_target and "out" not in outputs[nid]:
+        elif not op.is_target and "out" in op.output_ports and "out" not in outputs[nid]:
             errors.append(f"[{nid}] its 'out' output is not linked; every branch must end in a target")
 
     # topological order (Kahn); a leftover node means a cycle
@@ -204,7 +212,24 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         errors.append("the mapping needs at least one target")
 
     # field propagation: the validator is the source of truth for field metadata
-    fields, port_fields, types = {}, {}, {}
+    fields, port_fields, types, meta = {}, {}, {}, {}
+
+    def probe(op):
+        """Operators that read their own source (the Lookup) can report its columns and problems even when their input is missing."""
+        fn = getattr(op, "probe", None)
+        if fn:
+            try:
+                fn()
+            except SpecError as exc:
+                errors.extend(exc.messages)
+            except Exception as exc:
+                errors.append(f"[{op.id}] the settings are not valid ({type(exc).__name__}: {exc})")
+
+    def collect_meta(nid, op):
+        fn = getattr(op, "designer_meta", None)
+        info = fn() if fn else None
+        if info:
+            meta[nid] = info
 
     def fields_at(link):
         """Field names arriving through one link (upstream node, its output port): an output port may have its own columns."""
@@ -227,6 +252,8 @@ def build_plan(spec, data_root, overrides=None, connections=None):
                 per_port = {p: [fields_at(x) for x in links[nid].get(p, [])] for p in op.input_ports}
                 if any(f is None for lst in per_port.values() for f in lst) or any(not lst for lst in per_port.values()):
                     fields[nid] = None  # an input is missing or invalid: already reported
+                    probe(op)
+                    collect_meta(nid, op)
                     continue
                 in_fields = per_port
                 up_types = {p: [types_at(x) for x in links[nid].get(p, [])] for p in op.input_ports}
@@ -234,6 +261,8 @@ def build_plan(spec, data_root, overrides=None, connections=None):
                 ups = links[nid].get("in", [])
                 if not ups or fields_at(ups[0]) is None:
                     fields[nid] = None
+                    probe(op)
+                    collect_meta(nid, op)
                     continue
                 in_fields = fields_at(ups[0])
                 up_types = types_at(ups[0])
@@ -252,6 +281,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             except Exception as exc:  # a half-edited or malformed configuration must give a message, not a crash
                 errors.append(f"[{nid}] the settings are not valid ({type(exc).__name__}: {exc})")
                 fields[nid] = None
+            collect_meta(nid, op)
 
     for nid in order:
         if fields.get(nid) is not None:
@@ -268,5 +298,6 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         failure = SpecError(errors)
         failure.fields = fields  # what could still be worked out; the designer uses it to offer field names while you edit
         failure.port_fields = port_fields
+        failure.meta = meta
         raise failure
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields, meta)

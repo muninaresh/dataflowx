@@ -437,3 +437,92 @@ test("M15 summary: a Joiner says when its advanced condition is in use", () => {
   assert.equal(M.summary({ type: "joiner", config: { join_type: "left", condition_mode: "advanced", condition: "A = B" } }), "left · advanced condition");
   assert.equal(M.summary({ type: "joiner", config: { join_type: "inner", conditions: [{ left: "A", right: "B" }] } }), "inner on A=B");
 });
+
+// ---------------------------------------------------------------- M12: Window, Router, Lookup
+test("M12 router outputs: the default group first, then every usable, unique group name", () => {
+  assert.deepEqual(M.routerPorts({}), ["default"]);
+  assert.deepEqual(M.routerPorts({ groups: [{ name: "big" }, { name: "Big" }, { name: "1x" }, { name: "default" }, { name: "OUT" }, { name: "" }, { name: "small" }, null] }), ["default", "big", "small"]);
+  assert.deepEqual(M.outPortsOf("router"), ["default"], "a type name still works");
+  assert.deepEqual(M.outPortsOf({ type: "router", config: { groups: [{ name: "a" }] } }), ["default", "a"], "a node gives its own outputs");
+  assert.deepEqual(M.outPortsOf({ type: "csv_source", config: {} }), ["out"]);
+  assert.deepEqual(M.outPortsOf({ type: "csv_target", config: {} }), []);
+  assert.deepEqual(M.outPortsOf({ type: "remove_null_rows", config: {} }), ["out", "rejected"]);
+});
+
+test("M12 router links: each group is its own output and is saved as router.group", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const s = M.addNode(m, "csv_source"), r = M.addNode(m, "router"), t1 = M.addNode(m, "csv_target"), t2 = M.addNode(m, "csv_target"), u = M.addNode(m, "union");
+  r.config.groups = [{ name: "big", match: "all", conditions: [{ expr: "A > 1" }] }];
+  assert.ok(M.connect(m, s.id, r.id).ok);
+  assert.match(M.connect(m, r.id, t1.id).reason, /no output called out/, "a router has no plain 'out'");
+  assert.match(M.connect(m, r.id, t1.id, "in", "nope").reason, /no output called nope/);
+  assert.ok(M.connect(m, r.id, t1.id, "in", "big").ok);
+  assert.ok(M.connect(m, r.id, t2.id, "in", "default").ok);
+  assert.ok(M.connect(m, r.id, u.id, "in", "big").ok && M.connect(m, r.id, u.id, "in", "default").ok, "two outputs may meet in one node");
+  assert.match(M.connect(m, r.id, u.id, "in", "big").reason, /already connected/);
+  const spec = M.toSpec(m);
+  assert.deepEqual(spec.edges.map((e) => e.from), [`${s.id}.out`, `${r.id}.big`, `${r.id}.default`, `${r.id}.big`, `${r.id}.default`]);
+  const back = M.fromSpec(spec);
+  assert.deepEqual(back.edges.map((e) => [e.from, e.fromPort || "out"]), m.edges.map((e) => [e.from, e.fromPort || "out"]));
+  M.removeEdge(m, r.id, u.id, "in", "big");
+  assert.equal(m.edges.filter((e) => e.to === u.id).length, 1, "only the link from that output goes");
+});
+
+test("M12 renaming a group moves its links, deleting a group removes them", () => {
+  const m = { base: {}, nodes: [], edges: [] };
+  const r = M.addNode(m, "router"), a = M.addNode(m, "csv_target"), b = M.addNode(m, "csv_target");
+  r.config.groups = [{ name: "x", conditions: [] }, { name: "y", conditions: [] }];
+  M.connect(m, r.id, a.id, "in", "x"); M.connect(m, r.id, b.id, "in", "y");
+  M.renameGroupPort(m, r.id, "x", "xx");
+  assert.deepEqual(m.edges.map((e) => e.fromPort), ["xx", "y"]);
+  assert.equal(M.removeGroupPort(m, r.id, "y"), 1);
+  assert.deepEqual(m.edges.map((e) => e.fromPort), ["xx"]);
+});
+
+test("M12 a router grows with its outputs", () => {
+  const r = { type: "router", config: { groups: [] } };
+  assert.equal(M.nodeHeight(r), 62);
+  r.config.groups = ["a", "b", "c", "d", "e"].map((name) => ({ name }));
+  assert.equal(M.nodeHeight(r), 16 + 22 * 6);
+  assert.equal(M.nodeHeight({ type: "filter", config: {} }), 62);
+});
+
+test("M12 Lookup, Router and Window settings are cleaned before they go to the engine", () => {
+  const win = M.cleanConfig("window", { partition_by: ["", "G"], order_by: [{ field: "" }, { field: "D" }], functions: [
+    { name: "", function: "row_number" }, { name: "rn", function: "row_number", field: "stray", offset: 3 },
+    { name: "p", function: "lag", field: "V", offset: "2", default: 0 }, { name: "q", function: "lead", field: "V", offset: "", default: "" },
+    { name: "m", function: "moving_avg", field: "V", preceding: "3", following: "" }, { name: "f", function: "first_value", field: "V", preceding: 9 }] });
+  assert.deepEqual(win.partition_by, ["G"]);
+  assert.deepEqual(win.order_by, [{ field: "D", order: "asc", nulls: "last" }]);
+  assert.deepEqual(win.functions, [{ name: "rn", function: "row_number" }, { name: "p", function: "lag", field: "V", offset: 2, default: 0 }, { name: "q", function: "lead", field: "V" },
+    { name: "m", function: "moving_avg", field: "V", preceding: 3 }, { name: "f", function: "first_value", field: "V" }], "only the settings a function uses are sent");
+  const rtr = M.cleanConfig("router", { groups: [{ name: "a", conditions: [{ expr: " " }, { expr: "X > 1" }] }, { name: "", conditions: [] }, { name: "b" }] });
+  assert.deepEqual(rtr, { mode: "all_matches", groups: [{ name: "a", match: "all", conditions: [{ expr: "X > 1" }] }, { name: "b", match: "all", conditions: [] }] });
+  const lkp = M.cleanConfig("lookup", { source: { type: "csv", path: "c.csv", schema: { "": "string", ID: "integer" }, delimiter: "" }, override: "SELECT 1",
+    conditions: [{ input: "", lookup: "" }, { input: "A", operator: "", lookup: "ID" }], advanced_conditions: [{ expr: "" }, { expr: "IN_A > LKP_B" }],
+    return_fields: [{ field: "" }, { field: "N", output: "", default: "" }, { field: "M", output: "M2", default: 0 }], multiple_match: "first", no_match: "null" });
+  assert.deepEqual(lkp, { source: { type: "csv", path: "c.csv", schema: { ID: "integer" } }, conditions: [{ input: "A", operator: "=", lookup: "ID" }], advanced_conditions: [{ expr: "IN_A > LKP_B" }],
+    return_fields: [{ field: "N" }, { field: "M", output: "M2", default: 0 }], multiple_match: "first", no_match: "null" }, "an override is dropped for a file source");
+  const pg = M.cleanConfig("lookup", { source: { type: "postgres", connection: "c", object: "" }, override: "  ", conditions: [], return_fields: [] });
+  assert.equal(pg.override, undefined);
+  assert.deepEqual(M.cleanConfig("joiner", { conditions: [{ left: "a", right: "b" }, { left: "", right: "" }] }).conditions, [{ left: "a", right: "b" }], "the joiner's conditions are still cleaned the old way");
+});
+
+test("M12 one-line summaries on the canvas", () => {
+  assert.equal(M.summary({ type: "router", config: { groups: [{ name: "a" }, { name: "b" }] } }), "2 groups + default");
+  assert.equal(M.summary({ type: "router", config: { groups: [{ name: "a" }] } }), "1 group + default");
+  assert.equal(M.summary({ type: "window", config: { functions: [] } }), "add functions");
+  assert.match(M.summary({ type: "window", config: { functions: [{ name: "rn" }, { name: "x" }], partition_by: ["DEPT"] } }), /^2 functions by DEPT/);
+  assert.equal(M.summary({ type: "lookup", config: { source: { type: "csv", path: "" } } }), "choose a lookup source");
+  assert.match(M.summary({ type: "lookup", config: { source: { type: "csv", path: "c.csv" }, conditions: [{ input: "A", operator: "=", lookup: "ID" }] } }), /c\.csv · A=ID/);
+  assert.match(M.summary({ type: "lookup", config: { source: { type: "postgres", object: "s.t" }, override: "SELECT 1" } }), /SQL override/);
+  for (const type of ["lookup", "router", "window"]) assert.ok(M.summary({ type, config: M.typeInfo(type).defaults() }).length <= 34, type);
+});
+
+test("M12 the sample mapping survives fromSpec and toSpec unchanged", () => {
+  const spec = JSON.parse(readFileSync(new URL("../../samples/m12_lookup_window_router.json", import.meta.url), "utf8"));
+  const out = M.toSpec(M.fromSpec(spec));
+  const { layout: _a, ...a } = out, { layout: _b, ...b } = spec;
+  assert.deepEqual(a, b);
+  assert.deepEqual(out.edges.filter((e) => e.from.startsWith("rtr_size.")).map((e) => e.from), ["rtr_size.large", "rtr_size.refunded", "rtr_size.default"]);
+});

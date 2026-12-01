@@ -2,6 +2,48 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M21: Lookup, Router and Window (merged into M20)
+
+(Built on M11 as "M12", then merged into the M20 code base as M21: nothing from M12-M20 was removed. Some file and test names still say `m12`.)
+
+Three transformations in the **Transformations** group of the palette.
+
+**Window** (`window`): analytic functions over partitions, like SQL's `fn() OVER (PARTITION BY .. ORDER BY ..)`.
+`ROW_NUMBER`, `RANK`, `DENSE_RANK`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, running `SUM`, moving `AVG`.
+Configure *Partition by*, *Order by* (field, ascending/descending, empty first/last) and one row per function: output field name, function and its own
+settings (input field; `offset` and `default` for LAG/LEAD; rows before/after for the moving average). Rules: every function except ROW_NUMBER needs an ORDER BY;
+ties share a rank; `LAST_VALUE` is the last row of the whole partition; sums and averages ignore empty values and reject non-numbers (`WINDOW_ERROR`).
+Rows leave grouped by partition, in the ORDER BY order inside each. The node holds every row in memory (`settings.max_buffered_rows`).
+
+**Router** (`router`): one output per group. The **default** group exists automatically (rows that match no group). Add groups, each with a name
+(its output name) and a match mode (all conditions = AND, any = OR). Click a group's condition to open the **condition editor window**: add, edit and
+delete conditions, insert any DataFlowX function, field, system variable or parameter, and **Validate**; Save is available only after the current text
+validates. Routing mode: *every group a row satisfies* (default; a row can go to several outputs) or *only the first*. An output nobody is linked to drops
+its rows on purpose and the run result says so. Link an output by dragging from its dot on the node's right edge (`router.groupname` in the spec).
+Renaming a group moves its links; deleting a group removes them (after asking).
+
+**Lookup** (`lookup`): adds columns from a lookup source to every row; the row count never changes. The source is chosen by connection type: a CSV file, or a database connection (PostgreSQL and MySQL today). After you pick the type the form offers only the connections of that type. A new connector needs one small reader in `LOOKUP_READERS` (`engine/ops_lookup.py`: `qualified`, `describe`, `error`, `chunks`); nothing else in the Lookup changes.
+*Lookup conditions*: rows of *incoming field, operator (= <> < <= > >=), lookup column*. **Advanced Conditions** opens an editor window for expressions over
+both sides: incoming fields are written `IN_<name>`, lookup columns `LKP_<name>` (for example `IN_AMOUNT >= LKP_MIN AND IN_AMOUNT < LKP_MAX`). **Lookup Override**
+(database sources) opens a SQL editor window; your SELECT replaces the table, runs read-only as a sub-select, and is checked before it is saved: static
+checks (one SELECT/WITH statement, balanced quotes and brackets, nothing else allowed; MySQL rules for backticks, `#` comments and backslash escapes) then the database describes the query, and its own message is shown.
+*Return fields* choose the lookup columns to add (output name, default when nothing matches). Policies: several matches (first / last / reject) and no match
+(empty values / reject). Equality conditions use a hash index; text never equals a number, so give a CSV lookup's key columns the right types.
+
+How it plugs in: the engine's multi-output mechanism (`shape = "split"`, `output_ports`) is used by the Router; `analyze` and `validate` answers now include `meta`
+(for example the lookup source's columns) for the designer's pickers; a link from a target is now refused by validation instead of failing at run time.
+
+Tests: `tests/test_window.py`, `test_router.py`, `test_lookup.py` (CSV and a simulated PostgreSQL), `test_sql_check.py`, `test_m12_integration.py`, canvas-to-engine in
+`test_ui_model_with_engine.py`, UI tests in `tests/ui/render.test.js` and `model.test.js`. Live API check (needs the running stack): `python3 tests/api_smoke_m12.py`.
+Sample mapping: `samples/m12_lookup_window_router.json` (also offered as a template).
+
+Totals after the merge: 681 Python tests (`python3 -m unittest discover -s tests -p 'test_*.py'`) and 254 UI tests (`cd tests/ui && node --test`). Not run: `tests/api_smoke_m12.py` (needs the running stack) and the real PostgreSQL lookup path.
+
+Merge notes (M20 + M12 work): the Router uses M18's multi-output mechanism (`shape = "split"`, `output_ports`, `fromPort` on links); a Router's output rows count as the node's
+`rows_out` (`ports_are_outputs`); the `analyze` / `validate` answers keep M18's `port_fields` and add `meta`; the engine hook that supplies `meta` is named `designer_meta`
+(Data Validation already has its own `meta` attribute); Lookup and Router group outputs use the normal link colour (only the second outputs of Remove Null Rows, Deduplicate
+and Data Validation are drawn in the "side output" colour); the statistic labels "Rows matched / not matched" apply to Lookup, Row Existence keeps its own wording.
+
 ## Version M20: Joiner checks, advanced condition and output columns
 
 Built on the M19 code. Existing Joiner mappings run exactly as before, with the three exceptions listed under "What changes".
@@ -482,6 +524,9 @@ functions (use the Aggregator), and functions that keep state between rows.
 | Aggregator | group by fields; sum, count, count rows, smallest, largest, average; empty values are ignored; NULL is its own group | one small state per group |
 | Sorter | several keys, ascending or descending, empty values first or last; equal keys keep their order | holds every row |
 | Union | stacks two or more inputs with the same field names (order may differ) | streams |
+| Lookup | adds columns from a CSV file or a table / SELECT of a PostgreSQL or MySQL connection to every row; the row count never changes | holds the lookup source (hash index for `=` conditions) |
+| Router | one output per group plus an automatic default group | streams |
+| Window | ROW_NUMBER, RANK, DENSE_RANK, LAG, LEAD, FIRST_VALUE, LAST_VALUE, running SUM, moving AVG per partition | holds every row |
 
 A node feeding several branches is buffered while one branch waits (for example a sort). Each of these steps
 stops with a clear message when it would hold more than `settings.max_buffered_rows` rows (default 5,000,000).
