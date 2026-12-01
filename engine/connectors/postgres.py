@@ -139,6 +139,21 @@ def describe(cfg, sql):
         conn.close()
 
 
+_OID_TYPES = {16: "boolean", 20: "integer", 21: "integer", 23: "integer", 700: "float", 701: "float", 1700: "decimal",
+              1082: "date", 1114: "timestamp", 1184: "timestamp"}
+
+
+def describe_types(cfg, sql):
+    """{column: datatype} a query would return, for the datatype checks only (the engine's own names; anything else is text)."""
+    conn = connect_ro(cfg)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            return {d.name: _OID_TYPES.get(d.type_code, "string") for d in cur.description}
+    finally:
+        conn.close()
+
+
 def preview(cfg, schema, table, limit):
     sql = f"SELECT * FROM {quote_ident(schema)}.{quote_ident(table)} LIMIT {int(limit)}"
     conn = connect_ro(cfg)

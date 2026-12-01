@@ -4,7 +4,7 @@
 //   PostgreSQL table  the table's column types (loaded from the connection); a SQL override has no known types
 //   Filter, Sorter  pass every field through unchanged
 //   Union           the types of the first input
-//   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix
+//   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix or in the chosen output columns
 //   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
 //   Remove Null Rows  passes every field through unchanged (on both outputs)
 //   Deduplicate     keeps the types of the fields that leave it (all of them, or output_columns), on both outputs
@@ -45,7 +45,21 @@ export function mysqlToEngineType(dataType, columnType) {
 /** A column row from GET /connections/{id}/columns -> the engine datatype, by the kind of connection it came from. */
 export const columnEngineType = (connType, col) => (connType === "mysql" ? mysqlToEngineType(col.data_type, col.column_type) : pgToEngineType(col.data_type));
 
+/** Can these two datatypes be joined or compared? All number types can; an unknown type (null) is never reported. */
+export const sameFamily = (a, b) => !a || !b || (["integer", "decimal", "float"].includes(a) ? "number" : a) === (["integer", "decimal", "float"].includes(b) ? "number" : b);
+
 export const sourceKey = (config) => `${(config && config.connection) || ""}|${(config && config.object) || ""}`;
+
+/** [[right field, the name it has next to the left fields]]: a right field whose name is already used (ignoring upper/lower case) gets the prefix. */
+export function joinerRightNames(leftNames, rightNames, prefix) {
+  const used = new Set(leftNames.map((n) => String(n).toLowerCase())), out = [];
+  for (const r of rightNames) {
+    const name = used.has(String(r).toLowerCase()) ? `${prefix}${r}` : r;
+    used.add(String(name).toLowerCase());
+    out.push([r, name]);
+  }
+  return out;
+}
 
 /**
  * Output types of one node: {fieldName: type}.
@@ -122,12 +136,18 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         break;
       }
       case "joiner": {
-        const left = up("left"), right = up("right"), prefix = c.right_prefix ?? "right_";
-        for (const n of names || [...Object.keys(left), ...Object.keys(right)]) {
-          if (left[n]) out[n] = left[n];
-          else if (right[n]) out[n] = right[n];
-          else if (String(n).startsWith(prefix) && right[String(n).slice(prefix.length)]) out[n] = right[String(n).slice(prefix.length)];
+        const left = up("left"), right = up("right");
+        if (Array.isArray(c.output_columns)) {                           // chosen output columns: only these leave the node, under their output names
+          for (const o of c.output_columns) {
+            if (!o || o.include === false || !o.name) continue;
+            const t = (o.side === "right" ? right : left)[o.name];
+            if (t) out[o.output || o.name] = t;
+          }
+          break;
         }
+        const scope = joinerRightNames(Object.keys(left), Object.keys(right), c.right_prefix ?? "right_");
+        for (const n of Object.keys(left)) out[n] = left[n];
+        for (const [r, name] of scope) if (right[r]) out[name] = right[r];
         break;
       }
       case "aggregator": {
@@ -200,9 +220,9 @@ export function matchProblems(model, nodeId, fields, sourceCols) {
   return out;
 }
 
-/** Types of the fields arriving at an Expression node's input. */
-export function incomingTypes(model, nodeId, fields, sourceCols) {
-  const link = upstreamsOf(model, nodeId).find((l) => l.port === "in");
+/** Types of the fields arriving at one input of a node ("in" unless it is a Joiner's "left" or "right"). */
+export function incomingTypes(model, nodeId, fields, sourceCols, port = "in") {
+  const link = upstreamsOf(model, nodeId).find((l) => l.port === port);
   return link ? linkTypes(model, link, fields, sourceCols) : {};
 }
 

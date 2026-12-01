@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pgToEngineType, nodeOutputTypes, incomingTypes, upstreamPgSources, sourceKey, matchProblems, portTypes } from "../../frontend/js/types.js";
+import { pgToEngineType, nodeOutputTypes, incomingTypes, upstreamPgSources, sourceKey, matchProblems, portTypes, sameFamily, joinerRightNames } from "../../frontend/js/types.js";
 
 const N = (id, type, config = {}) => ({ id, type, config });
 const E = (from, to, toPort = "in") => ({ from, to, toPort });
@@ -152,4 +152,26 @@ test("Flatten / Explode keeps the kept fields' types, gives each column its chos
   const fields = { s: ["ID", "AMT", "DOC"], f: ["ID", "AMT", "a_b", "c", "dd", "POS"], g: [] };
   assert.deepEqual(nodeOutputTypes(model, "f", fields, {}), { ID: "integer", AMT: "decimal", a_b: "integer", dd: "date", POS: "integer" }, "auto has no known type; excluded columns are not listed");
   assert.deepEqual(nodeOutputTypes(model, "g", fields, {}), { ID: "integer", AMT: "decimal", a_b: "integer", dd: "date", POS: "integer", x: "boolean" }, "without keep_fields every incoming field passes through (here: what the first node produced)");
+});
+
+test("M15: number types are one family, other types stand alone, an unknown type is never a mismatch", () => {
+  assert.ok(sameFamily("integer", "decimal")); assert.ok(sameFamily("float", "integer")); assert.ok(sameFamily("string", "string"));
+  assert.ok(!sameFamily("string", "integer")); assert.ok(!sameFamily("date", "timestamp")); assert.ok(!sameFamily("boolean", "string"));
+  assert.ok(sameFamily(undefined, "string")); assert.ok(sameFamily("date", null));
+});
+
+test("M15: right fields whose name is already used get the prefix, ignoring upper/lower case", () => {
+  assert.deepEqual(joinerRightNames(["CustomerID", "v"], ["customerid", "w", "V"], "r_"), [["customerid", "r_customerid"], ["w", "w"], ["V", "r_V"]]);
+  assert.deepEqual(joinerRightNames(["a"], ["b"], ""), [["b", "b"]]);
+});
+
+test("M15: a joiner with chosen output columns passes on only those, under their output names", () => {
+  const m = M([N("l", "csv_source", { schema: { K: "integer", V: "date" } }), N("r", "csv_source", { schema: { K: "string", W: "decimal" } }),
+    N("j", "joiner", { output_columns: [{ side: "left", name: "K", output: "ID" }, { side: "left", name: "V", include: false }, { side: "right", name: "W" }, { side: "right", name: "K", output: "R_K" }] })],
+    [E("l", "j", "left"), E("r", "j", "right")]);
+  assert.deepEqual(nodeOutputTypes(m, "j", {}), { ID: "integer", W: "decimal", R_K: "string" });
+  const plain = M([...m.nodes.slice(0, 2), N("j", "joiner", {})], m.edges);
+  assert.deepEqual(nodeOutputTypes(plain, "j", {}), { K: "integer", V: "date", right_K: "string", W: "decimal" });
+  assert.deepEqual(incomingTypes(m, "j", {}, {}, "right"), { K: "string", W: "decimal" });
+  assert.deepEqual(incomingTypes(m, "j", {}, {}, "left"), { K: "integer", V: "date" });
 });

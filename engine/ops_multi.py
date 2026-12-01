@@ -9,6 +9,7 @@ import re
 from decimal import Decimal
 
 from . import expression as ex
+from . import types as tp
 from .ops import Batch, Op, ResourceLimit, SpecError
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -202,6 +203,28 @@ class UnionOp(Op):
 
 # ----------------------------------------------------------------------------- Joiner
 JOIN_TYPES = ("inner", "left", "right", "full")
+CONDITION_MODES = ("simple", "advanced")
+
+
+def _equality_keys(ast, left_names, right_names):
+    """Pairs (left field, right field) from the top-level AND parts of a condition that are plain `left = right`.
+    They let the Joiner look candidates up by key; the whole condition is still evaluated on every candidate pair."""
+    parts, stack = [], [ast]
+    while stack:
+        n = stack.pop()
+        if n[0] == "bin" and n[1] == "AND":
+            stack.extend((n[3], n[2]))
+        else:
+            parts.append(n)
+    keys = []
+    for n in parts:
+        if n[0] == "bin" and n[1] == "=" and n[2][0] == "field" and n[3][0] == "field":
+            a, b = n[2][1], n[3][1]
+            if a in left_names and b in right_names:
+                keys.append((a, b))
+            elif b in left_names and a in right_names:
+                keys.append((b, a))
+    return keys
 
 
 class JoinerOp(Op):
@@ -209,37 +232,128 @@ class JoinerOp(Op):
     shape = "join"
     input_ports = {"left": 1, "right": 1}
     multi_input = True
+    upstream_types = None          # {"left": [types], "right": [types]}; the graph builder fills it in before out_fields() runs
+
+    def _output_plan(self, left, right, msgs):
+        """[(side, input field, output name)] for every column that leaves the node."""
+        c = self.config
+        prefix = c.get("right_prefix", "right_")
+        cols = c.get("output_columns")
+        if cols is None:                                    # not customised: every field; a right field whose name is already used gets the prefix
+            used, plan = {f.lower() for f in left}, [("left", f, f) for f in left]
+            for r in right:
+                name = r if r.lower() not in used else f"{prefix}{r}"
+                if name.lower() in used:
+                    msgs.append(f"output field {name!r} appears twice (column name conflict): set config.right_prefix to something that makes the names unique")
+                used.add(name.lower())
+                plan.append(("right", r, name))
+            return plan
+        if not isinstance(cols, list):
+            msgs.append("config.output_columns must be a list of {side, name, output, include}")
+            return []
+        plan = []
+        for i, col in enumerate(cols, start=1):
+            if not isinstance(col, dict) or col.get("side") not in ("left", "right") or not isinstance(col.get("name"), str):
+                msgs.append(f"output column {i} needs a side ('left' or 'right') and a name")
+                continue
+            side, name = col["side"], col["name"]
+            if (left if side == "left" else right).count(name) == 0:
+                if col.get("include", True):
+                    msgs.append(f"output column {name!r} does not exist on the {side} input any more: remove it or reconnect the input")
+                continue
+            if not col.get("include", True):
+                continue
+            out = col.get("output") or name
+            if not _NAME.match(str(out)):
+                msgs.append(f"output column name {out!r} is not valid (letters, digits and underscore, not starting with a digit)")
+            plan.append((side, name, out))
+        if not plan and not msgs:
+            msgs.append("no output columns are selected: tick at least one, or nothing leaves this node")
+        seen = {}
+        for side, name, out in plan:
+            other = seen.get(out.lower())
+            if other:
+                msgs.append(f"column name conflict in the output columns: {other[1]!r} ({other[0]} input) and {out!r} ({side} input) are the same name "
+                            f"(names are compared ignoring upper/lower case): rename one of them")
+            else:
+                seen[out.lower()] = (side, out)
+        return plan
 
     def out_fields(self, inputs):
         left, right = inputs["left"][0], inputs["right"][0]
+        ltypes = ((self.upstream_types or {}).get("left") or [{}])[0]
+        rtypes = ((self.upstream_types or {}).get("right") or [{}])[0]
         c = self.config
-        jt, conds = c.get("join_type", "inner"), c.get("conditions")
+        jt, conds, mode = c.get("join_type", "inner"), c.get("conditions"), c.get("condition_mode", "simple")
         msgs = []
         if jt not in JOIN_TYPES:
             msgs.append(f"join_type must be one of {JOIN_TYPES}")
-        if not isinstance(conds, list) or not conds:
-            msgs.append("config.conditions must list at least one {left, right} pair")
-            conds = []
-        for cond in conds:
-            if cond.get("left") not in left:
-                msgs.append(f"condition field {cond.get('left')!r} does not exist on the left input")
-            if cond.get("right") not in right:
-                msgs.append(f"condition field {cond.get('right')!r} does not exist on the right input")
+        if mode not in CONDITION_MODES:
+            msgs.append(f"condition_mode must be one of {CONDITION_MODES}")
+            mode = "simple"
+        self.mode, self.cond_ast, self.cond_keys = mode, None, []
+        # the names an advanced condition can use: every left field, and every right field under the name it has next to the left ones
         prefix = c.get("right_prefix", "right_")
-        used, out, self.right_map = set(left), list(left), []
+        used, self.right_in_scope = {f.lower() for f in left}, []
         for r in right:
-            name = r if r not in used else f"{prefix}{r}"
-            if name in used:
-                msgs.append(f"output field {name!r} appears twice: set config.right_prefix to something that makes the names unique")
-            used.add(name); out.append(name); self.right_map.append((r, name))
+            name = r if r.lower() not in used else f"{prefix}{r}"
+            used.add(name.lower())
+            self.right_in_scope.append((r, name))
+        if mode == "simple":
+            if not isinstance(conds, list) or not conds:
+                msgs.append("config.conditions must list at least one {left, right} pair")
+                conds = []
+            for cond in conds:
+                lf, rf = cond.get("left"), cond.get("right")
+                if lf not in left:
+                    msgs.append(f"condition field {lf!r} does not exist on the left input")
+                if rf not in right:
+                    msgs.append(f"condition field {rf!r} does not exist on the right input")
+                if lf in left and rf in right and not tp.compatible(ltypes.get(lf), rtypes.get(rf)):
+                    msgs.append(f"data type mismatch in the join condition: left field {lf!r} is {ltypes[lf]} but right field {rf!r} is {rtypes[rf]}. "
+                                f"Choose columns of the same type (all number types can be joined with each other)")
+        else:
+            self._check_advanced(c.get("condition"), left, right, ltypes, rtypes, msgs)
+        plan = self._output_plan(left, right, msgs)
         if msgs:
             raise SpecError([f"[{self.id}] {m}" for m in msgs])
         self.join_type, self.left_fields, self.right_fields = jt, list(left), list(right)
-        self.lkeys, self.rkeys = [x["left"] for x in conds], [x["right"] for x in conds]
+        self.out_plan = plan
+        self.right_map = [(r, o) for side, r, o in plan if side == "right"]
+        self.out_type_map = {o: (ltypes if side == "left" else rtypes).get(n) for side, n, o in plan if (ltypes if side == "left" else rtypes).get(n)}
+        self.lkeys, self.rkeys = ([x["left"] for x in conds], [x["right"] for x in conds]) if mode == "simple" else ([a for a, _ in self.cond_keys], [b for _, b in self.cond_keys])
         self.table, self.build_rows, self._unkeyed = {}, 0, []
-        self.d = {"left_in": 0, "right_in": 0, "left_matched": 0, "left_unmatched": 0, "right_matched": 0, "right_unmatched": 0, "pairs": 0}
+        self.d = {"left_in": 0, "right_in": 0, "left_matched": 0, "left_unmatched": 0, "left_rejected": 0, "right_matched": 0, "right_unmatched": 0, "pairs": 0}
         self.details = self.d
-        return out
+        return [o for _, _, o in plan]
+
+    def _check_advanced(self, text, left, right, ltypes, rtypes, msgs):
+        try:
+            ast = ex.parse(text)
+        except ex.ExpressionError as exc:
+            msgs.append(f"advanced condition: {exc}")
+            return
+        scope_types = dict(ltypes)
+        for r, name in self.right_in_scope:
+            if rtypes.get(r):
+                scope_types[name] = rtypes[r]
+        scope = set(left) | {name for _, name in self.right_in_scope}
+        lowered = {n.lower(): n for n in scope}
+        mine = []
+        for f in sorted(ex.fields_in(ast) - scope):
+            hint = f" (did you mean {lowered[f.lower()]!r}?)" if f.lower() in lowered else ""
+            mine.append(f"advanced condition uses unknown column {f!r}{hint}")
+        mine += [f"advanced condition uses undeclared parameter ${p}" for p in sorted(ex.params_in(ast) - set(self.ctx["params"]))]
+        if not mine:
+            problems, _ = tp.check_condition(ast, scope_types, self.ctx["params"])
+            mine += [f"{m} (in the advanced join condition)" for m in problems]
+        msgs += mine
+        if not mine:
+            self.cond_ast = ast
+            self.cond_keys = _equality_keys(ast, set(left), {name for _, name in self.right_in_scope})
+            # the lookup key of a right field is the field's own name in the right rows
+            back = {name: r for r, name in self.right_in_scope}
+            self.cond_keys = [(a, back[b]) for a, b in self.cond_keys]
 
     def consume_right(self, rows):
         if self.build_rows + len(rows) > _limit(self):
@@ -247,7 +361,7 @@ class JoinerOp(Op):
         self.build_rows += len(rows)
         self.d["right_in"] += len(rows)
         for row in rows:
-            k = _key(row, self.rkeys)
+            k = _key(row, self.rkeys) if self.rkeys else ()
             entry = [row, False]
             if k is None:
                 self._unkeyed.append(entry)         # a NULL key can never match
@@ -255,18 +369,46 @@ class JoinerOp(Op):
                 self.table.setdefault(k, []).append(entry)
 
     def _combine(self, left_row, right_row):
-        out = dict(left_row) if left_row is not None else {f: None for f in self.left_fields}
-        for r, name in self.right_map:
-            out[name] = right_row[r] if right_row is not None else None
+        out = {}
+        for side, name, o in self.out_plan:
+            src = left_row if side == "left" else right_row
+            out[o] = src[name] if src is not None else None
         return out
 
+    def _candidates(self, row):
+        k = _key(row, self.lkeys) if self.lkeys else ()
+        return self.table.get(k) if k is not None else None
+
+    def _all_entries(self):
+        for entries in self.table.values():
+            yield from entries
+
+    def _advanced_matches(self, row):
+        """Right entries for which the whole condition is true for this left row. Raises EvalError for a row it cannot judge."""
+        entries = self._candidates(row) if self.lkeys else list(self._all_entries())
+        found = []
+        for entry in entries or ():
+            scope = dict(row)
+            for r, name in self.right_in_scope:
+                scope[name] = entry[0][r]
+            if ex.evaluate(self.cond_ast, scope, self.ctx["params"]) is True:
+                found.append(entry)
+        return found
+
     def process_left(self, rows):
-        out, dropped = [], 0
+        out, dropped, rejected = [], 0, []
         keep_unmatched = self.join_type in ("left", "full")
         for row in rows:
             self.d["left_in"] += 1
-            k = _key(row, self.lkeys)
-            matches = self.table.get(k) if k is not None else None
+            if self.mode == "advanced":
+                try:
+                    matches = self._advanced_matches(row)
+                except ex.EvalError as exc:
+                    self.d["left_rejected"] += 1
+                    rejected.append((row, "JOIN_CONDITION_ERROR", str(exc)))
+                    continue
+            else:
+                matches = self._candidates(row)
             if matches:
                 self.d["left_matched"] += 1
                 for entry in matches:
@@ -281,7 +423,7 @@ class JoinerOp(Op):
                     out.append(self._combine(row, None))
                 else:
                     dropped += 1
-        return Batch(out, [], dropped)
+        return Batch(out, rejected, dropped)
 
     def finish(self, batch_size):
         emit = self.join_type in ("right", "full")
@@ -299,7 +441,7 @@ class JoinerOp(Op):
     def balanced(self, st):
         d = self.d
         emitted = d["pairs"] + (d["left_unmatched"] if self.join_type in ("left", "full") else 0) + (d["right_unmatched"] if self.join_type in ("right", "full") else 0)
-        return (d["left_in"] == d["left_matched"] + d["left_unmatched"] and d["right_in"] == d["right_matched"] + d["right_unmatched"]
+        return (d["left_in"] == d["left_matched"] + d["left_unmatched"] + d["left_rejected"] and d["right_in"] == d["right_matched"] + d["right_unmatched"]
                 and st["rows_out"] == emitted and st["rows_in"] == d["left_in"] + d["right_in"])
 
 

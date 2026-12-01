@@ -118,12 +118,14 @@ class JoinerTests(Base):
                           [edge("l", "j", "left"), edge("r", "j", "right"), edge("j", "t")])
         self.assertEqual([(r["v"], r["w"]) for r in self.read()], [("L2", "R1")])
 
-    def test_text_never_matches_a_number(self):
+    def test_text_and_number_columns_cannot_be_joined(self):
+        # before M15 this ran and matched nothing; now the mismatch is a validation error that names both columns and their types
         self.files(**{"l.csv": "k\n1\n", "r.csv": "k,w\n1,x\n"})
         res = self.run_it([src("l", "l.csv", {"k": "string"}), src("r", "r.csv", {"k": "integer"}), node("j", "joiner", conditions=[{"left": "k", "right": "k"}], right_prefix="r_"), tgt("t")],
                           [edge("l", "j", "left"), edge("r", "j", "right"), edge("j", "t")])
-        self.assertEqual(res["status"], "succeeded", res)
-        self.assertEqual(self.read(), [])
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual(res["phase"], "validation")
+        self.assertTrue(any("data type mismatch" in e and "'k' is string" in e and "'k' is integer" in e for e in res["validation_errors"]), res)
 
     def test_one_to_many_and_many_to_many_multiply_rows(self):
         self.files(**{"l.csv": "k,v\n1,a\n1,b\n", "r.csv": "k,w\n1,x\n1,y\n1,z\n"})

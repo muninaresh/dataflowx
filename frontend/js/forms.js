@@ -6,6 +6,7 @@ import { h, toast } from "./ui.js";
 import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName } from "./model.js";
 import { validationBody } from "./validation_form.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
+import { sameFamily, joinerRightNames } from "./types.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
 
 export function field(label, input, help) {
@@ -339,6 +340,167 @@ function columnPicker(ctx, list, onChange, { ordered = false, port = "in" } = {}
   return box;
 }
 
+// ---- the Joiner: three tabs. "Join" is the default (column pairs); "Advanced Condition" takes a formula; "Output Columns" chooses what leaves the node.
+const joinerView = new WeakMap();
+const typeLabel = (t) => t || "unknown";
+
+function joinerForm(ctx, node, pick) {
+  const c = node.config, t = ctx.touch;
+  const view = joinerView.get(node) || { view: "join" };
+  joinerView.set(node, view);
+  const types = () => ({ left: ctx.incomingTypes(node, "left"), right: ctx.incomingTypes(node, "right") });
+  const advanced = () => c.condition_mode === "advanced";
+
+  // What the engine says about this Joiner right now (datatype mismatches, name conflicts, bad formulas ...), shown on every tab.
+  const messages = h("ul", { class: "errors", "data-role": "join-errors" });
+  const fillMessages = () => { const m = ctx.engineMessages(node); messages.replaceChildren(...m.map((x) => h("li", {}, x))); messages.hidden = !m.length; };
+  fillMessages(); ctx.onFields(fillMessages);
+
+  const tab = (k, label) => h("button", { class: `subtab${view.view === k ? " active" : ""}`, type: "button", role: "tab", "data-subtab": k, "aria-selected": view.view === k ? "true" : "false",
+    on: { click: () => { if (view.view !== k) { view.view = k; ctx.refreshPanel(); } } } }, label, k === "advanced" && advanced() ? " (in use)" : "");
+  const bar = h("div", { class: "subtabs", role: "tablist" }, tab("join", "Join"), tab("advanced", "Advanced Condition"), tab("output", "Output Columns"));
+
+  let content;
+  if (view.view === "advanced") content = joinerAdvanced(ctx, node, types);
+  else if (view.view === "output") content = joinerOutputs(ctx, node, types);
+  else content = joinerSimple(ctx, node, pick, types, advanced);
+  return [h("div", { class: "joinwork" }, bar, messages, ...content)];
+}
+
+function joinerSimple(ctx, node, pick, types, advanced) {
+  const c = node.config, t = ctx.touch;
+  // One line per condition: the two columns with their datatypes; a mismatch is shown in red as soon as it is chosen.
+  const checks = h("ul", { class: "joinchecks", "data-role": "join-type-checks" });
+  const fillChecks = () => {
+    const ty = types();
+    checks.replaceChildren(...c.conditions.filter((x) => x.left && x.right).map((x) => {
+      const lt = ty.left[x.left], rt = ty.right[x.right], bad = !sameFamily(lt, rt);
+      return h("li", { class: bad ? "bad" : "ok", "data-role": bad ? "join-type-error" : "join-type-ok" },
+        bad ? `Data type mismatch: left ${x.left} is ${lt} but right ${x.right} is ${rt}. Choose columns of the same type.`
+          : `${x.left} (${typeLabel(lt)}) = ${x.right} (${typeLabel(rt)})`);
+    }));
+  };
+  fillChecks(); ctx.onFields(fillChecks);
+  return [
+    advanced() ? h("div", { class: "notice", "data-role": "join-advanced-active" }, h("p", {}, "The Advanced Condition is being used, so the column pairs below are ignored."),
+      h("button", { class: "btn small", type: "button", "data-action": "use-simple", on: { click: () => { c.condition_mode = "simple"; t(); ctx.refreshPanel(); } } }, "Use the column pairs instead")) : null,
+    field("Join type", selectInput(c.join_type || "inner", [["inner", "Inner: only rows that match"], ["left", "Left: every left row, matched or not"], ["right", "Right: every right row, matched or not"], ["full", "Full: every row from both"]], (v) => { c.join_type = v; t(); })),
+    field("Join condition", rowsEditor({
+      rows: c.conditions, columns: [{ key: "left", pick: pick("left", "left field") }, { fixed: "=" }, { key: "right", pick: pick("right", "right field") }],
+      onChange: () => { t(); fillChecks(); }, addLabel: "+ add condition", blank: () => ({ left: "", right: "" }),
+    }), "Each row compares one left field with one right field; every row must match. The two fields need the same type (all number types are compatible). A NULL never matches anything. The right input is held in memory, so put the smaller input on the right."),
+    checks,
+    field("Prefix for right fields whose name is already used", textInput(c.right_prefix ?? "right_", (v) => { c.right_prefix = v; t(); }), "Only colliding names are renamed (upper and lower case are not told apart), for example right_CUSTOMER_ID."),
+  ];
+}
+
+function joinerAdvanced(ctx, node, types) {
+  const c = node.config, t = ctx.touch;
+  const result = h("div", { class: "joinresult", "data-role": "join-condition-result", hidden: true });
+  const area = trackFocus(h("textarea", { rows: 4, class: "joincond", "data-role": "join-condition", placeholder: "for example: CUSTOMER_ID = ID AND (AMOUNT > 100 OR VIP = TRUE)", spellcheck: "false",
+    value: c.condition ?? "", on: { input: (e) => { c.condition = e.target.value; result.hidden = true; t(); } } }));
+  const use = checkInput(advanced(c), (v) => { c.condition_mode = v ? "advanced" : "simple"; t(); ctx.refreshPanel(); }, "Use this condition instead of the column pairs on the Join tab");
+  const chips = h("div", { class: "joincols" });
+  const fillChips = () => {
+    const ty = types(), left = ctx.fields("left"), right = ctx.fields("right");
+    const names = joinerRightNames(left, right, c.right_prefix ?? "right_");
+    const chip = (name, type, title) => h("button", { class: "chip", type: "button", "data-insert": name, title, on: { click: () => insertText(name) } }, name, h("span", { class: "ctype" }, typeLabel(type)));
+    chips.replaceChildren(
+      h("h4", {}, "Left input columns"),
+      h("div", { class: "chips" }, left.length ? left.map((n) => chip(n, ty.left[n], "Left column: click to insert")) : [h("small", { class: "help" }, "Connect the left input to see its columns.")]),
+      h("h4", {}, "Right input columns"),
+      h("div", { class: "chips" }, right.length ? names.map(([r, n]) => chip(n, ty.right[r], n === r ? "Right column: click to insert" : `Right column ${r}: its name is already used on the left, so use ${n}`)) : [h("small", { class: "help" }, "Connect the right input to see its columns.")]));
+  };
+  fillChips(); ctx.onFields(fillChips);
+  const word = (text, label = text.trim()) => h("button", { class: "chip op", type: "button", "data-insert": text, on: { click: () => insertText(text) } }, label);
+  const validate = h("button", { class: "btn small", type: "button", "data-action": "validate-join-condition", on: { click: async () => {
+    result.hidden = false; result.className = "joinresult"; result.textContent = "Checking…";
+    try {
+      const r = await ctx.checkJoinCondition(node, c.condition ?? "");
+      result.className = `joinresult ${r.ok ? "ok" : "bad"}`;
+      result.replaceChildren(...(r.ok ? [h("p", {}, "The condition is valid: the syntax, the column names and the datatypes are fine.")] : [h("ul", { class: "errors" }, r.messages.map((m) => h("li", {}, m)))]));
+    } catch (e) { result.className = "joinresult bad"; result.textContent = `Could not check the condition: ${e.message}`; }
+  } } }, "Validate condition");
+  return [
+    use,
+    h("div", { class: "field" }, h("span", { class: "flabel" }, "Advanced join condition"), area,
+      h("small", { class: "help" }, "A formula that is true when a left row and a right row belong together. Use AND, OR, NOT and brackets, comparisons (= <> < <= > >=), calculations and functions, with columns of both inputs. A right column whose name is already used on the left is called right_ plus its name (the prefix on the Join tab). Columns not chosen as output can still be used here."),
+      h("div", { class: "chips opbar" }, word(" AND "), word(" OR "), word("NOT "), word("("), word(")"), word(" = "), word(" <> "), word(" < "), word(" <= "), word(" > "), word(" >= "), word(" IS NULL ", "IS NULL")),
+      h("div", { class: "joinactions" }, validate)),
+    result, chips, ...functionPanel(ctx),
+  ];
+}
+const advanced = (c) => c.condition_mode === "advanced";
+
+function joinerOutputs(ctx, node, types) {
+  const c = node.config, t = ctx.touch;
+  const prefix = () => c.right_prefix ?? "right_";
+  const box = h("div", { class: "outcols", "data-role": "output-columns" });
+  const count = h("span", { class: "outcount", "data-role": "output-count" });
+  // The rows shown: the saved list (in its order) plus every incoming column that is not in it yet. Not customised: every column, right-hand names as the default naming gives them.
+  const build = () => {
+    const left = ctx.fields("left"), right = ctx.fields("right"), ty = types();
+    const have = (side, n) => (side === "left" ? left : right).includes(n);
+    const type = (side, n) => (side === "left" ? ty.left : ty.right)[n];
+    if (!Array.isArray(c.output_columns)) {
+      const names = new Map(joinerRightNames(left, right, prefix()));
+      return [...left.map((n) => ({ side: "left", name: n, output: n, include: true })), ...right.map((n) => ({ side: "right", name: n, output: names.get(n), include: true }))]
+        .map((r) => ({ ...r, type: type(r.side, r.name), missing: false }));
+    }
+    const saved = c.output_columns.filter((o) => o && o.name && (o.side === "left" || o.side === "right"));
+    const rows = saved.map((o) => ({ side: o.side, name: o.name, output: o.output || o.name, include: o.include !== false, type: type(o.side, o.name), missing: !have(o.side, o.name) }));
+    for (const side of ["left", "right"]) for (const n of side === "left" ? left : right) if (!saved.some((o) => o.side === side && o.name === n)) rows.push({ side, name: n, output: n, include: false, type: type(side, n), missing: false, fresh: true });
+    return rows;
+  };
+  let rows = build();
+  const commit = () => { c.output_columns = rows.filter((r) => !r.missing || r.include).map((r) => ({ side: r.side, name: r.name, output: r.output, include: r.include })); t(); };
+  const els = [];
+  // Duplicate output names (ignoring upper/lower case) are marked on the rows involved; nothing is saved differently, the engine refuses them too.
+  const refresh = () => {
+    const seen = new Map();
+    for (const r of rows) if (r.include && r.output) { const k = r.output.toLowerCase(); seen.set(k, [...(seen.get(k) || []), r]); }
+    els.forEach((e, i) => {
+      const r = rows[i], twins = r.include && r.output ? seen.get(r.output.toLowerCase()) : null, dupe = twins && twins.length > 1;
+      const mark = (cls, on) => e.row.classList[on ? "add" : "remove"](cls);
+      mark("dupe", !!dupe); mark("off", !r.include);
+      e.note.textContent = r.missing ? "no longer in the input" : dupe ? `Duplicate name: also used by ${twins.filter((x) => x !== r).map((x) => `${x.output} (${x.side})`).join(", ")}` : r.fresh && !r.include ? "new column" : "";
+      e.note.className = `onote${dupe || r.missing ? " bad" : ""}`;
+      if (dupe) e.note.setAttribute("data-role", "out-dup"); else e.note.removeAttribute("data-role");
+    });
+    const on = rows.filter((r) => r.include).length;
+    count.textContent = `${on} of ${rows.length} columns selected`;
+  };
+  const draw = () => {
+    els.length = 0;
+    if (!rows.length) { box.replaceChildren(h("p", { class: "help" }, "Connect the left and the right input to choose output columns.")); count.textContent = ""; return; }
+    const line = (r, i) => {
+      const note = h("small", { class: "onote" });
+      const name = h("input", { type: "text", value: r.output ?? "", "data-role": "out-name", "aria-label": `Output name for ${r.side} ${r.name}`, disabled: !r.include ? true : null, on: { input: (e) => { r.output = e.target.value.trim(); commit(); refresh(); } } });
+      const tick = h("input", { type: "checkbox", checked: r.include, "data-role": "out-include", "aria-label": `Include ${r.side} ${r.name}`, on: { change: (e) => { r.include = e.target.checked; if (r.include && !r.output) r.output = r.name; commit(); if (r.include) name.removeAttribute("disabled"); else name.setAttribute("disabled", ""); refresh(); } } });
+      const row = h("div", { class: "outrow", "data-side": r.side, "data-col": r.name }, tick, h("span", { class: `sidebadge sb-${r.side}`, title: r.side === "left" ? "Left input" : "Right input" }, r.side === "left" ? "L" : "R"),
+        h("span", { class: "oname", title: r.name }, r.name), h("span", { class: "ctype" }, typeLabel(r.type)), name, note,
+        r.missing ? h("button", { class: "x", type: "button", title: "Remove", on: { click: () => { rows.splice(i, 1); commit(); draw(); } } }, "×") : h("span", {}));
+      els.push({ row, note });
+      return row;
+    };
+    box.replaceChildren(h("div", { class: "outhead" }, h("span", {}, ""), h("span", {}, "Side"), h("span", {}, "Column"), h("span", {}, "Type"), h("span", {}, "Output name"), h("span", {}, ""), h("span", {}, "")), ...rows.map(line));
+    refresh();
+  };
+  const setAll = (v) => { rows.forEach((r) => { r.include = v; if (v && !r.output) r.output = r.name; }); commit(); draw(); };
+  const tools = h("div", { class: "outtools" },
+    h("button", { class: "btn small", type: "button", "data-action": "select-all", on: { click: () => setAll(true) } }, "Select all"),
+    h("button", { class: "btn small", type: "button", "data-action": "clear-all", on: { click: () => setAll(false) } }, "Clear all"),
+    h("button", { class: "btn small", type: "button", "data-action": "reset-output", title: "Every column, named as before", on: { click: () => { delete c.output_columns; t(); rows = build(); draw(); } } }, "Reset to default"),
+    count);
+  draw();
+  let seen = JSON.stringify([ctx.fields("left"), ctx.fields("right"), types()]);
+  ctx.onFields(() => { const now = JSON.stringify([ctx.fields("left"), ctx.fields("right"), types()]); if (now !== seen) { seen = now; rows = build(); draw(); } });
+  return [
+    h("p", { class: "help" }, "Tick the columns that should leave this node and rename them if you like. Only the ticked columns reach the next transformations. Names that are the same except for upper/lower case count as duplicates and must be changed."),
+    tools, box,
+  ];
+}
+
 const numberText = (value, onValue, attrs = {}) => textInput(value ?? "", (v) => onValue(v.trim() === "" ? undefined : Number(v)), { inputmode: "numeric", ...attrs });
 
 /** What the last run reported for this node (rows checked, removed, per column NULL counts ...). */
@@ -569,14 +731,7 @@ export function nodeForm(node, ctx) {
     }
     case "joiner": {
       if (!Array.isArray(c.conditions)) c.conditions = [];
-      body = [
-        field("Join type", selectInput(c.join_type || "inner", [["inner", "Inner: only rows that match"], ["left", "Left: every left row, matched or not"], ["right", "Right: every right row, matched or not"], ["full", "Full: every row from both"]], (v) => { c.join_type = v; t(); })),
-        field("Join condition", rowsEditor({
-          rows: c.conditions, columns: [{ key: "left", pick: pick("left", "left field") }, { fixed: "=" }, { key: "right", pick: pick("right", "right field") }],
-          onChange: t, addLabel: "+ add condition", blank: () => ({ left: "", right: "" }),
-        }), "Each row compares one left field with one right field; every row must match. A NULL never matches anything. The right input is held in memory, so put the smaller input on the right."),
-        field("Prefix for right fields whose name is already used", textInput(c.right_prefix ?? "right_", (v) => { c.right_prefix = v; t(); }), "Only colliding names are renamed, for example right_CUSTOMER_ID."),
-      ];
+      body = joinerForm(ctx, node, pick);
       break;
     }
     case "aggregator": {

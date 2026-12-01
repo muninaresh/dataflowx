@@ -176,6 +176,17 @@ export function cleanConfig(type, config) {
   }
   if (Array.isArray(c.conditions) && type === "row_existence") c.conditions = c.conditions.filter((x) => x && (x.primary || x.reference)).map((x) => ({ primary: x.primary || "", reference: x.reference || "", operator: x.operator || "=" }));
   else if (Array.isArray(c.conditions)) c.conditions = c.conditions.filter((x) => x && (x.left || x.right)).map((x) => ({ left: x.left || "", right: x.right || "" }));
+  if (type === "joiner") {
+    if (c.condition_mode !== "advanced") delete c.condition_mode;                  // simple is the default and is not stored
+    if (Array.isArray(c.output_columns)) {
+      c.output_columns = c.output_columns.filter((o) => o && o.name && (o.side === "left" || o.side === "right")).map((o) => {
+        const q = { side: o.side, name: o.name };
+        if (o.output && o.output !== o.name) q.output = o.output;
+        if (o.include === false) q.include = false;
+        return q;
+      });
+    } else delete c.output_columns;
+  }
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
   if (Array.isArray(c.ports)) {
     c.ports = c.ports.filter((p) => p && p.name).map((p) => {
@@ -326,6 +337,10 @@ export function toSpec(model) {
   return spec;
 }
 
+// Problems that stop a mapping from being saved or run (the engine words them with these phrases): a datatype mismatch or a column name conflict.
+export const SAVE_BLOCKERS = ["data type mismatch", "column name conflict"];
+export const saveBlockers = (messages) => (messages || []).filter((m) => SAVE_BLOCKERS.some((p) => String(m).includes(p)));
+
 export const getNode = (model, id) => model.nodes.find((n) => n.id === id);
 export const upstreamOf = (model, id) => (model.edges.find((e) => e.to === id) || {}).from || null;
 /** [{port, from}] for every link arriving at the node. */
@@ -451,7 +466,7 @@ export function summary(node) {
       const n = (c.outputs || []).filter((o) => o.name).length;
       return n ? `${n} output field${n > 1 ? "s" : ""}` : "add output fields";
     }
-    case "joiner": { const k = (c.conditions || []).filter((x) => x.left && x.right).map((x) => `${x.left}=${x.right}`).join(", "); return k ? `${c.join_type || "inner"} on ${cut(k, 16)}` : "add join conditions"; }
+    case "joiner": { if (c.condition_mode === "advanced") return `${c.join_type || "inner"} · advanced condition`; const k = (c.conditions || []).filter((x) => x.left && x.right).map((x) => `${x.left}=${x.right}`).join(", "); return k ? `${c.join_type || "inner"} on ${cut(k, 16)}` : "add join conditions"; }
     case "aggregator": { const g = (c.group_by || []).length, n = (c.aggregates || []).filter((a) => a.name).length; return n || g ? `${g ? `group by ${g} · ` : ""}${n} value${n === 1 ? "" : "s"}` : "add aggregates"; }
     case "sorter": { const k = (c.keys || []).filter((x) => x.field).map((x) => x.field).join(", "); return k ? cut(`by ${k}`) : "add sort keys"; }
     case "hash_key": {
