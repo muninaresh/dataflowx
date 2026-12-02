@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import types as tp
+from .endpoints import UNRESOLVED_OPS, lower_spec
 from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_flatten import FLATTEN_OPS
 from .ops_keys import KEY_OPS
@@ -18,7 +19,7 @@ from .ops_window import WINDOW_OPS
 from .pg_ops import PG_OPS
 
 ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS,
-           **WINDOW_OPS, **ROUTER_OPS, **LOOKUP_OPS}
+           **WINDOW_OPS, **ROUTER_OPS, **LOOKUP_OPS, **UNRESOLVED_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -109,6 +110,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
     errors = []
     if not isinstance(spec, dict):
         raise SpecError("Specification must be a JSON object")
+    spec = lower_spec(spec, connections)       # generic Source / Target nodes become the operator that fits their connection's type
     if spec.get("spec_version") != "1.0":
         errors.append("spec_version must be '1.0'")
     nodes, edges = spec.get("nodes"), spec.get("edges")

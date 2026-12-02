@@ -30,6 +30,7 @@ export async function designerPage(root, routeParams) {
 
   const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
     live: { fields: {}, errors: [], meta: {} }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
+  st.model.connTypes = connTypes;      // lets a standard Source / Target be treated as the operator of its connection's type (not part of the saved spec)
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
   const editors = new WeakMap();   // per Expression node: open sub-tab, selected port and unconfirmed drafts (kept while you look at other nodes)
   const editorState = (node) => { if (!editors.has(node)) editors.set(node, newEditorState()); return editors.get(node); };
@@ -333,7 +334,7 @@ export async function designerPage(root, routeParams) {
   const palette = h("section", { class: "palette", "data-role": "palette" }, h("h3", {}, "Add to canvas"));
   for (const group of ["Sources", "Transformations", "Targets"]) {
     const box = h("div", { class: "palgroup" }, h("h4", {}, group));
-    for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group)) {
+    for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group && !i.legacy)) {
       box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
         h("span", { class: `dot t-${type}` }), info.label));
     }
@@ -390,7 +391,7 @@ export async function designerPage(root, routeParams) {
     const info = M.typeInfo(node.type);
     const fields = st.live.fields;
     const ctx = {
-      touch, refreshPanel: renderPanel, connections: connNames, connectionsByType, functions,
+      touch, refreshPanel: renderPanel, connections: connNames, connectionsByType, connectionList: () => conns, functions,
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
@@ -404,7 +405,7 @@ export async function designerPage(root, routeParams) {
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
-    if (M.isDbTarget(node.type) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
+    if (M.isDbTarget(M.concreteType(st.model, node)) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
     if (node.type === "expression" || node.type === "row_existence" || node.type === "joiner") ensureSourceTypes(node);

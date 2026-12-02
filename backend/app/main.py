@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import routes_assets, routes_auth, routes_connections, routes_mappings, routes_sessions
@@ -25,6 +27,14 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault("Content-Security-Policy", _CSP)
         response.headers.setdefault("Cache-Control", "no-cache")  # always revalidate, so updates show immediately
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_errors(request: Request, exc: RequestValidationError):
+    """Same shape as FastAPI's default 422, minus the submitted values: a refused request must never echo back what
+    was sent (a connection password, for example, would otherwise appear in the error of an unrelated field)."""
+    errors = [{"type": e.get("type"), "loc": list(e.get("loc", [])), "msg": e.get("msg")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 app.include_router(routes_auth.router)

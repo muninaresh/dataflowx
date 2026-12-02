@@ -183,6 +183,35 @@ test("New mapping inside a folder posts the folder and the chosen template, then
   assert.equal(post.name, "My map"); assert.equal(post.folder_id, "f1"); assert.equal(post.spec.nodes.length, 4);
 });
 
+async function createFromTemplate(key) {
+  await until(() => byAttr(root(), "data-action", "new"), "new button");
+  click(byAttr(root(), "data-action", "new")); click(find(root(), (e) => e.attrs["data-new"] === "mapping"));
+  const name = findAll(root(), (e) => e.tagName === "input").pop(); name.value = "From template"; name.dispatch("input");
+  const sel = findAll(root(), (e) => e.tagName === "select").pop(); sel.value = key; sel.dispatch("change");
+  click(byAttr(root(), "data-action", "create-mapping"));
+  await until(() => dom.win.location.hash === "#/mapping/m9", "open designer");
+  return calls.find((c) => c.method === "POST" && c.path === "/projects/p1/mappings").body.spec;
+}
+
+test("New mapping from a template starts with the standard Source and Target attached to the workspace's file connection", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /connections?workspace_id=w1"] = [{ id: "c5", name: "ff_Root", type: "file", category: "file", config: { directory: "", delimiter: "," }, secret_ref: null, has_password: false }];
+  const spec = await createFromTemplate("csv_sample");
+  assert.deepEqual(spec.nodes.map((n) => n.type).filter((t) => t === "source" || t === "target" || /_(source|target)$/.test(t)), ["source", "target"], "no per-technology node");
+  const src = spec.nodes.find((n) => n.type === "source");
+  assert.deepEqual([src.config.connection, src.config.path], ["ff_Root", "customers.csv"]);
+  assert.doesNotMatch(text(document.getElementById("toasts")), /needs a file connection/);
+});
+
+test("New mapping from a template without a file connection keeps the sample files and says which connection to create", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /connections?workspace_id=w1"] = [];
+  const spec = await createFromTemplate("csv_sample");
+  const src = spec.nodes.find((n) => n.type === "source");
+  assert.deepEqual([src.config.connection, src.config.path], ["", "customers.csv"], "the file waits for a connection");
+  assert.match(text(document.getElementById("toasts")), /2 file nodes need a file connection/);
+});
+
 test("New folder creates it inside the folder you are in", async () => {
   await setup("#/project/p1/mappings/f1");
   await until(() => byAttr(root(), "data-action", "new"), "new button");
@@ -243,7 +272,7 @@ test("designer: draws nodes and links from the saved mapping", async () => {
 
 test("designer: palette adds every node type and each one gets a working form", async () => {
   await openDesigner();
-  const types = ["csv_source", "pg_source", "filter", "expression", "csv_target", "pg_target"];
+  const types = ["source", "filter", "expression", "target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.match(text(root()), /unsaved changes/);
@@ -779,7 +808,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 24, "every source, transformation and target is in the left pane (incl. MySQL source and target, Lookup, Router and Window)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 20, "the standard Source, every transformation and the standard Target are in the left pane (the legacy CSV / PostgreSQL / MySQL nodes are not offered)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);
@@ -862,7 +891,7 @@ test("M9 properties: selecting a node shows its existing form in the bottom pane
 test("M9 properties: every node type shows its form in the same bottom panel, with Delete and tabs intact", async () => {
   await openDesigner();
   const panel = sectionOf("properties-panel");
-  const types = ["csv_source", "pg_source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "flatten", "deduplicate", "row_existence", "pivot", "unpivot", "lookup", "router", "window", "csv_target", "pg_target"];
+  const types = ["source", "filter", "expression", "joiner", "aggregator", "sorter", "union", "hash_key", "surrogate_key", "remove_null_rows", "flatten", "deduplicate", "row_existence", "pivot", "unpivot", "lookup", "router", "window", "target"];
   for (const t of types) {
     click(find(root(), (e) => e.attrs["data-add"] === t));
     assert.ok(byAttr(panel, "data-role", "node-id"), `${t}: node id field in the panel`);
@@ -1360,7 +1389,7 @@ const savedSpec = async () => { await act("save"); return calls.filter((c) => c.
 
 test("Remove Null Rows has two output ports; linking the rejected one switches the node to route mode and is saved as node.rejected", async () => {
   await openDesigner(); await analyzed();
-  addNode("remove_null_rows"); addNode("csv_target");
+  addNode("remove_null_rows"); addNode("target");
   const outs = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "rmnull_1");
   assert.deepEqual(outs.map((o) => o.attrs["data-out-port"]), ["out", "rejected"]);
   assert.ok(find(nodes().find((n) => n.attrs["data-node"] === "rmnull_1"), (e) => e.classList.contains("plabel") && text(e) === "rejected"), "the second port is labelled");
@@ -1379,7 +1408,7 @@ test("Remove Null Rows has two output ports; linking the rejected one switches t
 
 test("deleting a selected rejected link removes only that link and warns that route mode is now unlinked", async () => {
   await openDesigner(); await analyzed();
-  addNode("remove_null_rows"); addNode("csv_target");
+  addNode("remove_null_rows"); addNode("target");
   dragLink("flt_active", "out", "rmnull_1");
   dragLink("rmnull_1", "out", "tgt_1");
   dragLink("rmnull_1", "rejected", "tgt_1");        // refused: tgt_1 takes one input only
@@ -1389,7 +1418,7 @@ test("deleting a selected rejected link removes only that link and warns that ro
 
 test("Remove Null Rows form: pick fields, any / all, blank as NULL, what happens to removed rows, with link warnings", async () => {
   await openDesigner(); await analyzed();
-  addNode("remove_null_rows"); addNode("csv_target");
+  addNode("remove_null_rows"); addNode("target");
   dragLink("flt_active", "out", "rmnull_1");
   reselect("rmnull_1");
   assert.deepEqual(findAll(root(), (e) => e.classList.contains("chip") && e.attrs["data-col"] && e.tagName === "button").map((c) => c.attrs["data-col"]), ["CUSTOMER_ID", "STATUS", "BALANCE"]);
@@ -1673,13 +1702,15 @@ test("MySQL connections: choose the type, defaults change, Test works before sav
   dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
   await openNewConnection();
   assert.equal(formInput("Port").value, "5432");
-  const type = find(formField("Type"), (e) => e.tagName === "select");
+  const type = find(formField("Type of database"), (e) => e.tagName === "select");
   type.value = "mysql"; type.dispatch("change"); await flush();
-  assert.match(text(root()), /New MySQL connection/);
+  assert.match(text(root()), /New connection/);
+  assert.equal(text(find(root(), (e) => e.attrs["data-role"] === "conn-prefix")), "db_", "the db_ prefix is applied automatically");
   assert.equal(formInput("Port").value, "3306", "MySQL's default port");
   const ssl = findAll(formField("SSL mode"), (e) => e.tagName === "option").map((o) => o.attrs.value ?? o.value);
   assert.deepEqual(ssl, ["disable", "require", "verify-ca", "verify-full"]);
-  assert.match(text(formField("Password reference")), /never stored here/);
+  assert.match(text(formField("Password reference")), /environment secret/);
+  assert.equal(formInput("Password").attrs.type, "password", "the password is masked while typed");
 
   // mandatory fields are checked before anything is sent
   const before = calls.length;
@@ -1699,7 +1730,7 @@ test("MySQL connections: choose the type, defaults change, Test works before sav
   click(byAttr(root(), "data-action", "create-connection"));
   await until(() => calls.some((c) => c.method === "POST" && c.path === "/connections"), "create sent");
   const body = calls.find((c) => c.method === "POST" && c.path === "/connections").body;
-  assert.deepEqual(body, { type: "mysql", host: "mysql", database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable", secret_ref: "env:DFX_SECRET_DEMO_MYSQL", port: 3306, workspace_id: "w1", name: "demo_mysql" });
+  assert.deepEqual(body, { type: "mysql", host: "mysql", database: "dfx_mysql_demo", user: "dfx_demo_user", sslmode: "disable", secret_ref: "env:DFX_SECRET_DEMO_MYSQL", port: 3306, workspace_id: "w1", name: "db_demo_mysql" });
   assert.ok(!JSON.stringify(body).includes("password"), "no password is ever sent");
 });
 
@@ -1709,7 +1740,7 @@ test("MySQL connections: a failed Test shows the server's message; a raw passwor
   overrides["POST /connections/test"] = { ok: false, error: "access denied: the username or password is incorrect [MySQL error 1045: Access denied]" };
   dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
   await openNewConnection();
-  const type = find(formField("Type"), (e) => e.tagName === "select"); type.value = "mysql"; type.dispatch("change"); await flush();
+  const type = find(formField("Type of database"), (e) => e.tagName === "select"); type.value = "mysql"; type.dispatch("change"); await flush();
   setInput(formInput("Name"), "m"); setInput(formInput("Host"), "mysql"); setInput(formInput("Database"), "d"); setInput(formInput("User"), "u");
   click(byAttr(root(), "data-action", "test-new-connection"));
   await until(() => text(root()).includes("✗ access denied"), "failure shown");
@@ -1736,8 +1767,8 @@ test("MySQL connections: listed with their type, Test and Preview work, Edit sav
   assert.match(text(root()), /Edit MySQL connection demo_mysql/);
   assert.equal(formInput("Host").value, "mysql");
   assert.equal(formInput("Port").value, "3306");
-  assert.equal(text(find(root(), (e) => e.attrs["data-role"] === "conn-type")), "MySQL", "the fixed type is shown as text");
-  assert.equal(find(formField("Type"), (e) => e.tagName === "select"), undefined, "the type of an existing connection is fixed");
+  assert.equal(text(find(root(), (e) => e.attrs["data-role"] === "conn-type")), "Database · MySQL", "the fixed type is shown as text");
+  assert.equal(find(formField("Connection type"), (e) => e.tagName === "select"), undefined, "the type of an existing connection is fixed");
   setInput(formInput("Host"), "mysql2"); setInput(formInput("Port"), "3307");
   overrides["PUT /connections/c2"] = MYSQL_CONN;
   click(byAttr(root(), "data-action", "create-connection"));
@@ -1788,7 +1819,7 @@ const pickColumn = (card, name) => { const sel = findAll(card, (e) => e.tagName 
 
 test("Data Validation form: add rules of several kinds, fill them in, and save the engine's configuration", async () => {
   await openDesigner(); await analyzed();
-  addNode("data_validation"); addNode("csv_target");
+  addNode("data_validation"); addNode("target");
   dragLink("flt_active", "out", "dv_1");
   reselect("dv_1");
   assert.ok(byAttr(root(), "data-role", "no-rules"), "a new node has no rules and says so");
@@ -1860,7 +1891,7 @@ test("Data Validation rules: disable, make optional, move, duplicate, delete and
 
 test("Data Validation: how invalid records are identified, combinations of rules, and what happens to them", async () => {
   await openDesigner(); await analyzed();
-  addNode("data_validation"); addNode("csv_target");
+  addNode("data_validation"); addNode("target");
   dragLink("flt_active", "out", "dv_1");
   reselect("dv_1");
   addRule("null_check"); addRule("null_check");
@@ -1900,7 +1931,7 @@ test("Data Validation: renaming a rule updates the combinations that use it, del
 
 test("Data Validation: linking the invalid output switches the node to route mode, and the link is saved as node.invalid", async () => {
   await openDesigner(); await analyzed();
-  addNode("data_validation"); addNode("csv_target");
+  addNode("data_validation"); addNode("target");
   dragLink("flt_active", "out", "dv_1");
   reselect("dv_1");
   choose("discard");
@@ -2001,7 +2032,7 @@ const setSelect = (sel, value) => { sel.value = value; sel.dispatch("change"); }
 
 test("Deduplicate has a second output; linking it switches the node to route mode, and deleting the link says so", async () => {
   await openDesigner(); await analyzed();
-  addNode("deduplicate"); addNode("csv_target");
+  addNode("deduplicate"); addNode("target");
   const outs = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "dedup_1");
   assert.deepEqual(outs.map((o) => o.attrs["data-out-port"]), ["out", "duplicates"]);
   assert.ok(find(nodes().find((n) => n.attrs["data-node"] === "dedup_1"), (e) => e.classList.contains("plabel") && text(e) === "duplicates"));
@@ -2020,7 +2051,7 @@ test("Deduplicate has a second output; linking it switches the node to route mod
 
 test("Deduplicate form: key fields, retention rule with its own settings, NULLs and what happens to duplicates", async () => {
   await openDesigner(); await analyzed();
-  addNode("deduplicate"); addNode("csv_target");
+  addNode("deduplicate"); addNode("target");
   dragLink("flt_active", "out", "dedup_1");
   reselect("dedup_1");
   const pickers = findAll(root(), (e) => e.attrs["data-role"] === "column-picker");
@@ -2053,7 +2084,7 @@ test("Deduplicate form: key fields, retention rule with its own settings, NULLs 
 
 test("Deduplicate form: every field as the key, with fields left out", async () => {
   await openDesigner(); await analyzed();
-  addNode("deduplicate"); addNode("csv_target");
+  addNode("deduplicate"); addNode("target");
   dragLink("flt_active", "out", "dedup_1");
   reselect("dedup_1");
   click(chip("CUSTOMER_ID"));
@@ -2066,7 +2097,7 @@ test("Deduplicate form: every field as the key, with fields left out", async () 
 
 test("Row Existence form: two inputs, mode, conditions with operators, OR logic, advanced condition and output fields", async () => {
   await openDesigner(); await analyzed();
-  addNode("row_existence"); addNode("csv_target");
+  addNode("row_existence"); addNode("target");
   const ins = findAll(nodes().find((n) => n.attrs["data-node"] === "exists_1"), (e) => e.classList.contains("port-in")).map((p) => p.attrs["data-port"]);
   assert.deepEqual(ins, ["primary", "reference"]);
   dragLink("flt_active", "out", "exists_1", "primary");
@@ -2484,7 +2515,7 @@ test("M12 Router on the canvas: one labelled output per group, the default first
 
 test("M12 a link dragged from a group's output is saved as router.group and survives the round trip", async () => {
   await openM12();
-  click(find(root(), (e) => e.attrs["data-add"] === "csv_target"));
+  click(find(root(), (e) => e.attrs["data-add"] === "target"));
   const svg = byAttr(root(), "class", "canvas");
   const newTarget = nodes().find((n) => n.attrs["data-node"] === "tgt_1");
   const out = findAll(root(), (e) => e.classList.contains("port-out") && e.attrs["data-node"] === "rtr_size" && e.attrs["data-out-port"] === "refunded")[0];
@@ -2770,19 +2801,28 @@ test("M12 Advanced Conditions opens its own window with IN_ and LKP_ names; vali
   assert.deepEqual((await m12Config("lkp_customer")).advanced_conditions, [{ expr: "IN_AMOUNT >= LKP_BALANCE" }]);
 });
 
-async function openPgLookup() {
+const FILE_ROOT = { id: "c5", name: "ff_Root", type: "file", category: "file", config: { directory: "", delimiter: "," }, secret_ref: null, has_password: false };
+/** A lookup on the standard source: the sample's older CSV source is converted, then a PostgreSQL connection and table are chosen in the selection window. */
+async function openPgLookup(table = "customers") {
+  pendingExtra = [FILE_ROOT];
   await openM12();
   selectNode("lkp_customer");
-  const sourceType = find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql");
-  m12_choose(sourceType, "postgres");
+  assert.ok(byAttr(root(), "data-role", "legacy-endpoint"), "the sample's lookup still uses the older CSV setting");
+  click(byAttr(root(), "data-action", "convert-lookup-source")); await flush();
+  overrides["GET /connections/c1/schemas"] = ["public"];
+  overrides["GET /connections/c1/objects?schema=public"] = [{ name: table, type: "table" }];
+  overrides["GET /connections/c1/columns?schema=public&table=" + table] = [{ name: "customer_id", data_type: "integer" }];
+  const sel = byAttr(root(), "data-role", "endpoint-connection"); sel.value = "demo_pg"; sel.dispatch("change"); await flush();
+  await until(() => modalEl() && byAttr(modalEl(), "data-entry", `public.${table}`), "tables listed");
+  click(byAttr(modalEl(), "data-entry", `public.${table}`));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "select enabled");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
 }
 const sqlText = () => inModal((e) => e.attrs["data-role"] === "sql-text");
 
 test("M12 Lookup Override: a database lookup offers it, and it opens a dedicated SQL editor window", async () => {
   await openPgLookup();
-  const connection = find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name");
-  typeInto(connection, "demo_pg");
-  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "schema.table"), "public.customers");
+  assert.match(text(roleIn(root(), "endpoint")), /Lookup source properties/); assert.match(text(roleIn(root(), "endpoint")), /Table\s*public\.customers/);
   assert.ok(lkpBtn("lookup-override"), "the Lookup Override option is there");
   assert.equal(lkpBtn("clear-override"), undefined);
   click(lkpBtn("lookup-override"));
@@ -2796,7 +2836,6 @@ test("M12 Lookup Override: a database lookup offers it, and it opens a dedicated
 
 test("M12 Lookup Override: Validate shows the engine's plain message, then the columns; Save only after success", async () => {
   await openPgLookup();
-  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), "demo_pg");
   click(lkpBtn("lookup-override"));
   typeInto(sqlText(), "DELETE FROM customers");
   assert.ok(modalBtn("sql-save").hasAttribute("disabled"));
@@ -2844,15 +2883,16 @@ test("M12 Lookup Override: a query that cannot be checked without a connection s
   assert.equal((await m12Config("lkp_customer")).override, undefined);
 });
 
-test("M12 Lookup Override: switching back to a file lookup drops the override", async () => {
+test("M12 Lookup Override: moving the lookup to a file connection drops the override", async () => {
   await openPgLookup();
   click(lkpBtn("lookup-override")); typeInto(sqlText(), "SELECT 1 AS a");
   overrides["POST /mappings/m1/analyze"] = m12Analyze([], M12_FIELDS, { lkp_customer: { lookup_fields: ["a"], source_type: "postgres" } });
   click(modalBtn("sql-validate")); await until(() => inModal((e) => e.attrs["data-role"] === "sql-valid"), "valid"); click(modalBtn("sql-save"));
-  m12_choose(find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql"), "csv");
-  assert.equal(lkpBtn("lookup-override"), undefined);
+  const sel = byAttr(root(), "data-role", "endpoint-connection"); sel.value = "ff_Root"; sel.dispatch("change"); await flush();
+  await until(() => modalEl(), "file window"); click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  assert.equal(lkpBtn("lookup-override"), undefined, "a file lookup has no override");
   const cfg = await m12Config("lkp_customer");
-  assert.equal(cfg.override, undefined); assert.equal(cfg.source.type, "csv");
+  assert.equal(cfg.override, undefined); assert.equal(cfg.source.type, undefined); assert.equal(cfg.source.connection, "ff_Root");
 });
 
 // ---- Window form
@@ -2961,32 +3001,256 @@ test("M12 run results show the router's per-group counts, the outputs nobody is 
   for (const expected of [/Rows to “default”/, /Rows to “large”/, /Rows to “refunded”/, /Outputs not linked/, /Rows matched/, /Rows not matched/, /Lookup rows loaded/, /Partitions/, /Rows routed/]) assert.match(shown, expected);
 });
 
-// ---- the Lookup source follows the connection type
+// ---- the Lookup source: the same connection + selection window as a Source
 const connsOverride = [{ id: "c1", name: "demo_pg", type: "postgres", config: { host: "postgres", port: 5432, database: "d", user: "u" }, secret_ref: null },
   { id: "c2", name: "demo_mysql", type: "mysql", config: { host: "mysql", port: 3306, database: "shop", user: "u" }, secret_ref: null }];
-const lkpSourceSelect = () => find(root(), (e) => e.tagName === "select" && e.childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "csv,postgres,mysql");
 
-test("Lookup source: the choices are a file and every connection type; each type offers only its own connections", async () => {
-  pendingExtra = [connsOverride[1]];
+test("Lookup source: one connection list with every type; the file or table is chosen in a window", async () => {
+  pendingExtra = [connsOverride[1], FILE_ROOT];
   await openM12();
   selectNode("lkp_customer");
-  m12_choose(lkpSourceSelect(), "mysql");
-  const names = (id) => (byAttr(root(), "id", id) ? byAttr(root(), "id", id).childNodes.map((o) => o.value ?? o.attrs.value) : null);
-  assert.deepEqual(names("dl-lkp-conns"), ["demo_mysql"], "a MySQL lookup lists MySQL connections only");
-  assert.match(text(root()), /MySQL connection/);
-  assert.ok(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "database.table"), "MySQL names a table as database.table");
-  assert.ok(lkpBtn("lookup-override"), "a MySQL lookup has the Lookup Override too");
-  m12_choose(lkpSourceSelect(), "postgres");
-  assert.deepEqual(names("dl-lkp-conns"), ["demo_pg"]);
+  click(byAttr(root(), "data-action", "convert-lookup-source")); await flush();
+  const opts = findAll(byAttr(root(), "data-role", "endpoint-connection"), (e) => e.tagName === "option").map((o) => text(o));
+  assert.deepEqual(opts, ["— select a connection —", "demo_pg (PostgreSQL)", "demo_mysql (MySQL)", "ff_Root (Flat file (CSV))"]);
+  assert.equal(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), undefined, "no free-text connection or table fields");
+  assert.match(text(byAttr(root(), "data-role", "endpoint")), /File\s*customers\.csv/, "the converted file is shown");
+  assert.ok(find(root(), (e) => e.classList && e.classList.contains("field") && text(e).startsWith("Column types")), "a file lookup has column types");
+  assert.equal(lkpBtn("lookup-override"), undefined);
 });
 
-test("Lookup source: a MySQL lookup is saved with its type, and the override goes with it", async () => {
-  pendingExtra = [connsOverride[1]];
+test("Lookup source: a MySQL lookup is saved as a connection and table, and has the override", async () => {
+  pendingExtra = [connsOverride[1], FILE_ROOT];
   await openM12();
   selectNode("lkp_customer");
-  m12_choose(lkpSourceSelect(), "mysql");
-  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), "demo_mysql");
-  typeInto(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "database.table"), "shop.customers");
+  click(byAttr(root(), "data-action", "convert-lookup-source")); await flush();
+  overrides["GET /connections/c2/schemas"] = ["shop"]; overrides["GET /connections/c2/objects?schema=shop"] = [{ name: "customers", type: "table" }];
+  overrides["GET /connections/c2/columns?schema=shop&table=customers"] = [{ name: "id", data_type: "int" }];
+  const sel = byAttr(root(), "data-role", "endpoint-connection"); sel.value = "demo_mysql"; sel.dispatch("change"); await flush();
+  await until(() => modalEl() && byAttr(modalEl(), "data-entry", "shop.customers"), "tables");
+  assert.equal(byAttr(modalEl(), "data-tab", "query"), undefined, "a lookup uses the Lookup override for its own SELECT, not a query tab");
+  click(byAttr(modalEl(), "data-entry", "shop.customers"));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "enabled");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.ok(lkpBtn("lookup-override"), "a database lookup has the Lookup Override");
   const c = await m12Config("lkp_customer");
-  assert.deepEqual(c.source, { type: "mysql", connection: "demo_mysql", object: "shop.customers" });
+  assert.deepEqual(c.source, { connection: "demo_mysql", object: "shop.customers" });
+});
+
+// ---------------------------------------------------------------- Standard Source / Target / Connections
+const FILE_CONN = { id: "c3", name: "ff_Customer_Data", type: "file", category: "file", config: { directory: "customers", delimiter: "," }, secret_ref: null, has_password: false };
+const PG_STD = { id: "c1", name: "db_PostgreSQL_Prod", type: "postgres", category: "database", config: { host: "postgres", port: 5432, database: "dfx_demo", user: "u", sslmode: "prefer" }, secret_ref: null, has_password: true };
+const roleIn = (parent, role) => byAttr(parent, "data-role", role);
+const listing = (entries, path = "") => ({ path, entries });
+async function openStandardDesigner(conns = [PG_STD, FILE_CONN]) {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = conns;
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "mapping drawn"); await analyzed();
+}
+const chooseConnection = async (name) => {
+  const sel = roleIn(root(), "endpoint-connection"); sel.value = name; sel.dispatch("change"); await flush();
+};
+
+test("connections: New connection first asks for the type; Files shows folder fields, the ff_ prefix and no password", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_STD];
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  assert.ok(!find(root(), (e) => e.attrs["data-new"] === "postgres-connection"), "no database-specific creation entry");
+  await openNewConnection();
+  assert.match(text(root()), /New connection/);
+  const category = find(formField("Connection type"), (e) => e.tagName === "select");
+  assert.deepEqual(findAll(category, (e) => e.tagName === "option").map((o) => o.attrs.value ?? o.value), ["database", "file"]);
+  assert.equal(text(roleIn(root(), "conn-prefix")), "db_");
+  category.value = "file"; category.dispatch("change"); await flush();
+  assert.equal(text(roleIn(root(), "conn-prefix")), "ff_", "the prefix follows the type");
+  assert.ok(roleIn(root(), "conn-directory") && roleIn(root(), "conn-delimiter"));
+  assert.equal(roleIn(root(), "conn-password"), undefined, "a file connection has no password");
+  assert.equal(formField("Host"), undefined);
+  setInput(roleIn(root(), "conn-name"), "ff_ff_Customer_Data");
+  assert.equal(roleIn(root(), "conn-name").value, "Customer_Data", "typing the prefix again does not duplicate it");
+  assert.match(text(roleIn(root(), "conn-fullname")), /Full name: ff_Customer_Data/);
+  setInput(roleIn(root(), "conn-directory"), "customers");
+  overrides["POST /connections/test"] = { ok: true, directory: "customers", files: 2 };
+  click(byAttr(root(), "data-action", "test-new-connection"));
+  await until(() => text(root()).includes("folder customers found (2 files)"), "file test result");
+  overrides["POST /connections"] = { id: "c3" };
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/connections"), "create sent");
+  assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === "/connections").body, { type: "file", directory: "customers", delimiter: ",", workspace_id: "w1", name: "ff_Customer_Data" });
+});
+
+test("connections: a database connection's password field is masked, sent once and never shown again", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_STD, FILE_CONN];
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  assert.match(text(root()), /ff_Customer_Data/); assert.match(text(root()), /•••••••• \(stored\)/, "the list says a password is stored without showing it");
+  assert.ok(!text(root()).includes("hunter2"));
+  await openNewConnection();
+  const pw = roleIn(root(), "conn-password");
+  assert.equal(pw.attrs.type, "password"); assert.equal(pw.attrs.autocomplete, "new-password");
+  setInput(roleIn(root(), "conn-name"), "PostgreSQL_Dev"); setInput(formInput("Host"), "postgres"); setInput(formInput("Database"), "d"); setInput(formInput("User"), "u"); setInput(pw, "hunter2");
+  assert.ok(!text(root()).includes("hunter2"), "the typed password is not rendered anywhere");
+  overrides["POST /connections"] = { id: "c9" };
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.some((c) => c.method === "POST" && c.path === "/connections"), "create sent");
+  const body = calls.find((c) => c.method === "POST" && c.path === "/connections").body;
+  assert.equal(body.password, "hunter2"); assert.equal(body.name, "db_PostgreSQL_Dev"); assert.equal(body.secret_ref, null);
+});
+
+test("connections: editing never reveals the stored password; leaving it blank keeps it, typing replaces it, the box removes it", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_STD];
+  dom.win.location.hash = "#/connections"; await until(() => byAttr(root(), "data-action", "test"), "connections page");
+  click(find(root(), (e) => e.attrs["data-action"] === "edit" && e.attrs["data-conn"] === "db_PostgreSQL_Prod"));
+  const pw = roleIn(root(), "conn-password");
+  assert.equal(pw.value || "", "", "the field is empty"); assert.match(pw.attrs.placeholder, /stored/);
+  assert.match(text(root()), /Edit PostgreSQL connection db_PostgreSQL_Prod/);
+  assert.equal(text(roleIn(root(), "conn-name-fixed")), "db_PostgreSQL_Prod", "the name is fixed");
+  overrides["PUT /connections/c1"] = PG_STD;
+  setInput(formInput("Host"), "postgres2");
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.some((c) => c.method === "PUT" && c.path === "/connections/c1"), "save sent");
+  const put = calls.find((c) => c.method === "PUT" && c.path === "/connections/c1").body;
+  assert.ok(!("password" in put) && !("clear_password" in put), "blank = the stored password is kept");
+  assert.ok(!JSON.stringify(calls).includes("hunter2"));
+  // Test while editing sends the connection id so the server can use the stored password
+  const editBtn = () => find(root(), (e) => e.attrs["data-action"] === "edit" && e.attrs["data-conn"] === "db_PostgreSQL_Prod");
+  const listLoads = () => calls.filter((c) => c.method === "GET" && c.path.startsWith("/connections?")).length;
+  let loads = listLoads();
+  await until(() => listLoads() > loads, "list reloaded"); await flush(); await flush(); click(editBtn());
+  overrides["POST /connections/test"] = { ok: true, database: "dfx_demo", current_user: "u", server_version: "16" };
+  click(byAttr(root(), "data-action", "test-new-connection"));
+  await until(() => calls.some((c) => c.path === "/connections/test"), "test sent");
+  assert.equal(calls.find((c) => c.path === "/connections/test").body.connection_id, "c1");
+  assert.ok(!("password" in calls.find((c) => c.path === "/connections/test").body));
+  // replace, then remove
+  setInput(roleIn(root(), "conn-password"), "newpass");
+  click(byAttr(root(), "data-action", "create-connection"));
+  loads = listLoads();
+  await until(() => calls.filter((c) => c.method === "PUT").length === 2, "second save");
+  assert.equal(calls.filter((c) => c.method === "PUT")[1].body.password, "newpass");
+  await until(() => listLoads() > loads, "list reloaded again"); await flush(); await flush(); click(editBtn());
+  const box = find(root(), (e) => e.tagName === "input" && e.attrs.type === "checkbox" && /Remove the stored password/.test(text(e.parentNode)));
+  box.checked = true; box.dispatch("change");
+  click(byAttr(root(), "data-action", "create-connection"));
+  await until(() => calls.filter((c) => c.method === "PUT").length === 3, "third save");
+  assert.equal(calls.filter((c) => c.method === "PUT")[2].body.clear_password, true);
+});
+
+test("designer: Sources shows only Source and Targets only Target", async () => {
+  await openStandardDesigner();
+  const groupItems = (title) => { const g = allByClass(root(), "palgroup").find((x) => text(find(x, (e) => e.tagName === "h4")) === title); return findAll(g, (e) => e.attrs["data-add"]).map((e) => e.attrs["data-add"]); };
+  assert.deepEqual(groupItems("Sources"), ["source"]);
+  assert.deepEqual(groupItems("Targets"), ["target"]);
+  for (const legacy of ["csv_source", "pg_source", "mysql_source", "csv_target", "pg_target", "mysql_target"]) assert.equal(find(root(), (e) => e.attrs["data-add"] === legacy), undefined, legacy);
+});
+
+test("designer: a new Source asks for a connection, then opens the file window and shows the selection", async () => {
+  await openStandardDesigner();
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "archive", path: "archive", kind: "folder" }, { name: "customers.csv", path: "customers.csv", kind: "file", size: 2048 }]);
+  overrides["GET /connections/c3/file-preview?path=customers.csv&limit=5"] = { columns: ["id", "name"], rows: [] };
+  addNode("source");
+  assert.match(text(roleIn(root(), "endpoint")), /Connection\s*none selected/);
+  const opts = findAll(roleIn(root(), "endpoint-connection"), (e) => e.tagName === "option").map((o) => text(o));
+  assert.deepEqual(opts, ["— select a connection —", "db_PostgreSQL_Prod (PostgreSQL)", "ff_Customer_Data (Flat file (CSV))"]);
+  assert.equal(find(root(), (e) => e.attrs["data-action"] === "select-object"), undefined, "no object button before a connection");
+  await chooseConnection("ff_Customer_Data");
+  await until(() => modalEl(), "the selection window opens by itself");
+  assert.match(text(modalEl()), /Source: select a file from ff_Customer_Data/);
+  await until(() => byAttr(modalEl(), "data-entry", "customers.csv"), "files listed");
+  assert.equal(byAttr(modalEl(), "data-entry", "archive").attrs["data-kind"], "folder");
+  assert.ok(byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "nothing chosen yet");
+  click(byAttr(modalEl(), "data-entry", "customers.csv"));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "select enabled");
+  await until(() => roleIn(modalEl(), "picker-columns"), "columns shown");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.equal(modalEl(), undefined, "the window closed");
+  const block = text(roleIn(root(), "endpoint"));
+  assert.match(block, /Connection\s*ff_Customer_Data/); assert.match(block, /Connection type\s*Flat file \(CSV\)/); assert.match(block, /File\s*customers\.csv/);
+  assert.match(text(root()), /Delimiter/, "CSV options appear for a file connection");
+  assert.equal(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "customers.csv"), undefined, "no free-text file path field");
+  const spec = await savedSpec();
+  const src = spec.nodes.find((n) => n.type === "source");
+  assert.equal(src.config.connection, "ff_Customer_Data"); assert.equal(src.config.path, "customers.csv");
+});
+
+test("designer: a database Source offers tables and a validated SQL query; a Target offers tables only", async () => {
+  await openStandardDesigner();
+  overrides["GET /connections/c1/schemas"] = ["public", "sales"];
+  overrides["GET /connections/c1/objects?schema=public"] = [{ name: "customers_src", type: "table" }, { name: "v_active", type: "view" }];
+  overrides["GET /connections/c1/columns?schema=public&table=customers_src"] = [{ name: "customer_id", data_type: "integer" }, { name: "status", data_type: "text" }];
+  addNode("source");
+  await chooseConnection("db_PostgreSQL_Prod");
+  await until(() => modalEl() && byAttr(modalEl(), "data-entry", "public.customers_src"), "tables listed");
+  assert.match(text(modalEl()), /Source: select a table or query from db_PostgreSQL_Prod/);
+  assert.ok(byAttr(modalEl(), "data-tab", "query"), "a Source can use a query");
+  click(byAttr(modalEl(), "data-entry", "public.customers_src"));
+  await until(() => roleIn(modalEl(), "picker-columns"), "columns");
+  assert.match(text(roleIn(modalEl(), "picker-columns")), /customer_id/);
+  // query tab: must validate first
+  click(byAttr(modalEl(), "data-tab", "query"));
+  const area = roleIn(modalEl(), "picker-sql"); area.value = "select customer_id from public.customers_src"; area.dispatch("input");
+  assert.ok(byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "an unchecked query cannot be used");
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: ANALYZED };
+  click(byAttr(modalEl(), "data-action", "picker-validate"));
+  await until(() => roleIn(modalEl(), "picker-valid"), "query validated");
+  assert.ok(!byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"));
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.match(text(roleIn(root(), "endpoint")), /SQL query\s*select customer_id from public\.customers_src/);
+  const analyzeCalls = calls.filter((c) => c.path === "/mappings/m1/analyze");
+  assert.ok(analyzeCalls[analyzeCalls.length - 1].body.spec.nodes.some((n) => n.type === "source" && n.config.query), "the query was checked by the engine");
+
+  // a failing query shows the engine's message and cannot be used
+  addNode("source"); await chooseConnection("db_PostgreSQL_Prod"); await until(() => modalEl(), "second window");
+  click(byAttr(modalEl(), "data-tab", "query"));
+  const nodeId = roleIn(root(), "node-id").value;
+  const area2 = roleIn(modalEl(), "picker-sql"); area2.value = "selec"; area2.dispatch("input");
+  overrides["POST /mappings/m1/analyze"] = { valid: false, errors: [`[${nodeId}] syntax error at or near "selec"`], fields: {} };
+  click(byAttr(modalEl(), "data-action", "picker-validate"));
+  await until(() => roleIn(modalEl(), "picker-errors"), "engine message shown");
+  assert.match(text(roleIn(modalEl(), "picker-errors")), /syntax error/);
+  assert.ok(byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "a query the engine rejects cannot be used");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+
+  // Target: tables only
+  addNode("target"); await chooseConnection("db_PostgreSQL_Prod");
+  await until(() => modalEl() && byAttr(modalEl(), "data-entry", "public.customers_src"), "target tables");
+  assert.match(text(modalEl()), /Target: select a table from db_PostgreSQL_Prod/);
+  assert.equal(byAttr(modalEl(), "data-tab", "query"), undefined, "a Target cannot be a query");
+  click(byAttr(modalEl(), "data-entry", "public.customers_src"));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "enabled");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.match(text(roleIn(root(), "endpoint")), /Table\s*public\.customers_src/);
+  assert.match(text(root()), /Load strategy/, "the load settings of a database target appear");
+  assert.match(text(root()), /Field mapping/);
+  const spec = await savedSpec();
+  const tgt = spec.nodes.filter((n) => n.type === "target").pop();
+  assert.equal(tgt.config.connection, "db_PostgreSQL_Prod"); assert.equal(tgt.config.object, "public.customers_src"); assert.equal(tgt.config.strategy, "upsert");
+});
+
+test("designer: changing the connection clears the old selection; Change opens the window again", async () => {
+  await openStandardDesigner();
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "a.csv", path: "a.csv", kind: "file", size: 10 }]);
+  overrides["GET /connections/c3/file-preview?path=a.csv&limit=5"] = { columns: ["x"], rows: [] };
+  overrides["GET /connections/c1/schemas"] = ["public"]; overrides["GET /connections/c1/objects?schema=public"] = [{ name: "t", type: "table" }];
+  addNode("target"); await chooseConnection("ff_Customer_Data"); await until(() => byAttr(modalEl(), "data-entry", "a.csv"), "files");
+  assert.ok(roleIn(modalEl(), "picker-filename"), "a Target can also type a new file name");
+  setInput(roleIn(modalEl(), "picker-filename"), "out.csv");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.match(text(roleIn(root(), "endpoint")), /File\s*out\.csv/);
+  assert.equal(text(find(root(), (e) => e.attrs["data-action"] === "select-object")), "Change file…");
+  await chooseConnection("db_PostgreSQL_Prod"); await until(() => modalEl(), "window for the new connection");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  assert.match(text(roleIn(root(), "endpoint")), /Table\s*none selected/, "the file belonged to the old connection");
+  assert.ok(!text(roleIn(root(), "endpoint")).includes("out.csv"));
+  assert.ok(find(root(), (e) => e.attrs["data-role"] === "endpoint-problems"), "what is still missing is listed");
+});
+
+test("designer: legacy source and target nodes in a saved mapping still open, and can be converted", async () => {
+  await setup("#/explore");
+  overrides["GET /connections?workspace_id=w1"] = [PG_CONN, FILE_CONN];
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 4, "legacy mapping drawn"); await analyzed();
+  selectNode("src_customers");
+  assert.ok(roleIn(root(), "legacy-endpoint"), "the sample mapping's CSV source is legacy");
+  assert.match(text(root()), /File path/, "its own form is intact");
+  assert.ok(find(root(), (e) => e.attrs["data-action"] === "convert-endpoint"));
 });

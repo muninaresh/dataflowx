@@ -43,7 +43,7 @@ def q(**kw): return "?" + urllib.parse.urlencode(kw)
 
 
 ta, org_a, ws_a = new_org("Alpha")
-conn_body = {"workspace_id": ws_a, "name": "demo_pg", "host": "postgres", "port": 5432, "database": "dfx_demo",
+conn_body = {"workspace_id": ws_a, "name": "db_demo_pg", "host": "postgres", "port": 5432, "database": "dfx_demo",
              "user": "dfx_demo_user", "secret_ref": "env:DFX_SECRET_DEMO_PG"}
 
 s, _ = call("POST", "/connections", dict(conn_body, secret_ref="hunter2"), ta, org_a); check("1a raw password as secret_ref -> 422", s == 422, s)
@@ -53,7 +53,7 @@ cid = c["id"]
 s, _ = call("POST", "/connections", conn_body, ta, org_a); check("2b duplicate name -> 409", s == 409, s)
 s, t = call("POST", f"/connections/{cid}/test", token=ta, org=org_a)
 check("3 test connection works", s == 200 and t.get("ok") is True and t.get("current_user") == "dfx_demo_user" and t.get("database") == "dfx_demo", (s, t))
-s, b = call("POST", "/connections", dict(conn_body, name="broken", secret_ref="env:DFX_SECRET_NOT_SET"), ta, org_a)
+s, b = call("POST", "/connections", dict(conn_body, name="db_broken", secret_ref="env:DFX_SECRET_NOT_SET"), ta, org_a)
 s2, t2 = call("POST", f"/connections/{b['id']}/test", token=ta, org=org_a)
 check("4 unset secret -> clear 422", s2 == 422 and "not set" in json.dumps(t2), (s2, t2))
 
@@ -110,7 +110,7 @@ s, au = call("GET", "/audit", token=ta, org=org_a)
 acts = [e["action"] for e in au]
 check("13 audit records create, test, preview, runs", {"connection.create", "connection.test", "connection.preview", "run.dev"} <= set(acts), acts)
 s, _ = call("DELETE", f"/connections/{cid}", token=ta, org=org_a); check("14a delete connection", s == 204, s)
-s, lst = call("GET", "/connections", token=ta, org=org_a); check("14b only the 'broken' one is left", s == 200 and [x["name"] for x in lst] == ["broken"], lst)
+s, lst = call("GET", "/connections", token=ta, org=org_a); check("14b only the 'db_broken' one is left", s == 200 and [x["name"] for x in lst] == ["db_broken"], lst)
 
 print("\nALL PG CHECKS PASSED" if not failed else f"\n{failed} CHECK(S) FAILED")
 sys.exit(1 if failed else 0)

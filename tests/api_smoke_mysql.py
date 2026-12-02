@@ -45,7 +45,7 @@ def q(**kw): return "?" + urllib.parse.urlencode(kw)
 
 ta, org_a, ws_a = new_org("Alpha")
 A = dict(token=ta, org=org_a)
-body = {"workspace_id": ws_a, "name": "demo_mysql", "type": "mysql", "host": "mysql", "database": "dfx_mysql_demo",
+body = {"workspace_id": ws_a, "name": "db_demo_mysql", "type": "mysql", "host": "mysql", "database": "dfx_mysql_demo",
         "user": "dfx_demo_user", "secret_ref": "env:DFX_SECRET_DEMO_MYSQL"}                       # no port: must default to 3306
 
 # ---- validation of the connection settings
@@ -78,13 +78,13 @@ test_variant("4a unreachable host -> readable error", "could not be resolved", h
 test_variant("4b closed port -> readable error", "cannot reach the MySQL server", port=1)
 test_variant("4c wrong user -> access denied", "username or password is incorrect", user="nobody")
 test_variant("4d missing database -> readable error", "database does not exist", database="no_such_db_xyz")
-s, b = call("POST", "/connections", dict(body, name="broken", secret_ref="env:DFX_SECRET_NOT_SET"), **A)
+s, b = call("POST", "/connections", dict(body, name="db_broken", secret_ref="env:DFX_SECRET_NOT_SET"), **A)
 s2, t2 = call("POST", f"/connections/{b['id']}/test", **A)
 check("4e unset secret -> clear 422", s2 == 422 and "not set" in json.dumps(t2), (s2, t2))
 
 # ---- edit
 s, e = call("PUT", f"/connections/{cid}", {k: v for k, v in dict(body, port=3306, user="dfx_readonly", secret_ref="env:DFX_SECRET_DEMO_MYSQL_RO").items() if k not in ("workspace_id", "name")}, **A)
-check("5a edit connection (switch to the read-only user)", s == 200 and e["config"]["user"] == "dfx_readonly" and e["name"] == "demo_mysql", (s, e))
+check("5a edit connection (switch to the read-only user)", s == 200 and e["config"]["user"] == "dfx_readonly" and e["name"] == "db_demo_mysql", (s, e))
 s, _ = call("PUT", f"/connections/{cid}", {"type": "postgres", "host": "h", "database": "d", "user": "u"}, **A); check("5b the type cannot be changed -> 422", s == 422, s)
 s, t = call("POST", f"/connections/{cid}/test", **A); check("5c edited connection connects as the read-only user", t.get("ok") is True and t.get("current_user", "").startswith("dfx_readonly"), t)
 
@@ -140,7 +140,7 @@ bad = json.loads(json.dumps(spec)); bad["nodes"][3]["config"]["keys"] = ["custom
 s, r6 = call("POST", "/dev/run", {"spec": bad, "workspace_id": ws_a}, **A); check("12c upsert key without a unique index -> validation error", r6.get("phase") == "validation" and "PRIMARY KEY or UNIQUE" in json.dumps(r6), r6)
 bad = json.loads(json.dumps(spec)); bad["nodes"][3]["config"]["connection"] = "nope"
 s, r7 = call("POST", "/dev/run", {"spec": bad, "workspace_id": ws_a}, **A); check("12d unknown connection name -> validation error", r7.get("phase") == "validation" and "not found" in json.dumps(r7), r7)
-badq = {"spec_version": "1.0", "mapping_id": "m", "nodes": [{"id": "s", "type": "mysql_source", "config": {"connection": "demo_mysql", "query": "SELEC broken"}},
+badq = {"spec_version": "1.0", "mapping_id": "m", "nodes": [{"id": "s", "type": "mysql_source", "config": {"connection": "db_demo_mysql", "query": "SELEC broken"}},
         {"id": "t", "type": "csv_target", "config": {"path": "out/x.csv", "strategy": "truncate_load", "confirm_truncate": True}}], "edges": [{"from": "s.out", "to": "t.in"}]}
 s, r8 = call("POST", "/dev/run", {"spec": badq, "workspace_id": ws_a}, **A); check("12e invalid SQL -> validation error with a syntax message", r8.get("phase") == "validation" and "syntax error" in json.dumps(r8), r8)
 
@@ -155,7 +155,7 @@ s, au = call("GET", "/audit", **A)
 acts = [x["action"] for x in au]
 check("14 audit records create, update, test, preview, runs", {"connection.create", "connection.update", "connection.test", "connection.preview", "run.dev"} <= set(acts), acts)
 s, _ = call("DELETE", f"/connections/{cid}", **A);                              check("15a delete connection", s == 204, s)
-s, lst = call("GET", "/connections", **A);                                       check("15b only the 'broken' one is left", s == 200 and [x["name"] for x in lst] == ["broken"], lst)
+s, lst = call("GET", "/connections", **A);                                       check("15b only the 'db_broken' one is left", s == 200 and [x["name"] for x in lst] == ["db_broken"], lst)
 
 print("\nALL MYSQL CHECKS PASSED" if not failed else f"\n{failed} CHECK(S) FAILED")
 sys.exit(1 if failed else 0)

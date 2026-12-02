@@ -32,6 +32,10 @@ services:
       # the app connects as the NON-superuser role dfx_app (created by migration 003)
       DATABASE_URL: postgresql://dfx_app:${DFX_APP_PASSWORD:-dfx_app_dev_password}@postgres:5432/dataflowx
       DATAFLOWX_ALLOW_REGISTRATION: "true"   # development only
+      # Key that encrypts connection passwords typed in the UI. Generate one and put it in a .env file next to this one:
+      #   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      # Empty = passwords cannot be stored (password references such as env:DFX_SECRET_NAME still work).
+      DATAFLOWX_SECRET_KEY: ${DATAFLOWX_SECRET_KEY:-}
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
       DFX_SECRET_DEMO_MYSQL: demo_password_mysql            # development only: demo MySQL user's password (secret_ref env:DFX_SECRET_DEMO_MYSQL)
       DFX_SECRET_DEMO_MYSQL_RO: readonly_password_mysql     # development only: read-only demo user, for permission tests

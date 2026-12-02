@@ -33,6 +33,7 @@ from . import sql_check
 from .connectors import mysql as my
 from .connectors import postgres as pg
 from .connectors.registry import get_connection
+from .endpoints import lower_lookup_source
 from .ops import Batch, CsvSource, Op, ResourceLimit, SpecError
 from .ops_multi import _NAME, _key, _limit
 
@@ -141,7 +142,8 @@ class LookupOp(Op):
             return self._cols
         src = self.config.get("source")
         if not isinstance(src, dict):
-            raise self.err("config.source is required: choose a CSV file or a database connection")
+            raise self.err("config.source is required: choose a connection and a file or table")
+        src = lower_lookup_source(src, self.ctx.get("connections"), self.id)   # the standard {connection, path | object} shape
         kind = src.get("type")
         override = self.config.get("override")
         if kind not in SOURCE_TYPES:

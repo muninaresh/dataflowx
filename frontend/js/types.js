@@ -14,7 +14,7 @@
 //   Flatten / Explode  the kept incoming fields keep their type; each included column has the datatype chosen (auto = unknown: the JSON value's own type); an index field is integer
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
-import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName } from "./model.js";
+import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName, concreteType } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
 export function pgToEngineType(dataType) {
@@ -78,7 +78,7 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
   };
   const keep = (from, list) => { for (const n of list) if (from[n]) out[n] = from[n]; };
   if (node) {
-    switch (node.type) {
+    switch (concreteType(model, node) || node.type) {          // a standard Source runs as the operator of its connection's type
       case "csv_source": {
         const schema = c.schema || {};
         for (const n of names || Object.keys(schema)) out[n] = schema[n] || "string";
@@ -232,7 +232,8 @@ export function upstreamPgSources(model, nodeId, seen = new Set()) {
   seen.add(nodeId);
   const found = [];
   const node = getNode(model, nodeId);
-  if (node && (node.type === "pg_source" || node.type === "mysql_source") && !(node.config || {}).query) found.push(node);
+  const ct = node && concreteType(model, node);
+  if (node && (ct === "pg_source" || ct === "mysql_source") && !(node.config || {}).query) found.push(node);
   for (const l of upstreamsOf(model, nodeId)) found.push(...upstreamPgSources(model, l.from, seen));
   return found;
 }

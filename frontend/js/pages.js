@@ -1,10 +1,11 @@
 // Screens: login, Explore (projects), project work areas (mappings, sessions, workflows, connections, run history).
 import { h, mount, toast, fmtTime, fmtDuration } from "./ui.js";
 import { get, post, put, del, api, session, ApiError } from "./api.js";
-import { field, textInput, selectInput } from "./forms.js";
+import { field, textInput, selectInput, checkInput } from "./forms.js";
 import { badge, executionDetail, runResult } from "./results.js";
 import { TEMPLATES } from "./templates.js";
-import { DB_TYPES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage } from "./connections.js";
+import { standardizeSpec } from "./endpoint.js";
+import { CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
 
 const go = (hash) => { window.location.hash = hash; };
 const reload = () => window.dispatchEvent(new Event("hashchange"));
@@ -179,7 +180,13 @@ async function folderArea({ project, sub, kind }) {
       field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "e.g. Load active customers" })),
       field("Start from", selectInput("blank", Object.entries(TEMPLATES).map(([k, t]) => [k, t.label]), (v) => { f.template = v; })),
       h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", "data-action": "create-mapping", on: { click: guarded(async () => {
-        const m = await post(`/projects/${project.id}/mappings`, { name: f.name, folder_id: here, spec: TEMPLATES[f.template].spec });
+        // starter templates are written with the per-technology nodes; the mapping starts with the standard Source / Target / Lookup for this workspace's connections
+        const { current } = await currentWorkspace();
+        let conns = [];
+        try { conns = await get(`/connections?workspace_id=${current.id}`); } catch { conns = []; }   // no permission or no connections: the template just waits for one
+        const { spec, pending } = standardizeSpec(TEMPLATES[f.template].spec, conns);
+        const m = await post(`/projects/${project.id}/mappings`, { name: f.name, folder_id: here, spec });
+        if (pending) toast(`${pending} file ${pending === 1 ? "node needs" : "nodes need"} a file connection: create one on the Connections page (Files, folder empty for the sample data), then select it in the node.`, "ok");
         go(`#/mapping/${m.id}`);
       }) } }, "Create mapping"), cancel))));
   };
@@ -218,65 +225,96 @@ function soonArea() {
 }
 
 // Connections belong to the workspace, so every project of the workspace shares them.
+// One standard flow for every kind: New connection -> choose the connection type (Database or Files) -> the fields of that type.
 async function connectionsBody(workspace) {
   const conns = await get(`/connections?workspace_id=${workspace.id}`);
   const out = h("div", { class: "result" });
   const panel = h("div", {});
   const previewForm = { schema: "", table: "" };   // blank schema: PostgreSQL uses "public", MySQL the connection's own database
-  // One form for creating and editing, for every database type. An existing connection keeps its name and type.
+  const passwordInput = (value, onInput, placeholder) => h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", "data-role": "conn-password", placeholder, on: { input: (e) => onInput(e.target.value) } });
+  // One form for creating and editing. An existing connection keeps its name and type.
   const openForm = (existing = null, draft = null) => {
     const editing = !!existing;
     const f = draft || (editing ? fromRow(existing) : blankConnection("postgres"));
     const result = h("div", { class: "result" });
     const problems = () => connectionProblems(f, { creating: !editing });
     const check = () => { const p = problems(); if (p.length) toast(p[0], "error"); return !p.length; };
-    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, editing ? `Edit ${typeLabel(f.type)} connection ${f.name}` : `New ${typeLabel(f.type)} connection`),
+    const file = isFileType(f.type);
+    const prefix = prefixOf(f.type);
+    const preview = h("small", { class: "help", "data-role": "conn-fullname" });
+    const showFull = () => preview.replaceChildren(f.name && stripTypedPrefix(f.type, f.name) ? `Full name: ${fullName(f.type, f.name)}` : `The ${prefix} prefix is added automatically.`);
+    showFull();
+    const nameInput = h("input", { type: "text", value: f.name, placeholder: NAME_EXAMPLE[f.type], "data-role": "conn-name", on: { input: (e) => {
+      const rest = stripTypedPrefix(f.type, e.target.value);       // typing the prefix again never duplicates it
+      f.name = rest; if (rest !== e.target.value) e.target.value = rest; showFull();
+    } } });
+    const done = () => { f.password = ""; mount(panel); };          // the typed password is dropped as soon as the form closes
+    const dbFields = () => [
+      field("Host", textInput(f.host, (v) => { f.host = v; }, { placeholder: HOST_EXAMPLE[f.type] }), "Host name or IP address."),
+      field("Port", textInput(f.port, (v) => { f.port = v; }, { placeholder: DEFAULT_PORT[f.type] })),
+      field("Database", textInput(f.database, (v) => { f.database = v; })),
+      field("User", textInput(f.user, (v) => { f.user = v; })),
+      field("SSL mode", selectInput(f.sslmode, SSL_MODES[f.type], (v) => { f.sslmode = v; })),
+      field("Password", passwordInput(f.password, (v) => { f.password = v; }, editing && f.has_password ? "•••••••• stored: leave blank to keep it" : "password"),
+        editing && f.has_password ? "The stored password is never shown. Type a new one only to replace it." : "Hidden while you type. Stored encrypted; it is never shown again."),
+      editing && f.has_password ? checkInput(f.clear_password, (v) => { f.clear_password = v; }, "Remove the stored password") : null,
+      field("Password reference (alternative)", textInput(f.secret_ref, (v) => { f.secret_ref = v; }, { placeholder: `env:DFX_SECRET_${f.type === "mysql" ? "DEMO_MYSQL" : "DEMO_PG"}` }),
+        "Optional: the name of a server environment secret (env:DFX_SECRET_NAME) instead of a typed password."),
+    ];
+    const fileFields = () => [
+      field("Folder", textInput(f.directory, (v) => { f.directory = v; }, { placeholder: "customers", "data-role": "conn-directory" }),
+        "Relative to the server's data folder; leave empty for the data folder itself. Files are always chosen inside this folder."),
+      field("Delimiter", textInput(f.delimiter, (v) => { f.delimiter = v; }, { "data-role": "conn-delimiter" }), "Default column separator of the files (a comma for CSV)."),
+    ];
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, editing ? `Edit ${typeLabel(f.type)} connection ${f.name}` : "New connection"),
       h("div", { class: "form" },
-        editing ? field("Type", h("p", { class: "help", "data-role": "conn-type" }, typeLabel(f.type)), "The type of a connection cannot be changed.")
-          : field("Type", selectInput(f.type, DB_TYPES, (v) => openForm(null, switchType(f, v)))),
-        editing ? field("Name", h("p", { class: "help" }, f.name), "The name cannot be changed: mappings refer to it.")
-          : field("Name", textInput(f.name, (v) => { f.name = v; }, { placeholder: NAME_EXAMPLE[f.type] }), "Letters, digits, . _ -  — mappings refer to this name."),
-        field("Host", textInput(f.host, (v) => { f.host = v; }, { placeholder: HOST_EXAMPLE[f.type] }), "Host name or IP address."),
-        field("Port", textInput(f.port, (v) => { f.port = v; }, { placeholder: DEFAULT_PORT[f.type] })),
-        field("Database", textInput(f.database, (v) => { f.database = v; })),
-        field("User", textInput(f.user, (v) => { f.user = v; })),
-        field("SSL mode", selectInput(f.sslmode, SSL_MODES[f.type], (v) => { f.sslmode = v; })),
-        field("Password reference", textInput(f.secret_ref, (v) => { f.secret_ref = v; }, { placeholder: `env:DFX_SECRET_${f.type === "mysql" ? "DEMO_MYSQL" : "DEMO_PG"}` }), "Must start with env:DFX_SECRET_ . The password itself is never stored here."),
+        editing ? field("Connection type", h("p", { class: "help", "data-role": "conn-type" }, `${categoryLabel(f.category)} · ${typeLabel(f.type)}`), "The type of a connection cannot be changed.")
+          : field("Connection type", selectInput(f.category, CATEGORIES.map((c) => [c.value, c.label]), (v) => openForm(null, switchType(f, typesOf(v)[0][0]))), "Choose what kind of connection this is; the fields below follow."),
+        !editing && typesOf(f.category).length > 1
+          ? field("Type of database", selectInput(f.type, typesOf(f.category), (v) => openForm(null, switchType(f, v)))) : null,
+        editing ? field("Name", h("p", { class: "help", "data-role": "conn-name-fixed" }, f.name), "The name cannot be changed: mappings refer to it.")
+          : field("Name", h("span", { class: "prefixed" }, h("span", { class: "prefix", "data-role": "conn-prefix" }, prefix), nameInput), preview),
+        ...(file ? fileFields() : dbFields()),
         h("div", { class: "row" },
           h("button", { class: "btn", type: "button", "data-action": "test-new-connection", on: { click: guarded(async () => {
             if (!check()) return;
-            const r = await post("/connections/test", connectionBody(f, { creating: false }));
+            const r = await post("/connections/test", { ...connectionBody(f, { creating: false }), ...(editing ? { connection_id: existing.id } : {}) });
             mount(result, h("p", { class: r.ok ? "good" : "bad", "data-role": "form-test-result" }, testMessage(r)));
           }) } }, "Test connection"),
           h("button", { class: "btn primary", type: "button", "data-action": "create-connection", on: { click: guarded(async () => {
             if (!check()) return;
             if (editing) { await put(`/connections/${existing.id}`, connectionBody(f, { creating: false })); toast("Connection saved", "ok"); }
             else { await post("/connections", connectionBody(f, { workspaceId: workspace.id })); toast("Connection created", "ok"); }
-            reload();
+            done(); reload();
           }) } }, editing ? "Save changes" : "Create connection"),
-          h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")),
+          h("button", { class: "btn", type: "button", "data-action": "cancel-connection", on: { click: done } }, "Cancel")),
         result)));
   };
   const body = [
-    h("p", { class: "help" }, `Connections belong to the workspace “${workspace.name}” and are shared by all its projects. A connection stores where the data lives plus a reference to its password (for example env:DFX_SECRET_DEMO_PG); the password itself is never stored here. Supported: PostgreSQL and MySQL.`),
+    h("p", { class: "help" }, `Connections belong to the workspace “${workspace.name}” and are shared by all its projects. Database connections (db_…) store where the data lives and its login; file connections (ff_…) point at a folder of flat files. Passwords are hidden while typed, stored encrypted and never shown again.`),
     panel,
-    conns.length ? table(["Name", "Type", "Server", "Database", "User", "Password reference", ""], conns.map((c) => [c.name, c.type, `${c.config.host}:${c.config.port}`, c.config.database, c.config.user, c.secret_ref || "—",
+    conns.length ? table(["Name", "Category", "Type", "Server / folder", "Database", "User", "Password", ""], conns.map((c) => [c.name, categoryLabel(c.category || (isFileType(c.type) ? "file" : "database")), typeLabel(c.type), whereOf(c), c.config.database || "—", c.config.user || "—", passwordLabel(c),
       [h("button", { class: "btn small", type: "button", "data-action": "test", "data-conn": c.name, on: { click: guarded(async () => {
         const r = await post(`/connections/${c.id}/test`);
         mount(out, h("p", { class: r.ok ? "good" : "bad" }, testMessage(r, c.name)));
       }) } }, "Test"),
       h("button", { class: "btn small", type: "button", "data-action": "edit", "data-conn": c.name, on: { click: () => openForm(c) } }, "Edit"),
-      h("button", { class: "btn small", type: "button", "data-action": "preview", "data-conn": c.name, on: { click: guarded(async () => {
-        const schema = previewForm.schema || (c.type === "mysql" ? c.config.database : "public");
-        const r = await get(`/connections/${c.id}/preview?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(previewForm.table)}&limit=20`);
-        mount(out, h("p", {}, `${c.name}: ${schema}.${previewForm.table} (first ${r.rows.length} rows)`), table(r.columns, r.rows.map((row) => row.map((v) => (v === null ? "∅" : String(v))))));
-      }) } }, "Preview table"),
+      isFileType(c.type)
+        ? h("button", { class: "btn small", type: "button", "data-action": "browse", "data-conn": c.name, on: { click: guarded(async () => {
+          const r = await get(`/connections/${c.id}/files`);
+          mount(out, h("p", {}, `${c.name}: ${r.entries.length} item(s) in ${whereOf(c)}`), table(["Name", "Kind", "Size"], r.entries.map((e) => [e.name, e.kind, e.size === undefined ? "" : String(e.size)])));
+        }) } }, "Browse files")
+        : h("button", { class: "btn small", type: "button", "data-action": "preview", "data-conn": c.name, on: { click: guarded(async () => {
+          const schema = previewForm.schema || (c.type === "mysql" ? c.config.database : "public");
+          const r = await get(`/connections/${c.id}/preview?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(previewForm.table)}&limit=20`);
+          mount(out, h("p", {}, `${c.name}: ${schema}.${previewForm.table} (first ${r.rows.length} rows)`), table(r.columns, r.rows.map((row) => row.map((v) => (v === null ? "∅" : String(v))))));
+        }) } }, "Preview table"),
       h("button", { class: "btn small danger", type: "button", on: { click: guarded(async () => { if (window.confirm(`Delete connection ${c.name}?`)) { await del(`/connections/${c.id}`); reload(); } }) } }, "Delete")]]))
-      : h("p", { class: "help" }, "No connections yet. Use New to create one."),
-    conns.length ? h("div", { class: "form inline" }, h("span", {}, "Preview uses: "), textInput(previewForm.schema, (v) => { previewForm.schema = v; }, { placeholder: "schema / database" }), textInput(previewForm.table, (v) => { previewForm.table = v; }, { placeholder: "table" })) : null,
+      : h("p", { class: "help" }, "No connections yet. Use New → New connection to create one."),
+    conns.some((c) => !isFileType(c.type)) ? h("div", { class: "form inline" }, h("span", {}, "Preview uses: "), textInput(previewForm.schema, (v) => { previewForm.schema = v; }, { placeholder: "schema / database" }), textInput(previewForm.table, (v) => { previewForm.table = v; }, { placeholder: "table" })) : null,
     out,
   ];
-  return { body, actions: [newMenu([{ key: "connection", label: "New connection", onClick: openForm }])] };
+  return { body, actions: [newMenu([{ key: "connection", label: "New connection", onClick: () => openForm() }])] };
 }
 
 async function connectionsArea({ workspace }) {

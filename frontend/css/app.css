@@ -264,3 +264,16 @@ textarea.joincond { font-family: ui-monospace, Menlo, Consolas, monospace; font-
 .fparam { display: flex; flex-direction: column; gap: 3px; min-width: 130px; } .fparam.grow { flex: 1; min-width: 160px; } .fparam .num { max-width: 110px; }
 .overriderow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .overridepreview { font: 12px ui-monospace, Menlo, Consolas, monospace; background: #f4f6fa; padding: 3px 8px; border-radius: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node .plabel.outlabel { text-anchor: end; }
+
+/* ---- standard connections, Source / Target selection ---- */
+.prefixed { display: flex; align-items: stretch; gap: 0; } .prefixed .prefix { display: inline-flex; align-items: center; padding: 0 8px; background: var(--panel); border: 1px solid var(--line); border-right: 0; border-radius: 6px 0 0 6px; font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--muted, #667); user-select: none; } .prefixed input { border-radius: 0 6px 6px 0; flex: 1; }
+.endpoint { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 4px 0 12px; background: var(--panel); }
+.endpoint h4 { margin: 0 0 8px; font-size: 13px; }
+.endpoint dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 8px; } .endpoint dt { color: var(--muted, #667); } .endpoint dd { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.endpoint .empty { color: var(--muted, #667); font-style: italic; }
+.picker { display: flex; flex-direction: column; gap: 8px; min-height: 320px; } .picker .crumbs { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.picker .plist { border: 1px solid var(--line); border-radius: 6px; max-height: 300px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.picker .plist li button { display: flex; width: 100%; text-align: left; gap: 8px; padding: 6px 10px; border: 0; background: transparent; cursor: pointer; font: inherit; } .picker .plist li button:hover, .picker .plist li button.on { background: var(--hover, #e8eef7); }
+.picker .plist .meta { margin-left: auto; color: var(--muted, #667); font-size: 12px; }
+.picker .pcols { display: flex; flex-wrap: wrap; gap: 4px; }
+.picker .tabs { display: flex; gap: 4px; } .picker .tabs button.active { font-weight: 600; border-bottom: 2px solid currentColor; }
