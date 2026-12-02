@@ -3,11 +3,13 @@
 // onFields(fn) -> run fn whenever the field lists are refreshed, functions {functions, operators},
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
 import { h, toast } from "./ui.js";
-import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, flattenColumnName, routerPorts, renameGroupPort, removeGroupPort, ID_RE } from "./model.js";
+import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, isGenericEndpoint, isLegacyEndpoint, effectiveNode, flattenColumnName, routerPorts, renameGroupPort, removeGroupPort, ID_RE } from "./model.js";
 import { openConditionEditor, interpretDraft } from "./condition_editor.js";
 import { openSqlEditor } from "./sql_editor.js";
-import { DB_TYPES, typeLabel as connTypeLabel } from "./connections.js";
+import { DB_TYPES, typeLabel as connTypeLabel, isFileType as isFileConnType } from "./connections.js";
 import { validationBody } from "./validation_form.js";
+import { endpointSection } from "./endpoint_ui.js";
+import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
 import { sameFamily, joinerRightNames } from "./types.js";
 import { kindOf, KIND_HELP, SHORT_NOTE, badge, portDatatype, isCalculated, checksFor, functionBrowser, operatorsBlock, expressionEditor, newEditorState, hasDraft } from "./expr_editor.js";
@@ -497,7 +499,7 @@ const LOOKUP_OPERATORS = [["=", "="], ["<>", "<>"], ["<", "<"], ["<=", "<="], ["
 
 function lookupForm(ctx, node) {
   const c = node.config, t = ctx.touch;
-  if (!c.source || typeof c.source !== "object") c.source = { type: "csv", path: "" };
+  if (!c.source || typeof c.source !== "object") c.source = { connection: "" };
   const src = c.source;
   if (!Array.isArray(c.conditions)) c.conditions = [];
   if (!Array.isArray(c.advanced_conditions)) c.advanced_conditions = [];
@@ -520,42 +522,61 @@ function lookupForm(ctx, node) {
   const inPick = (value, set) => fieldPicker(ctx, "in", value, set, "incoming field");
 
   // --- source
-  // The source is chosen by the kind of connection: a file, or any database type that has a connector. The connection list below
-  // then offers only the connections of that type, so a new connector shows up here without changes to this form.
-  const isDb = !!src.type && src.type !== "csv";
-  const kinds = [["csv", "CSV file"], ...DB_TYPES.map(([v, label]) => [v, `${label} table or SQL override`])];
-  if (isDb && !kinds.some(([v]) => v === src.type)) kinds.push([src.type, `${connTypeLabel(src.type)} table or SQL override`]);
-  const sourceBlock = [
-    field("Lookup source", selectInput(src.type || "csv", kinds, (v) => {
-      if (v === src.type) return;
-      c.source = v === "csv" ? { type: "csv", path: "", schema: {} } : { type: v, connection: "", object: "" };
-      delete c.override; t(); ctx.refreshPanel();
-    }), "Read once into memory when the run starts; every incoming row is looked up in it."),
-  ];
-  if (!isDb) {
+  // The standard way: choose a connection, then the file or table in the selection window (same as a Source). Its settings follow the connection's type:
+  // column types for a file, the Lookup override for a database. A source saved with an explicit type (CSV / PostgreSQL / MySQL) keeps working and can be converted.
+  const conns = ctx.connectionList ? ctx.connectionList() : [];
+  const legacySource = !!src.type;
+  const srcConn = conns.find((x) => x.name === src.connection) || null;
+  const isDb = legacySource ? src.type !== "csv" : !!srcConn && !isFileConnType(srcConn.type);
+  const isFile = legacySource ? src.type === "csv" : !!srcConn && isFileConnType(srcConn.type);
+  const columnTypes = () => {
     if (!src.schema) src.schema = {};
-    sourceBlock.push(
-      field("File path", textInput(src.path, (v) => { src.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
-      field("Column types", rowsEditor({
-        rows: Object.entries(src.schema).map(([column, type]) => ({ column, type })),
-        columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
-        onChange: (rows) => { src.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
-        addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
-      }), "Give key columns the same type as the incoming field: text never equals a number."));
+    return field("Column types", rowsEditor({
+      rows: Object.entries(src.schema).map(([column, type]) => ({ column, type })),
+      columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
+      onChange: (rows) => { src.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
+      addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
+    }), "Give key columns the same type as the incoming field: text never equals a number.");
+  };
+  const overrideBox = () => h("div", { class: "field overridebox", "data-role": "override-box" },
+    h("span", { class: "flabel" }, "Lookup override"),
+    h("div", { class: "overriderow" },
+      h("button", { class: "btn", type: "button", "data-action": "lookup-override", on: { click: openOverride } }, c.override ? "Edit Lookup Override…" : "Lookup Override…"),
+      c.override ? h("button", { class: "btn small", type: "button", "data-action": "clear-override", on: { click: () => { delete c.override; t(); ctx.refreshPanel(); } } }, "Clear") : null,
+      c.override ? h("code", { class: "overridepreview", "data-role": "override-preview", title: c.override }, c.override.replace(/\s+/g, " ").slice(0, 120)) : h("small", { class: "help" }, "none: the table above is read")),
+    h("small", { class: "help" }, "Your own SELECT replaces the table. It opens in its own window and is validated before it is saved."));
+  let sourceBlock;
+  if (!legacySource) {
+    sourceBlock = [
+      h("p", { class: "help" }, "Read once into memory when the run starts; every incoming row is looked up in it."),
+      ...endpointSection({ type: "lookup_source", id: node.id, config: src },
+        // an override is SQL: it goes when the lookup moves to a file connection
+        { ...ctx, touch: () => { const cn = conns.find((x) => x.name === src.connection); if (cn && isFileConnType(cn.type)) delete c.override; t(); } }, { hasOverride: !!c.override }),
+      isFile ? columnTypes() : null,
+      isDb ? overrideBox() : null,
+    ].filter(Boolean);
   } else {
+    const files = conns.filter((x) => isFileConnType(x.type));
+    let chosen = files.length ? files[0].name : "";
     const names = ctx.connectionsByType ? ctx.connectionsByType(src.type) : (ctx.connections || []);
-    sourceBlock.push(
-      h("datalist", { id: "dl-lkp-conns" }, names.map((n) => h("option", { value: n }))),
-      field(`${connTypeLabel(src.type)} connection`, textInput(src.connection, (v) => { src.connection = v; t(); }, { list: "dl-lkp-conns", placeholder: "connection name", "data-role": "lookup-connection" }),
-        names.length ? `Only ${connTypeLabel(src.type)} connections are offered. Created on the Connections page.` : `There is no ${connTypeLabel(src.type)} connection yet: create one on the Connections page.`),
-      field("Table", textInput(src.object, (v) => { src.object = v; t(); }, { placeholder: src.type === "mysql" ? "database.table" : "schema.table" }), c.override ? "Not used while a Lookup override is set." : "Reads every column. Use the Lookup override for your own SELECT."),
-      h("div", { class: "field overridebox", "data-role": "override-box" },
-        h("span", { class: "flabel" }, "Lookup override"),
-        h("div", { class: "overriderow" },
-          h("button", { class: "btn", type: "button", "data-action": "lookup-override", on: { click: openOverride } }, c.override ? "Edit Lookup Override…" : "Lookup Override…"),
-          c.override ? h("button", { class: "btn small", type: "button", "data-action": "clear-override", on: { click: () => { delete c.override; t(); ctx.refreshPanel(); } } }, "Clear") : null,
-          c.override ? h("code", { class: "overridepreview", "data-role": "override-preview", title: c.override }, c.override.replace(/\s+/g, " ").slice(0, 120)) : h("small", { class: "help" }, "none: the table above is read")),
-        h("small", { class: "help" }, "Your own SELECT replaces the table. It opens in its own window and is validated before it is saved.")));
+    sourceBlock = [
+      h("div", { class: "notice", "data-role": "legacy-endpoint" },
+        h("p", {}, `This lookup source uses the older ${src.type === "csv" ? "CSV file" : connTypeLabel(src.type)} setting. It still runs; the standard way is a connection plus the file or table chosen in a window.`),
+        src.type === "csv" ? (files.length ? selectInput(chosen, files.map((x) => [x.name, x.name]), (v) => { chosen = v; }) : h("small", { class: "help" }, "Create a file connection (ff_…) on the Connections page to convert this source.")) : null,
+        src.type !== "csv" || files.length ? h("button", { class: "btn small", type: "button", "data-action": "convert-lookup-source", on: { click: () => {
+          const r = convertLookupSource(src, conns, chosen);
+          if (!r.ok) { toast(r.reason, "error"); return; }
+          c.source = r.source; t(); ctx.refreshPanel();
+        } } }, "Convert to the standard source") : null),
+      ...(src.type === "csv" ? [
+        field("File path", textInput(src.path, (v) => { src.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."), columnTypes(),
+      ] : [
+        h("datalist", { id: "dl-lkp-conns" }, names.map((n) => h("option", { value: n }))),
+        field(`${connTypeLabel(src.type)} connection`, textInput(src.connection, (v) => { src.connection = v; t(); }, { list: "dl-lkp-conns", placeholder: "connection name", "data-role": "lookup-connection" })),
+        field("Table", textInput(src.object, (v) => { src.object = v; t(); }, { placeholder: src.type === "mysql" ? "database.table" : "schema.table" }), c.override ? "Not used while a Lookup override is set." : "Reads every column."),
+        overrideBox(),
+      ]),
+    ];
   }
 
   function openOverride() {
@@ -987,7 +1008,36 @@ function flattenForm(node, ctx) {
   ];
 }
 
-export function nodeForm(node, ctx) {
+/**
+ * The standard Source / Target: the connection and the selected file / table / query come from the shared endpoint section; the settings that
+ * belong to the connection's type (CSV delimiter and column types, load strategy, key columns, target operations, field mapping) are the existing
+ * forms of the operator that will run it, shown without their own connection / path / table fields.
+ */
+function endpointForm(node, ctx) {
+  const section = endpointSection(node, ctx);
+  const eff = effectiveNode(ctx.model, node);
+  const rest = eff !== node ? nodeForm(eff, ctx, { generic: true }).childNodes : [];
+  return h("div", { class: "form" }, ...section, ...rest);
+}
+
+/** Legacy Source / Target nodes keep working; this offers to turn one into the standard node. */
+function legacyNotice(node, ctx) {
+  const isCsv = node.type === "csv_source" || node.type === "csv_target";
+  const files = (ctx.connectionList ? ctx.connectionList() : []).filter((x) => x.type === "file");
+  let chosen = files.length ? files[0].name : "";
+  return h("div", { class: "notice", "data-role": "legacy-endpoint" },
+    h("p", {}, `This is a legacy ${node.type.endsWith("_source") ? "source" : "target"} node. It still runs, but new mappings use the standard ${node.type.endsWith("_source") ? "Source" : "Target"}, which works through a connection.`),
+    isCsv ? (files.length ? selectInput(chosen, files.map((x) => [x.name, x.name]), (v) => { chosen = v; }) : h("small", { class: "help" }, "Create a file connection (ff_…) on the Connections page to convert this node.")) : null,
+    !isCsv || files.length ? h("button", { class: "btn small", type: "button", "data-action": "convert-endpoint", on: { click: () => {
+      const r = convertLegacy(node, ctx.connectionList ? ctx.connectionList() : [], chosen);
+      if (!r.ok) { toast(r.reason, "error"); return; }
+      node.type = r.type; node.config = r.config; ctx.touch(); ctx.refreshPanel();
+    } } }, "Convert to standard " + (node.type.endsWith("_source") ? "Source" : "Target")) : null);
+}
+
+export function nodeForm(node, ctx, opts = {}) {
+  if (isGenericEndpoint(node.type)) return endpointForm(node, ctx);
+  const generic = !!opts.generic;                  // true: shown inside a standard Source / Target, whose connection and object are chosen above
   const c = node.config;
   const t = ctx.touch;
   // Only connections of the right kind are offered: a MySQL node lists MySQL connections, a PostgreSQL node PostgreSQL ones.
@@ -1006,7 +1056,7 @@ export function nodeForm(node, ctx) {
     case "csv_source": {
       if (!c.schema) c.schema = {};
       body = [
-        field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
+        generic ? null : field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
         field("Delimiter", textInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); })),
         field("Column types (optional)", rowsEditor({
           rows: Object.entries(c.schema).map(([column, type]) => ({ column, type })),
@@ -1014,10 +1064,11 @@ export function nodeForm(node, ctx) {
           onChange: (rows) => { c.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
           addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
         }), "Unlisted columns are read as text."),
-      ];
+      ].filter(Boolean);
       break;
     }
     case "pg_source": case "mysql_source": {
+      if (generic) { body = []; break; }                // the standard Source chose connection, table or query in its selection window
       const ns = node.type === "mysql_source" ? "database" : "schema";   // in MySQL a schema is a database
       const mode = c.query !== undefined && !c.object ? "query" : "table";
       body = [
@@ -1336,19 +1387,20 @@ export function nodeForm(node, ctx) {
       break;
     case "csv_target":
       body = [
-        field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "out/result.csv" })),
+        generic ? null : field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "out/result.csv" })),
         field("Load strategy", strategy(["truncate_load", "append"])), confirm(),
         ...operationSection(node, ctx, { h, field, selectInput, checkInput, textInput, textArea, trackFocus, chipButton }),
         field("Field mapping", mappingGrid(ctx, node), "Target columns on the left, the incoming field that feeds each on the right."),
-      ];
+      ].filter(Boolean);
       break;
     case "pg_target": case "mysql_target": {
       const ns = node.type === "mysql_target" ? "database" : "schema";
       const keyChoices = () => (ctx.targetColumns() || c.fields.map((r) => r.target).filter(Boolean));
       body = [
-        connection(),
-        field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: `${ns}.table` }),
-          node.type === "mysql_target" ? "The table must already exist and use InnoDB. Upsert keys must match its PRIMARY or a UNIQUE index." : "The table must already exist."),
+        generic ? null : connection(),
+        generic ? (node.type === "mysql_target" ? h("p", { class: "help" }, "The table must already exist and use InnoDB. Upsert keys must match its PRIMARY or a UNIQUE index.") : null)
+          : field("Table", textInput(c.object, (v) => { c.object = v; t(); }, { placeholder: `${ns}.table` }),
+            node.type === "mysql_target" ? "The table must already exist and use InnoDB. Upsert keys must match its PRIMARY or a UNIQUE index." : "The table must already exist."),
         ...operationSection(node, ctx, { h, field, selectInput, checkInput, textInput, textArea, trackFocus, chipButton }),
         ...(!operationActive(c) ? [field("Load strategy", strategy(["upsert", "append", "truncate_load"])), confirm()]
           : modeOf(c) === "insert" ? [field("Load strategy", strategy(["append", "truncate_load"])), confirm()] : []),
@@ -1360,13 +1412,13 @@ export function nodeForm(node, ctx) {
           }), "Rows with the same key are updated; others are inserted.")
           : null,
         field("Field mapping", mappingGrid(ctx, node), "Target table columns on the left, the incoming field that feeds each on the right."),
-      ];
+      ].filter(Boolean);
       break;
     }
     default:
       body = [h("p", { class: "help" }, "This node type is not known to the designer. Its settings are kept as they are; you can edit the raw JSON."), jsonEditor(node, t)];
   }
-  return h("div", { class: "form" }, ...lists, ...body);
+  return h("div", { class: "form" }, ...lists, ...(isLegacyEndpoint(node.type) && !generic ? [legacyNotice(node, ctx)] : []), ...body);
 }
 
 export function mappingForm(model, touch) {

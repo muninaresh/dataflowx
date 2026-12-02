@@ -84,7 +84,7 @@ test("MySQL table source uses loaded column types; a SQL override is unknown; so
 });
 
 test("connection form: defaults per type and switching type", () => {
-  assert.deepEqual(C.blankConnection("mysql"), { type: "mysql", name: "", host: "", port: "3306", database: "", user: "", sslmode: "disable", secret_ref: "" });
+  assert.deepEqual(C.blankConnection("mysql"), { type: "mysql", category: "database", name: "", host: "", port: "3306", database: "", user: "", sslmode: "disable", secret_ref: "", password: "", clear_password: false, has_password: false });
   assert.equal(C.blankConnection("postgres").port, "5432");
   const f = { ...C.blankConnection("postgres"), host: "h" };
   const m = C.switchType(f, "mysql");
@@ -99,7 +99,7 @@ test("connection form: validation messages", () => {
   const ok = { ...C.blankConnection("mysql"), name: "demo_mysql", host: "mysql", database: "d", user: "u" };
   assert.deepEqual(C.connectionProblems(ok), []);
   const has = (f, re, opts) => C.connectionProblems(f, opts).some((m) => re.test(m));
-  for (const [field, re] of [["name", /Name/], ["host", /Host is required/], ["database", /Database name is required/], ["user", /User is required/]]) {
+  for (const [field, re] of [["name", /Enter a name/], ["host", /Host is required/], ["database", /Database name is required/], ["user", /User is required/]]) {
     assert.ok(has({ ...ok, [field]: "  " }, re), field);
   }
   assert.ok(has({ ...ok, host: "bad host" }, /Host may only/));
@@ -115,14 +115,14 @@ test("connection form: validation messages", () => {
 
 test("connection form: request bodies", () => {
   const f = { type: "mysql", name: " demo ", host: " mysql ", port: "3306", database: "d", user: "u", sslmode: "disable", secret_ref: "" };
-  assert.deepEqual(C.connectionBody(f, { workspaceId: "w1" }), { type: "mysql", host: "mysql", database: "d", user: "u", sslmode: "disable", secret_ref: null, port: 3306, workspace_id: "w1", name: "demo" });
+  assert.deepEqual(C.connectionBody(f, { workspaceId: "w1" }), { type: "mysql", host: "mysql", database: "d", user: "u", sslmode: "disable", secret_ref: null, port: 3306, workspace_id: "w1", name: "db_demo" });
   assert.deepEqual(C.connectionBody({ ...f, port: "" }, { creating: false }), { type: "mysql", host: "mysql", database: "d", user: "u", sslmode: "disable", secret_ref: null });
   assert.ok(!JSON.stringify(C.connectionBody({ ...f, secret_ref: "env:DFX_SECRET_X" }, { workspaceId: "w" })).includes("password"));
 });
 
 test("connection form: rows and test messages", () => {
   const row = { type: "mysql", name: "m", config: { host: "h", port: 3307, database: "d", user: "u", sslmode: "require" }, secret_ref: "env:DFX_SECRET_M" };
-  assert.deepEqual(C.fromRow(row), { type: "mysql", name: "m", host: "h", port: "3307", database: "d", user: "u", sslmode: "require", secret_ref: "env:DFX_SECRET_M" });
+  assert.deepEqual(C.fromRow(row), { type: "mysql", category: "database", name: "m", host: "h", port: "3307", database: "d", user: "u", sslmode: "require", secret_ref: "env:DFX_SECRET_M", password: "", clear_password: false, has_password: false });
   assert.equal(C.fromRow({ ...row, config: { host: "h", database: "d", user: "u" }, secret_ref: null }).port, "3306");
   assert.equal(C.testMessage({ ok: true, database: "d", current_user: "u@%", server_version: "8.4.0" }, "m"), "✓ m: connected to d as u@% (server 8.4.0)");
   assert.equal(C.testMessage({ ok: false, error: "access denied" }), "✗ access denied");

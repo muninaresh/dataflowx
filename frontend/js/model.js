@@ -1,6 +1,8 @@
 // Mapping model: the pure logic behind the canvas (no DOM). The spec JSON is the single source of
 // truth that the Python engine runs; the canvas only edits it. Layout is stored separately from logic.
 
+import { isGeneric, concreteTypeFor, endpointSummary } from "./endpoint.js";
+
 export const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const COLUMN_TYPES = ["string", "integer", "decimal", "float", "boolean", "date", "timestamp"];
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -70,11 +72,17 @@ export function cleanRule(rule) {
 
 const P1 = [{ name: "in", max: 1 }];
 export const NODE_TYPES = {
-  csv_source: { label: "CSV file", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
+  // Standard transformations: choose a connection, then the file / table / query. The connection's type decides what runs (engine/endpoints.py).
+  source: { label: "Source", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
+    defaults: () => ({ connection: "" }) },
+  target: { label: "Target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
+    defaults: () => ({ connection: "", fields: [] }) },
+  // Legacy per-technology nodes: still opened, edited and run so existing mappings keep working, but no longer offered in the palette.
+  csv_source: { label: "CSV file (legacy)", legacy: true, group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ path: "", delimiter: ",", schema: {} }) },
-  pg_source: { label: "PostgreSQL table or query", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
+  pg_source: { label: "PostgreSQL table or query (legacy)", legacy: true, group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ connection: "", object: "" }) },
-  mysql_source: { label: "MySQL table or query", group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
+  mysql_source: { label: "MySQL table or query (legacy)", legacy: true, group: "Sources", inPorts: [], outputs: 1, color: "#2b7a78", prefix: "src",
     defaults: () => ({ connection: "", object: "" }) },
   filter: { label: "Filter", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flt",
     defaults: () => ({ condition: "" }) },
@@ -108,17 +116,17 @@ export const NODE_TYPES = {
   flatten: { label: "Flatten / Explode", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flat",
     defaults: () => ({ source: "", root: "", delimiter: "_", columns: [], explode: [], null_elements: "keep", on_error: "reject" }) },
   lookup: { label: "Lookup", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "lkp",
-    defaults: () => ({ source: { type: "csv", path: "", schema: {} }, conditions: [{ input: "", operator: "=", lookup: "" }], advanced_conditions: [], return_fields: [], multiple_match: "first", no_match: "null" }) },
+    defaults: () => ({ source: { connection: "" }, conditions: [{ input: "", operator: "=", lookup: "" }], advanced_conditions: [], return_fields: [], multiple_match: "first", no_match: "null" }) },
   router: { label: "Router", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "rtr",
     outPorts: (config) => routerPorts(config), defaults: () => ({ mode: "all_matches", groups: [] }) },
   window: { label: "Window", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "win",
     defaults: () => ({ partition_by: [], order_by: [], functions: [{ name: "", function: "row_number" }] }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
-  csv_target: { label: "CSV file target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
+  csv_target: { label: "CSV file target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
-  pg_target: { label: "PostgreSQL target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
+  pg_target: { label: "PostgreSQL target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
-  mysql_target: { label: "MySQL target", group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
+  mysql_target: { label: "MySQL target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
 };
 const UNKNOWN = { label: "Unknown node", group: "Other", inPorts: P1, outputs: 1, color: "#777", prefix: "node", defaults: () => ({}) };
@@ -128,6 +136,21 @@ export const typeInfo = (type) => NODE_TYPES[type] || UNKNOWN;
 export const connectionTypeOf = (nodeType) => ({ pg_source: "postgres", pg_target: "postgres", mysql_source: "mysql", mysql_target: "mysql" })[nodeType] || null;
 export const isDbSource = (nodeType) => nodeType === "pg_source" || nodeType === "mysql_source";
 export const isDbTarget = (nodeType) => nodeType === "pg_target" || nodeType === "mysql_target";
+export const isGenericEndpoint = isGeneric;
+export const isLegacyEndpoint = (nodeType) => !!(NODE_TYPES[nodeType] && NODE_TYPES[nodeType].legacy);
+
+/**
+ * The node type that actually runs a node. A standard Source / Target runs as the operator of its connection's type
+ * (the designer keeps `model.connTypes = {connection name: type}`); every other node is its own type. null: the connection is not chosen / unknown yet.
+ */
+export function concreteType(model, node) {
+  if (!node) return null;
+  if (!isGeneric(node.type)) return node.type;
+  const connType = ((model && model.connTypes) || {})[(node.config || {}).connection];
+  return concreteTypeFor(node.type, connType);
+}
+/** A copy of the node that carries its concrete type and shares its config, so the existing type-specific code can serve it unchanged. */
+export const effectiveNode = (model, node) => { const t = concreteType(model, node); return t && t !== node.type ? { ...node, type: t } : node; };
 
 const endpointNode = (s) => String(s).split(".")[0];
 const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
@@ -229,8 +252,8 @@ function cleanRouter(c) {
 
 function cleanLookup(c) {
   const src = dropEmpty(c.source || {});
-  if (!src.type || src.type === "csv") delete c.override;                       // an override is SQL: only a database source has one
-  if (src.type === "csv" && src.schema) src.schema = Object.fromEntries(Object.entries(src.schema).filter(([k]) => k));
+  if (src.type === "csv" || (!src.type && src.path)) delete c.override;         // an override is SQL: only a database source has one
+  if ((src.type === "csv" || src.path) && src.schema) src.schema = Object.fromEntries(Object.entries(src.schema).filter(([k]) => k));
   c.source = dropEmpty(src);
   c.conditions = (c.conditions || []).filter((x) => x && (x.input || x.lookup)).map((x) => ({ input: x.input || "", operator: x.operator || "=", lookup: x.lookup || "" }));
   c.advanced_conditions = (c.advanced_conditions || []).filter(hasText).map((x) => ({ expr: x.expr }));
@@ -534,6 +557,7 @@ export function summary(node) {
   const c = node.config || {};
   const cut = (s, n = 26) => (String(s).length > n ? String(s).slice(0, n - 1) + "…" : String(s));
   switch (node.type) {
+    case "source": case "target": return endpointSummary(node);
     case "csv_source": return c.path ? cut(c.path) : "choose a file";
     case "pg_source": case "mysql_source": return c.object ? cut(c.object) : c.query ? "SQL query" : "choose a table";
     case "filter": return c.condition ? cut(c.condition) : "add a condition";
@@ -596,7 +620,7 @@ export function summary(node) {
     case "window": { const n = (c.functions || []).filter((f) => f && f.name).length; const p = (c.partition_by || []).filter(Boolean); return n ? `${n} function${n === 1 ? "" : "s"}${p.length ? ` by ${cut(p.join(", "), 14)}` : ""}` : "add functions"; }
     case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }
     case "lookup": {
-      const s = c.source || {}, where = s.type && s.type !== "csv" ? (c.override ? "SQL override" : s.object) : s.path;
+      const s = c.source || {}, isDbSrc = s.type ? s.type !== "csv" : !s.path, where = isDbSrc ? (c.override ? "SQL override" : s.object) : s.path;
       const k = (c.conditions || []).filter((x) => x && x.input && x.lookup).map((x) => `${x.input}${x.operator && x.operator !== "=" ? x.operator : "="}${x.lookup}`).join(", ");
       return where ? cut(k || (c.advanced_conditions || []).length ? `${where} · ${k || "advanced"}` : where) : "choose a lookup source";
     }

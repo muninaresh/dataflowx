@@ -2,6 +2,52 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## Version M22: Standard Source, Target and Connections (built on the M21 code)
+
+Sources, targets and connections now follow the usual ETL-tool workflow. Nothing from M2-M21 was removed.
+
+**Palette.** *Sources* holds one entry, **Source**; *Targets* holds one entry, **Target**. The old CSV / PostgreSQL / MySQL source and target entries
+are no longer offered, but those node types still exist: mappings saved earlier open, edit and run exactly as before. Selecting a legacy node shows
+**Convert to standard Source / Target** (a database node keeps its connection; a CSV node asks for a file connection whose folder contains the file).
+
+**Source / Target properties.** Choose a **connection** (the list shows each connection's type). Choosing one opens a separate **selection window**:
+- *File connection*: browse the connection's folder (sub-folders included), see the file's columns, select it. A **Target** may also type a new file name.
+- *Database connection*: pick a schema and a table or view (with the columns shown), or, for a **Source**, the **SQL query** tab: write a SELECT and **Validate** it
+  (the engine checks it; it cannot be used until it validates). A Target is always a table; a query cannot be a target.
+The properties show the selected connection, its type and the file / table / query. Changing the connection clears the old object (it belonged to the old connection);
+the settings of the connection's type (CSV delimiter and column types, load strategy, key columns, data-driven operations, field mapping) appear below.
+The same code serves Source and Target (`frontend/js/endpoint.js`, `endpoint_ui.js`).
+
+**How it runs.** A saved mapping holds `{"type": "source", "config": {"connection": "ff_Customer_Data", "path": "customers.csv"}}` (database: `object` or `query`).
+Before a mapping is validated or run, `engine/endpoints.py` turns each such node into the operator that fits its connection's type (`csv_source`, `pg_source`,
+`mysql_target`, ...). Every operator, rule and statistic is unchanged. Run statistics name the operator that ran. A new connection type needs an entry in
+`engine/connection_types.py` (and `frontend/js/connections.js`, `endpoint.js`) plus its operators.
+
+**Connections page.** **New -> New connection**: first the **connection type** (*Database* or *Files*), then the fields of that type
+(database: type PostgreSQL / MySQL, host, port, database, user, SSL mode, password; files: folder under the server's data folder and the default delimiter).
+Existing connections can be edited (name and type stay fixed), tested and deleted; file connections have **Browse files**.
+
+**Names.** New connections get a prefix automatically: `db_` for databases, `ff_` for files (`db_PostgreSQL_Prod`, `ff_Orders_Input`). The user types only the rest;
+typing the prefix again never duplicates it (`db_db_X`, `DB_X` -> `db_X`), and the server refuses a name without exactly one prefix. Existing connections keep their names
+(`demo_pg` still works); the rule applies to new ones.
+
+**Passwords.** The password field is masked and is write-only:
+- it is encrypted on the server (Fernet) with `DATAFLOWX_SECRET_KEY` (a key that lives only in the server environment; several comma-separated keys allow rotation) and stored in `connections.secret_enc`;
+- no API response, list, audit entry, error message or browser state ever contains it: the API says only `has_password: true`; the edit form shows an empty box ("stored: leave blank to keep it");
+  leaving it blank keeps the stored password, typing replaces it, the **Remove the stored password** box deletes it; **Test connection** while editing uses the stored password on the server;
+- without `DATAFLOWX_SECRET_KEY` a typed password is refused with a clear message; the earlier `env:DFX_SECRET_...` password reference still works (use one or the other).
+Generate a key: `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and put `DATAFLOWX_SECRET_KEY=...` in a `.env` file next to `docker-compose.yml`.
+
+**Upgrade.** Apply `db/migrations/009_connection_standard.sql` (adds the `file` connection type and the encrypted `secret_enc` column; `db/migrate.sh` does it).
+
+**Lookup.** The Lookup source follows the same standard: choose a connection, then the file or table in the selection window (a database lookup keeps the *Lookup override* for its own SELECT; a file lookup has column types). It is saved as `{"connection": "...", "path" | "object": "..."}`; the engine reads the connection's type (`engine/endpoints.py`, `lower_lookup_source`). A lookup saved with an explicit `type` (csv / postgres / mysql) still runs and shows **Convert to the standard source**.
+
+**Starter templates.** A new mapping from a template starts with the standard Source / Target / Lookup. A file node is attached to the first file connection whose folder contains its sample file (the data-folder connection first); database nodes keep the connection name the template names (`demo_pg`, `demo_mysql`). If the workspace has no suitable file connection, the nodes keep their sample file, show "select a connection", and a message says to create one (Files, empty folder = the sample data); choosing it keeps the file.
+
+New tests: `tests/test_standard_connections.py` (naming, encrypted passwords, file connector and path safety, Source/Target lowering and end-to-end runs),
+`tests/ui/standard_connections.test.js` (rules, Lookup source, templates) and the "Standard Source / Target / Connections" and template tests in `tests/ui/render.test.js` (screens). The older Lookup source tests were rewritten for the new flow.
+`tests/api_smoke_pg.py` and `tests/api_smoke_mysql.py` now use prefixed names (they need the Docker stack).
+
 ## Version M21: Lookup, Router and Window (merged into M20)
 
 (Built on M11 as "M12", then merged into the M20 code base as M21: nothing from M12-M20 was removed. Some file and test names still say `m12`.)
@@ -560,7 +606,7 @@ Set `DATAFLOWX_ALLOWED_DB_HOSTS=host1,host2` on any shared server to limit where
 Mappings refer to connections by name: `{"type": "pg_source", "config": {"connection": "demo_pg", "object": "public.customers_src"}}`.
 Target strategies: `append`, `truncate_load` (needs `confirm_truncate: true`), `upsert` (needs `keys`).
 A database target is loaded in one transaction: any database error fails the run and rolls it back.
-Connection types: `postgres` and `mysql` (see Version M15).
+Connection types: `postgres`, `mysql` (see Version M15) and `file` (see "Standard Source, Target and Connections"). Passwords typed in the UI are stored encrypted (`DATAFLOWX_SECRET_KEY`); a reference is still accepted.
 
 ## Run the engine (no Docker needed; Python 3.12)
 
