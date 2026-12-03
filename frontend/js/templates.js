@@ -18,14 +18,14 @@ export const TEMPLATES = {
   ],
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/customer_rejects.csv"
+    "rejects_path": "target_files/customer_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal",
@@ -61,7 +61,7 @@ export const TEMPLATES = {
       "id": "tgt_customers",
       "type": "csv_target",
       "config": {
-        "path": "out/active_customers.csv",
+        "path": "target_files/active_customers.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true,
         "fields": [
@@ -123,14 +123,14 @@ export const TEMPLATES = {
   "mapping_id": "m_orders_report",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/orders_report_rejects.csv"
+    "rejects_path": "target_files/orders_report_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_orders",
       "type": "csv_source",
       "config": {
-        "path": "orders.csv",
+        "path": "source_files/orders.csv",
         "schema": {
           "ORDER_ID": "integer",
           "CUSTOMER_ID": "integer",
@@ -149,7 +149,7 @@ export const TEMPLATES = {
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal",
@@ -236,7 +236,7 @@ export const TEMPLATES = {
       "id": "tgt_totals",
       "type": "csv_target",
       "config": {
-        "path": "out/customer_totals.csv",
+        "path": "target_files/customer_totals.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -423,14 +423,14 @@ export const TEMPLATES = {
   "mapping_id": "m_customer_keys",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/customer_keys_rejects.csv"
+    "rejects_path": "target_files/customer_keys_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal"
@@ -492,7 +492,7 @@ export const TEMPLATES = {
       "id": "tgt_clean",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_keyed.csv",
+        "path": "target_files/customers_keyed.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -501,7 +501,7 @@ export const TEMPLATES = {
       "id": "tgt_null_rows",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_null_rows.csv",
+        "path": "target_files/customers_null_rows.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -569,14 +569,14 @@ export const TEMPLATES = {
     "mapping_id": "m_orders_pivot",
     "settings": {
       "error_policy": "reject",
-      "rejects_path": "out/orders_pivot_rejects.csv"
+      "rejects_path": "target_files/orders_pivot_rejects.csv"
     },
     "nodes": [
       {
         "id": "src_orders",
         "type": "csv_source",
         "config": {
-          "path": "orders.csv",
+          "path": "source_files/orders.csv",
           "schema": {
             "ORDER_ID": "integer",
             "CUSTOMER_ID": "integer",
@@ -612,7 +612,7 @@ export const TEMPLATES = {
         "id": "tgt_wide",
         "type": "csv_target",
         "config": {
-          "path": "out/orders_by_status.csv",
+          "path": "target_files/orders_by_status.csv",
           "strategy": "truncate_load",
           "confirm_truncate": true,
           "fields": [
@@ -655,7 +655,7 @@ export const TEMPLATES = {
         "id": "tgt_long",
         "type": "csv_target",
         "config": {
-          "path": "out/orders_long.csv",
+          "path": "target_files/orders_long.csv",
           "strategy": "truncate_load",
           "confirm_truncate": true,
           "fields": [
@@ -736,7 +736,7 @@ export const TEMPLATES = {
       "id": "src",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal",
@@ -847,7 +847,7 @@ export const TEMPLATES = {
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv"
+        "path": "source_files/customers.csv"
       }
     },
     {
@@ -929,7 +929,7 @@ export const TEMPLATES = {
       "id": "tgt_valid",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_valid.csv",
+        "path": "target_files/customers_valid.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -938,7 +938,7 @@ export const TEMPLATES = {
       "id": "tgt_invalid",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_invalid.csv",
+        "path": "target_files/customers_invalid.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -982,14 +982,14 @@ export const TEMPLATES = {
   "mapping_id": "m_customer_dedup_exists",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/customer_dedup_rejects.csv"
+    "rejects_path": "target_files/customer_dedup_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_contacts",
       "type": "csv_source",
       "config": {
-        "path": "customer_contacts.csv",
+        "path": "source_files/customer_contacts.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "UPDATED_AT": "date",
@@ -1001,7 +1001,7 @@ export const TEMPLATES = {
       "id": "src_blocked",
       "type": "csv_source",
       "config": {
-        "path": "blocked_customers.csv",
+        "path": "source_files/blocked_customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer"
         }
@@ -1040,7 +1040,7 @@ export const TEMPLATES = {
       "id": "tgt_clean",
       "type": "csv_target",
       "config": {
-        "path": "out/customer_clean.csv",
+        "path": "target_files/customer_clean.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -1049,7 +1049,7 @@ export const TEMPLATES = {
       "id": "tgt_duplicates",
       "type": "csv_target",
       "config": {
-        "path": "out/customer_duplicates.csv",
+        "path": "target_files/customer_duplicates.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -1109,14 +1109,14 @@ export const TEMPLATES = {
   "mapping_id": "m_m12_lookup_window_router",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/m12_rejects.csv"
+    "rejects_path": "target_files/m12_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_orders",
       "type": "csv_source",
       "config": {
-        "path": "orders.csv",
+        "path": "source_files/orders.csv",
         "schema": {
           "ORDER_ID": "integer",
           "CUSTOMER_ID": "integer",
@@ -1130,7 +1130,7 @@ export const TEMPLATES = {
       "config": {
         "source": {
           "type": "csv",
-          "path": "customers.csv",
+          "path": "source_files/customers.csv",
           "schema": {
             "CUSTOMER_ID": "integer"
           }
@@ -1228,7 +1228,7 @@ export const TEMPLATES = {
       "id": "tgt_large",
       "type": "csv_target",
       "config": {
-        "path": "out/m12_large.csv",
+        "path": "target_files/m12_large.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -1237,7 +1237,7 @@ export const TEMPLATES = {
       "id": "tgt_refunded",
       "type": "csv_target",
       "config": {
-        "path": "out/m12_refunded.csv",
+        "path": "target_files/m12_refunded.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -1246,7 +1246,7 @@ export const TEMPLATES = {
       "id": "tgt_other",
       "type": "csv_target",
       "config": {
-        "path": "out/m12_other.csv",
+        "path": "target_files/m12_other.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }

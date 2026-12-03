@@ -261,7 +261,7 @@ test("templates without a suitable file connection keep their files and wait for
   const none = E.standardizeSpec(csvTemplate.spec, []);
   assert.equal(none.pending, 2);
   const src = none.spec.nodes.find((n) => n.type === "source");
-  assert.deepEqual([src.config.connection, src.config.path], ["", "customers.csv"]);
+  assert.deepEqual([src.config.connection, src.config.path], ["", "source_files/customers.csv"]);
   const sub = E.standardizeSpec(csvTemplate.spec, [FF]);
   assert.equal(sub.pending, 2, "a connection whose folder does not contain the file does not count");
   const lookupT = E.standardizeSpec(TEMPLATES.lookup_window_router_sample.spec, []);

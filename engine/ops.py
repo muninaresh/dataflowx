@@ -41,12 +41,41 @@ class Batch:
     ports: dict = field(default_factory=dict)  # rows for the other named outputs of a "split" operator, e.g. {"rejected": [...]}
 
 
+SOURCE_DIR = "source_files"   # input files live in <data root>/source_files/
+TARGET_DIR = "target_files"   # output files live in <data root>/target_files/
+_ROOT_ALIASES = ("samples", "data")   # "/samples/source_files/x.csv" is the same file as "source_files/x.csv"
+
+
+def normalize_rel(rel):
+    """A mapping path as a path relative to the data root.
+    A path written with a leading slash and the name of the data folder ("/samples/source_files/customers.csv") means the same file
+    as "source_files/customers.csv": the data root IS that folder. Anything else is returned unchanged (and still checked by resolve_path)."""
+    s = str(rel).replace("\\", "/")
+    if s.startswith("/"):
+        parts = [p for p in s.split("/") if p]
+        if len(parts) > 1 and parts[0] in _ROOT_ALIASES:
+            return "/".join(parts[1:])
+    return s
+
+
 def resolve_path(data_root, rel):
     """Resolve a path and refuse anything that escapes the data root."""
     root = Path(data_root).resolve()
-    p = (root / rel).resolve()
+    p = (root / normalize_rel(rel)).resolve()
     if p != root and root not in p.parents:
         raise SpecError(f"Path {rel!r} is outside the data root")
+    return p
+
+
+def resolve_source_path(data_root, rel):
+    """Like resolve_path, for a file that is READ. A mapping saved before the sample folders existed names its file relative to the
+    data root ("customers.csv"); when that file is not there but the same name exists in source_files/, that file is used."""
+    p = resolve_path(data_root, rel)
+    if not p.exists():
+        root = Path(data_root).resolve()
+        legacy = (root / SOURCE_DIR / normalize_rel(rel)).resolve()
+        if root in legacy.parents and legacy.is_file():
+            return legacy
     return p
 
 
@@ -158,7 +187,7 @@ class CsvSource(Op):
     def _path(self):
         if "path" not in self.config:
             raise self.err("config.path is required")
-        return resolve_path(self.ctx["data_root"], self.config["path"])
+        return resolve_source_path(self.ctx["data_root"], self.config["path"])
 
     def out_fields(self, in_fields):
         path = self._path()

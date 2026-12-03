@@ -3,14 +3,14 @@
   "mapping_id": "m_customer_keys",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/customer_keys_rejects.csv"
+    "rejects_path": "target_files/customer_keys_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal"
@@ -72,7 +72,7 @@
       "id": "tgt_clean",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_keyed.csv",
+        "path": "target_files/customers_keyed.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -81,7 +81,7 @@
       "id": "tgt_null_rows",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_null_rows.csv",
+        "path": "target_files/customers_null_rows.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }

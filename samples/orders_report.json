@@ -3,14 +3,14 @@
   "mapping_id": "m_orders_report",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/orders_report_rejects.csv"
+    "rejects_path": "target_files/orders_report_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_orders",
       "type": "csv_source",
       "config": {
-        "path": "orders.csv",
+        "path": "source_files/orders.csv",
         "schema": {
           "ORDER_ID": "integer",
           "CUSTOMER_ID": "integer",
@@ -29,7 +29,7 @@
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv",
+        "path": "source_files/customers.csv",
         "schema": {
           "CUSTOMER_ID": "integer",
           "BALANCE": "decimal",
@@ -116,7 +116,7 @@
       "id": "tgt_totals",
       "type": "csv_target",
       "config": {
-        "path": "out/customer_totals.csv",
+        "path": "target_files/customer_totals.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }

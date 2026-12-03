@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from engine.runner import run_spec
+from tests.sample_files import stage_sources
 from engine.spec import build_plan
 from engine.ops import SpecError
 
@@ -15,7 +16,7 @@ SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 class RunnerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        shutil.copy(SAMPLES / "customers.csv", self.tmp / "customers.csv")
+        stage_sources(self.tmp, "customers.csv")
         self.spec = json.loads((SAMPLES / "customer_load.json").read_text())
 
     def tearDown(self):
@@ -32,19 +33,19 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((n["flt_active"]["rows_out"], n["flt_active"]["filtered"]), (3, 3))
         self.assertEqual(n["tgt_customers"]["written"], 3)
         self.assertTrue(r["balanced"])
-        out = (self.tmp / "out/active_customers.csv").read_text().splitlines()
+        out = (self.tmp / "target_files/active_customers.csv").read_text().splitlines()
         self.assertEqual(out[0], "CUSTOMER_KEY,CUSTOMER_NAME,BALANCE,TIER")
         self.assertEqual(out[1], "1,ALICE RAO,15000.50,GOLD")
         self.assertEqual(len(out), 4)
-        rejects = (self.tmp / "out/customer_rejects.csv").read_text()
+        rejects = (self.tmp / "target_files/customer_rejects.csv").read_text()
         self.assertIn("TYPE_CONVERSION", rejects)
         self.assertEqual(r["targets"]["tgt_customers"]["status"], "committed")
 
     def test_small_batches_give_identical_results(self):
         a = self.run_it(batch_size=1000)
-        out_a = (self.tmp / "out/active_customers.csv").read_text()
+        out_a = (self.tmp / "target_files/active_customers.csv").read_text()
         b = self.run_it(batch_size=2)
-        out_b = (self.tmp / "out/active_customers.csv").read_text()
+        out_b = (self.tmp / "target_files/active_customers.csv").read_text()
         self.assertEqual(out_a, out_b)
         self.assertEqual(a["nodes"]["src_customers"]["rows_in"], b["nodes"]["src_customers"]["rows_in"])
         self.assertTrue(b["balanced"])
@@ -55,16 +56,16 @@ class RunnerTests(unittest.TestCase):
 
     def test_layout_never_changes_results(self):
         self.run_it()
-        before = (self.tmp / "out/active_customers.csv").read_text()
+        before = (self.tmp / "target_files/active_customers.csv").read_text()
         moved = copy.deepcopy(self.spec)
         for pos in moved["layout"].values():
             pos["x"] += 500
             pos["y"] -= 40
         self.run_it(moved)
-        self.assertEqual(before, (self.tmp / "out/active_customers.csv").read_text())
+        self.assertEqual(before, (self.tmp / "target_files/active_customers.csv").read_text())
 
     def test_fail_policy_rolls_back_and_leaves_target_untouched(self):
-        target = self.tmp / "out/active_customers.csv"
+        target = self.tmp / "target_files/active_customers.csv"
         target.parent.mkdir(parents=True)
         target.write_text("OLD DATA\n")
         spec = copy.deepcopy(self.spec)
@@ -89,7 +90,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(r["status"], "failed")
         self.assertEqual(r["phase"], "validation")
         self.assertTrue(any("NO_SUCH_FIELD" in e or "FOO" in e for e in r["validation_errors"]))
-        self.assertFalse((self.tmp / "out").exists())
+        self.assertFalse((self.tmp / "target_files").exists())
 
     def test_truncate_requires_confirmation(self):
         spec = copy.deepcopy(self.spec)
@@ -122,11 +123,11 @@ class RunnerTests(unittest.TestCase):
         del tcfg["confirm_truncate"]
         self.run_it(spec)
         self.run_it(spec)
-        lines = (self.tmp / "out/active_customers.csv").read_text().splitlines()
+        lines = (self.tmp / "target_files/active_customers.csv").read_text().splitlines()
         self.assertEqual(len(lines), 1 + 3 + 3)
 
     def test_malformed_rows_are_rejected_not_lost(self):
-        (self.tmp / "customers.csv").write_text("CUSTOMER_ID,CUSTOMER_NAME,STATUS,BALANCE,SIGNUP_DATE\n"
+        (self.tmp / "source_files" / "customers.csv").write_text("CUSTOMER_ID,CUSTOMER_NAME,STATUS,BALANCE,SIGNUP_DATE\n"
                                                 "1,a,ACTIVE,2000,2024-01-01\n"
                                                 "2,b,ACTIVE\n"
                                                 "3,c,ACTIVE,3000,2024-01-01,EXTRA\n")

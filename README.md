@@ -27,7 +27,7 @@ The properties show the selected connection, its type and the file / table / que
 the settings of the connection's type (CSV delimiter and column types, load strategy, key columns, data-driven operations, field mapping) appear below.
 The same code serves Source and Target (`frontend/js/endpoint.js`, `endpoint_ui.js`).
 
-**How it runs.** A saved mapping holds `{"type": "source", "config": {"connection": "ff_Customer_Data", "path": "customers.csv"}}` (database: `object` or `query`).
+**How it runs.** A saved mapping holds `{"type": "source", "config": {"connection": "ff_Customer_Data", "path": "source_files/customers.csv"}}` (database: `object` or `query`).
 Before a mapping is validated or run, `engine/endpoints.py` turns each such node into the operator that fits its connection's type (`csv_source`, `pg_source`,
 `mysql_target`, ...). Every operator, rule and statistic is unchanged. Run statistics name the operator that ran. A new connection type needs an entry in
 `engine/connection_types.py` (and `frontend/js/connections.js`, `endpoint.js`) plus its operators.
@@ -198,7 +198,7 @@ Output names must be unique and must not collide with a kept incoming field: the
 
 Statistics: records read, records flattened, rows produced, empty / null arrays, null elements, malformed records, structure errors, values set to NULL, and the most rows one record gave. Every row stays accounted for (`rows_in = records flattened + rejected + filtered`, `rows_out = rows produced`).
 
-Designer: the form detects the structure from a pasted sample document (`POST /api/v1/transformations/flatten/infer`: a tree, the arrays found, suggested columns with datatypes), you tick the arrays to explode, adjust the columns, and the designer's "Fields leaving this node" shows the output schema. Saved mappings are versioned by the existing revision / publish mechanism. Try `samples/orders_flatten.json` (with `samples/orders_json.csv`).
+Designer: the form detects the structure from a pasted sample document (`POST /api/v1/transformations/flatten/infer`: a tree, the arrays found, suggested columns with datatypes), you tick the arrays to explode, adjust the columns, and the designer's "Fields leaving this node" shows the output schema. Saved mappings are versioned by the existing revision / publish mechanism. Try `samples/orders_flatten.json` (with `samples/source_files/orders_json.csv`).
 
 Engine changes behind it: `engine/ops_flatten.py` (which contains no JSON parsing, path, conversion or inference logic: it calls `jsonx`), an optional `process_chunks` hook in the runner, and the CSV reader now accepts cells up to 64 MB (the Python default of 128 KB is too small for a JSON document).
 
@@ -245,7 +245,7 @@ inputs). An empty reference passes nothing in `exists` and everything in `not_ex
 timestamp) can never succeed, so such rows are rejected with `TYPE_MISMATCH` instead of silently not matching, and the designer warns about it
 before the run. Database pushdown is not implemented: both inputs stream through the engine like every other node.
 
-Sample: `samples/customer_dedup_exists.json` (with `customer_contacts.csv` and `blocked_customers.csv`; also a template in the designer).
+Sample: `samples/customer_dedup_exists.json` (with `source_files/customer_contacts.csv` and `source_files/blocked_customers.csv`; also a template in the designer).
 
 Tests: `tests/test_dedup_exists.py` (53: retention rules, composite keys, NULLs, routing, empty inputs, multiple matches, validation messages,
 all four strategies checked against a brute-force nested loop on random data, 400,000-row and 1,000,000-row inputs, both nodes after Data Validation's invalid output), a canvas-to-engine test in
@@ -624,7 +624,21 @@ Connection types: `postgres`, `mysql` (see Version M15) and `file` (see "Standar
     python3 -m engine.cli run samples/customer_load.json
     python3 -m engine.cli run samples/customer_load.json --param p_status=INACTIVE
 
-Output appears in `samples/out/` (target file and rejected rows).
+Output appears in `samples/target_files/` (target file and rejected rows).
+
+### Sample file folders
+
+The `samples/` folder is the data root (Docker mounts it as `/data`). File paths in a mapping are relative to it:
+
+| What | Folder | Example |
+|---|---|---|
+| Input files (sources, lookups, reference files) | `samples/source_files/` | `source_files/customers.csv` |
+| Output files (targets, rejects) | `samples/target_files/` | `target_files/active_customers.csv` |
+
+A path written as `/samples/source_files/customers.csv` is accepted and means the same file. A mapping saved before these
+folders existed (`customers.csv`, `out/x.csv`) still runs: an input that is not found at the data root is looked up in `source_files/`,
+and an `out/...` target is still written where it says (new mappings should use `target_files/`). Paths that leave the data root are still refused.
+Generated output in `samples/target_files/` is ignored by git.
 
 ## Windows 11 setup (Linux via WSL2, free)
 

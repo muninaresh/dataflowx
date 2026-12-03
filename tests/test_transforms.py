@@ -363,11 +363,11 @@ class SampleTests(Base):
     def test_orders_report_sample_matches_the_hand_worked_figures(self):
         import json
         root = Path(__file__).resolve().parent.parent / "samples"
-        for f in ("customers.csv", "orders.csv"):
-            shutil.copy(root / f, self.tmp / f)
+        from tests.sample_files import stage_sources
+        stage_sources(self.tmp, "customers.csv", "orders.csv")
         res = run_spec(json.loads((root / "orders_report.json").read_text()), None, str(self.tmp))
         self.assertEqual(res["status"], "succeeded_with_warnings", res)          # two customer rows are rejected at the source
-        self.assertEqual([(r["CUSTOMER"], r["TOTAL_PAID"], r["ORDERS"]) for r in self.read("out/customer_totals.csv")],
+        self.assertEqual([(r["CUSTOMER"], r["TOTAL_PAID"], r["ORDERS"]) for r in self.read("target_files/customer_totals.csv")],
                          [("GITA MENON", "980.00", "1"), ("ALICE RAO", "349.50", "2"), ("ESHA PATEL", "326.00", "2"), ("BOB KHAN", "40.00", "1")])
         j = res["nodes"]["join_customers"]
         self.assertEqual((j["filtered"], j["rows_out"]), (2, 6))                   # orders of customer 9 (unknown) and 4 (rejected) have no match

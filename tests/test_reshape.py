@@ -441,12 +441,13 @@ class SampleMapping(Base):
         import shutil
         from pathlib import Path
         samples = Path(__file__).resolve().parent.parent / "samples"
-        shutil.copy(samples / "orders.csv", self.tmp / "orders.csv")
+        from tests.sample_files import stage_sources
+        stage_sources(self.tmp, "orders.csv")
         from engine.runner import run_spec
         res = run_spec(json.loads((samples / "orders_pivot.json").read_text()), None, str(self.tmp))
         self.assertEqual(res["status"], "succeeded", res)
         self.assertTrue(res["balanced"], res["nodes"])
-        wide, long_ = self.read("out/orders_by_status.csv"), self.read("out/orders_long.csv")
+        wide, long_ = self.read("target_files/orders_by_status.csv"), self.read("target_files/orders_long.csv")
         self.assertEqual(len(wide), 7)
         self.assertEqual(len(long_), 14)
         self.assertEqual(next(r for r in wide if r["CUSTOMER_ID"] == "1")["PAID_AMOUNT"], "349.50")

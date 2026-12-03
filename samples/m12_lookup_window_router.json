@@ -1,13 +1,13 @@
 {
   "spec_version": "1.0",
   "mapping_id": "m_m12_lookup_window_router",
-  "settings": { "error_policy": "reject", "rejects_path": "out/m12_rejects.csv" },
+  "settings": { "error_policy": "reject", "rejects_path": "target_files/m12_rejects.csv" },
   "nodes": [
     { "id": "src_orders", "type": "csv_source",
-      "config": { "path": "orders.csv", "schema": { "ORDER_ID": "integer", "CUSTOMER_ID": "integer", "AMOUNT": "decimal" } } },
+      "config": { "path": "source_files/orders.csv", "schema": { "ORDER_ID": "integer", "CUSTOMER_ID": "integer", "AMOUNT": "decimal" } } },
     { "id": "lkp_customer", "type": "lookup",
       "config": {
-        "source": { "type": "csv", "path": "customers.csv", "schema": { "CUSTOMER_ID": "integer" } },
+        "source": { "type": "csv", "path": "source_files/customers.csv", "schema": { "CUSTOMER_ID": "integer" } },
         "conditions": [ { "input": "CUSTOMER_ID", "operator": "=", "lookup": "CUSTOMER_ID" } ],
         "return_fields": [ { "field": "CUSTOMER_NAME", "output": "CUST_NAME", "default": "(unknown customer)" }, { "field": "STATUS", "output": "CUST_STATUS" } ],
         "multiple_match": "first",
@@ -32,9 +32,9 @@
           { "name": "refunded", "match": "all", "conditions": [ { "expr": "STATUS = 'REFUNDED'" } ] }
         ]
       } },
-    { "id": "tgt_large", "type": "csv_target", "config": { "path": "out/m12_large.csv", "strategy": "truncate_load", "confirm_truncate": true } },
-    { "id": "tgt_refunded", "type": "csv_target", "config": { "path": "out/m12_refunded.csv", "strategy": "truncate_load", "confirm_truncate": true } },
-    { "id": "tgt_other", "type": "csv_target", "config": { "path": "out/m12_other.csv", "strategy": "truncate_load", "confirm_truncate": true } }
+    { "id": "tgt_large", "type": "csv_target", "config": { "path": "target_files/m12_large.csv", "strategy": "truncate_load", "confirm_truncate": true } },
+    { "id": "tgt_refunded", "type": "csv_target", "config": { "path": "target_files/m12_refunded.csv", "strategy": "truncate_load", "confirm_truncate": true } },
+    { "id": "tgt_other", "type": "csv_target", "config": { "path": "target_files/m12_other.csv", "strategy": "truncate_load", "confirm_truncate": true } }
   ],
   "edges": [
     { "from": "src_orders.out", "to": "lkp_customer.in" },
