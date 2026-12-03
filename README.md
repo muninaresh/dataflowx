@@ -2,6 +2,15 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+## UI redesign (design system, phases 1-3 in progress)
+
+Frontend only: no backend, engine, API, spec-format or authentication change.
+- **Tokens**: `:root` at the top of `frontend/css/app.css` (colours, radii, shadows, sizes; the old variable names are aliases). `frontend/css/theme.css` holds typography, the shell, shared components, page layouts and the designer's visual layer.
+- **Components**: `frontend/js/components.js` (icons, button, iconButton, statusBadge, breadcrumbs, pageHeader, summaryCard, card, emptyState, loadingState, errorState, searchInput, filterSelect, filterBar, dataTable, pager, tabBar).
+- **Shell**: `frontend/js/app.js` (collapsible sidebar with Projects / Connections / Run history, top header with organisation, user and log out). Project sections remain a tab row inside a project.
+- **Pages**: login (password toggle), Projects dashboard (summary from real data), Mappings and Sessions lists (search, status filter, paging), Connections (connector cards for the existing types), Run history (date, mapping and status filters), Mapping Designer header, node look, palette and canvas controls.
+- Not done yet: Data Preview / Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
+
 ## Version M22: Standard Source, Target and Connections (built on the M21 code)
 
 Sources, targets and connections now follow the usual ETL-tool workflow. Nothing from M2-M21 was removed.

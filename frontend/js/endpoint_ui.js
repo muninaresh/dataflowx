@@ -46,7 +46,7 @@ function filePicker({ node, conn, role, info, c, onPick }) {
     : null;
   const { modal, enable } = shell({ title: `${info.label}: select a file from ${conn.name}`, selectLabel: role === "target" ? "Use this file" : "Select file",
     onSelect: () => { const r = onPick({ path: state.chosen }); if (r.ok) modal.close(true); else toast(r.reason, "error"); },
-    body: h("div", { class: "picker" },
+    body: h("div", { class: "filepicker" },
       h("p", { class: "help" }, role === "target" ? "Pick an existing file to replace or append to, or type a new file name. The folder is part of the connection; you can browse sub-folders." : "Pick the file to read. The folder is part of the connection; you can browse sub-folders."),
       crumbs, err, list, nameInput ? fld("File name", nameInput, "A new name creates the file when the mapping runs.") : null, prev) });
   const refreshButtons = () => enable(!!state.chosen && !state.chosen.endsWith("/"));
@@ -88,7 +88,7 @@ function filePicker({ node, conn, role, info, c, onPick }) {
 function dbPicker({ node, conn, role, info, c, onPick, checkQuery }) {
   const state = { tab: c.query && info.allowsQuery ? "query" : "tables", schema: "", schemas: [], objects: [], filter: "", chosen: c.object || "", cols: null, error: "", sql: c.query || "", check: null, busy: false };
   if (state.chosen.includes(".")) state.schema = state.chosen.split(".")[0];
-  const body = h("div", { class: "picker" });
+  const body = h("div", { class: "filepicker" });
   const { modal, enable } = shell({ title: `${info.label}: select a ${info.objectNoun} from ${conn.name}`, selectLabel: "Select",
     onSelect: () => {
       const r = state.tab === "query" ? onPick({ query: state.sql }) : onPick({ object: state.chosen });

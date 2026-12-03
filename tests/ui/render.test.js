@@ -2449,6 +2449,23 @@ test("M15 Output Columns: a column that is new upstream is offered unticked, one
   assert.match(text(outRow("left", "STATUS")), /no longer in the input/, "an unticked column that disappeared upstream is flagged and can be removed");
 });
 
+test("M15 Output Columns: a new right column whose name is already used is offered, and ticked, under the prefixed name", async () => {
+  await openJoiner();
+  click(joinSubtab("output"));
+  toggle(outRow("left", "STATUS"), false);                                // customise first: from now on the list is saved with explicit names
+  overrides["POST /mappings/m1/analyze"] = analyzeAnswer([], { ...expFields, flt_paid: ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS"], src_customers: ["CUSTOMER_ID", "CUSTOMER_NAME", "STATUS", "BALANCE", "SIGNUP_DATE", "AMOUNT"], join_customers: JOIN9 });
+  click(joinSubtab("join"));
+  setSel(find(root(), (e) => e.tagName === "select" && e.value === "inner"), "left");   // an edit makes the designer ask the engine again
+  click(joinSubtab("output"));
+  await waitFor(() => outRow("right", "AMOUNT"), "the new right column is listed");
+  assert.equal(outInput(outRow("right", "AMOUNT")).value, "cust_AMOUNT", "AMOUNT is taken on the left, so the right one is shown with the prefix, not under its own name");
+  toggle(outRow("right", "AMOUNT"), true);
+  assert.equal(outInput(outRow("right", "AMOUNT")).value, "cust_AMOUNT");
+  assert.ok(!findAll(root(), (e) => e.attrs["data-role"] === "out-dup").length, "no duplicate-name conflict appears");
+  const saved = (await joinSpec()).output_columns.find((o) => o.side === "right" && o.name === "AMOUNT");
+  assert.equal(saved.output, "cust_AMOUNT", "the saved mapping carries the prefixed name");
+});
+
 test("M15 Joiner: 'Fields leaving this node' follows the output columns as the engine re-checks", async () => {
   await openJoiner();
   const leaving = () => text(byAttr(root(), "data-role", "leaving"));

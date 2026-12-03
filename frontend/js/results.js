@@ -1,9 +1,10 @@
 // Renders validation and run results.
 import { h, fmtTime, fmtDuration } from "./ui.js";
 import { statLabel } from "./forms.js";
+import { statusBadge } from "./components.js";
 
 const STATUS_TEXT = { succeeded: "Succeeded", succeeded_with_warnings: "Succeeded with warnings", failed: "Failed", running: "Running" };
-export const badge = (status) => h("span", { class: `badge ${status}` }, STATUS_TEXT[status] || status);
+export const badge = (status) => statusBadge(status, STATUS_TEXT[status]);
 
 function table(headers, rows) {
   return h("table", { class: "grid" },
