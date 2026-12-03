@@ -9,6 +9,7 @@ import { openSqlEditor } from "./sql_editor.js";
 import { DB_TYPES, typeLabel as connTypeLabel, isFileType as isFileConnType } from "./connections.js";
 import { validationBody } from "./validation_form.js";
 import { endpointSection } from "./endpoint_ui.js";
+import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
 import { sameFamily, joinerRightNames } from "./types.js";
@@ -1061,7 +1062,7 @@ export function nodeForm(node, ctx, opts = {}) {
       if (!c.schema) c.schema = {};
       body = [
         generic ? null : field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
-        field("Delimiter", textInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); })),
+        field("Delimiter", delimiterInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); }, { "data-role": "node-delimiter" }), "How the columns of the file are separated. Choose Custom for any other single character."),
         field("Column types (optional)", rowsEditor({
           rows: Object.entries(c.schema).map(([column, type]) => ({ column, type })),
           columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
@@ -1392,6 +1393,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "csv_target":
       body = [
         generic ? null : field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "out/result.csv" })),
+        field("Delimiter", delimiterInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); }, { "data-role": "node-delimiter" }), "How the columns of the file are written. When appending, the existing file must use the same delimiter."),
         field("Load strategy", strategy(["truncate_load", "append"])), confirm(),
         ...operationSection(node, ctx, { h, field, selectInput, checkInput, textInput, textArea, trackFocus, chipButton }),
         field("Field mapping", mappingGrid(ctx, node), "Target columns on the left, the incoming field that feeds each on the right."),

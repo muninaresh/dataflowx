@@ -84,7 +84,7 @@ def _mapping(conn, ctx, mapping_id):
     row = conn.execute(
         "SELECT m.id, m.project_id, m.folder_id, m.name, m.description, m.created_at, m.updated_at, p.workspace_id "
         "FROM mappings m JOIN projects p ON p.id = m.project_id AND p.organization_id = m.organization_id "
-        "WHERE m.id = %s AND m.organization_id = %s", (mapping_id, ctx.org_id)).fetchone()
+        "WHERE m.id = %s AND m.organization_id = %s AND m.deleted_at IS NULL", (mapping_id, ctx.org_id)).fetchone()
     if not row:
         raise HTTPException(404, "mapping not found")
     return row
@@ -154,7 +154,58 @@ def list_mappings(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
             "SELECT m.id, m.folder_id, m.name, m.description, m.updated_at, "
             "(SELECT max(revision) FROM mapping_revisions r WHERE r.mapping_id = m.id AND r.organization_id = m.organization_id) AS latest_revision, "
             "(SELECT v.label FROM mapping_versions v WHERE v.mapping_id = m.id AND v.organization_id = m.organization_id ORDER BY v.published_at DESC LIMIT 1) AS latest_version "
-            "FROM mappings m WHERE m.project_id = %s AND m.organization_id = %s ORDER BY m.name", (project_id, ctx.org_id)).fetchall()
+            "FROM mappings m WHERE m.project_id = %s AND m.organization_id = %s AND m.deleted_at IS NULL ORDER BY m.name", (project_id, ctx.org_id)).fetchall()
+
+
+def mapping_dependencies(conn, ctx, mapping_id) -> dict:
+    """What depends on a mapping, for the delete confirmation and for the delete itself.
+    sessions: sessions (mapping tasks) that run it. BLOCK the delete: they would be left with nothing to run.
+    running:  runs in progress. BLOCK the delete: a run is using it right now.
+    history:  runs, revisions and published versions. Kept (they are immutable and the run history points at them); shown for information."""
+    sessions = conn.execute("SELECT t.id, t.name, t.version_label FROM mapping_tasks t WHERE t.mapping_id = %s AND t.organization_id = %s ORDER BY t.name",
+                            (mapping_id, ctx.org_id)).fetchall()
+    running = conn.execute("SELECT count(*) AS n FROM executions WHERE mapping_id = %s AND organization_id = %s AND status = 'running'",
+                           (mapping_id, ctx.org_id)).fetchone()["n"]
+    counts = conn.execute(
+        "SELECT (SELECT count(*) FROM executions WHERE mapping_id = %s AND organization_id = %s) AS runs, "
+        "(SELECT count(*) FROM mapping_revisions WHERE mapping_id = %s AND organization_id = %s) AS revisions, "
+        "(SELECT count(*) FROM mapping_versions WHERE mapping_id = %s AND organization_id = %s) AS versions",
+        (mapping_id, ctx.org_id) * 3).fetchone()
+    blockers = []
+    if sessions:
+        blockers.append(f"{len(sessions)} session{'s' if len(sessions) != 1 else ''} run this mapping ({', '.join(s['name'] for s in sessions[:5])}"
+                        f"{', …' if len(sessions) > 5 else ''}): delete {'them' if len(sessions) != 1 else 'it'} first")
+    if running:
+        blockers.append(f"{running} run{'s are' if running != 1 else ' is'} in progress: wait until {'they finish' if running != 1 else 'it finishes'}")
+    return {"sessions": sessions, "running": running, "runs": counts["runs"], "revisions": counts["revisions"], "versions": counts["versions"],
+            "blockers": blockers, "can_delete": not blockers}
+
+
+@router.get("/mappings/{mapping_id}/dependencies")
+def get_mapping_dependencies(mapping_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """What would stop, or be kept, if this mapping were deleted. The confirmation window shows it before anything is deleted."""
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        return {"id": m["id"], "name": m["name"], **mapping_dependencies(conn, ctx, mapping_id)}
+
+
+@router.delete("/mappings/{mapping_id}", status_code=204)
+def delete_mapping(mapping_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """Deletes a mapping (softly: see db/migrations/010). Refused while a session uses it or a run is in progress.
+    Run history, revisions and published versions are kept, so past runs stay explainable."""
+    require(ctx, "asset.delete")
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+        # lock the row so a run or a new session cannot slip in between the check and the delete
+        conn.execute("SELECT 1 FROM mappings WHERE id = %s AND organization_id = %s FOR UPDATE", (mapping_id, ctx.org_id))
+        dep = mapping_dependencies(conn, ctx, mapping_id)
+        if dep["blockers"]:
+            raise HTTPException(409, {"message": "this mapping cannot be deleted yet", "errors": dep["blockers"]})
+        conn.execute("UPDATE mappings SET deleted_at = now(), deleted_by = %s, folder_id = NULL, updated_at = now() WHERE id = %s AND organization_id = %s",
+                     (ctx.user_id, mapping_id, ctx.org_id))
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.delete", "mapping", mapping_id,
+              {"name": m["name"], "folder_id": str(m["folder_id"]) if m["folder_id"] else None, "kept_runs": dep["runs"], "kept_versions": dep["versions"]})
 
 
 @router.get("/mappings/{mapping_id}")

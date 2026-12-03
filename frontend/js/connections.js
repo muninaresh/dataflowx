@@ -5,6 +5,8 @@
 // connectionProblems / connectionBody). A new CATEGORY adds an entry in CATEGORIES with its name prefix.
 // These tables mirror engine/connection_types.py; tests/ui/connections.test.js and tests/test_connection_types.py check the shared rows.
 
+import { delimiterProblem } from "./delimiters.js";
+
 /** What the user picks first. `prefix` is applied to every NEW connection name automatically. */
 export const CATEGORIES = [
   { value: "database", label: "Database", prefix: "db_" },
@@ -92,7 +94,7 @@ export function connectionProblems(f, { creating = true } = {}) {
     if (d.startsWith("/") || /^[A-Za-z]:/.test(d)) out.push("The folder must be relative to the server's data folder (no leading / or drive letter).");
     if (d.split("/").includes("..")) out.push("The folder may not contain '..'.");
     if (d.length > 200) out.push("The folder path is too long (200 characters at most).");
-    if (f.delimiter !== undefined && String(f.delimiter).length !== 1) out.push("The delimiter must be a single character.");
+    if (f.delimiter !== undefined) { const bad = delimiterProblem(f.delimiter); if (bad) out.push(bad); }
     return out;
   }
   if (!v(f.host)) out.push("Host is required.");

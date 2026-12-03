@@ -72,7 +72,7 @@ def _version_row(conn, ctx, mapping_id, label):
 
 
 def _check_mapping_and_version(conn, ctx, project_id, mapping_id, version):
-    if not conn.execute("SELECT 1 FROM mappings WHERE id = %s AND project_id = %s AND organization_id = %s",
+    if not conn.execute("SELECT 1 FROM mappings WHERE id = %s AND project_id = %s AND organization_id = %s AND deleted_at IS NULL",
                         (mapping_id, project_id, ctx.org_id)).fetchone():
         raise HTTPException(422, "mapping not found in this project")
     if version and not conn.execute("SELECT 1 FROM mapping_versions WHERE mapping_id = %s AND label = %s AND organization_id = %s",
@@ -154,7 +154,7 @@ def update_session(session_id: uuid.UUID, body: SessionUpdate, ctx: Ctx = Depend
 
 @router.delete("/sessions/{session_id}", status_code=204)
 def delete_session(session_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
-    require(ctx, "asset.write")
+    require(ctx, "asset.delete")
     with tenant_tx(ctx) as conn:
         t = _load(conn, ctx, session_id)
         conn.execute("DELETE FROM mapping_tasks WHERE id = %s AND organization_id = %s", (session_id, ctx.org_id))  # run history is kept

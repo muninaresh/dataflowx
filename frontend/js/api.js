@@ -1,11 +1,15 @@
 // REST client. The session (token and chosen organisation) lives in sessionStorage: it ends when the tab closes.
 const KEY = "dfx_session";
 
+// What the signed-in user may do in the chosen organisation, as the server reports it. It is only used to show the actions that will be
+// accepted (a Delete button for someone who cannot delete would just fail); the server checks every request itself.
+let perms = { key: null, list: [] };
+
 export const session = {
   get() { try { return JSON.parse(sessionStorage.getItem(KEY)) || null; } catch { return null; } },
-  set(v) { sessionStorage.setItem(KEY, JSON.stringify(v)); },
+  set(v) { sessionStorage.setItem(KEY, JSON.stringify(v)); perms = { key: null, list: [] }; },
   update(patch) { this.set({ ...(this.get() || {}), ...patch }); },
-  clear() { sessionStorage.removeItem(KEY); },
+  clear() { sessionStorage.removeItem(KEY); perms = { key: null, list: [] }; },
 };
 
 export class ApiError extends Error {
@@ -41,3 +45,19 @@ export const get = (p) => api("GET", p);
 export const post = (p, b) => api("POST", p, b === undefined ? {} : b);
 export const put = (p, b) => api("PUT", p, b);
 export const del = (p) => api("DELETE", p);
+
+/** Load (once per login and organisation) what the user may do. Never throws: when it cannot be loaded nothing extra is offered. */
+export async function loadPermissions() {
+  const sess = session.get();
+  if (!sess || !sess.token || !sess.orgId) return [];
+  const key = `${sess.token}|${sess.orgId}`;
+  if (perms.key === key) return perms.list;
+  try {
+    const r = await get("/my-permissions");
+    perms = { key, list: Array.isArray(r && r.permissions) ? r.permissions : [] };
+  } catch { perms = { key: null, list: [] }; }
+  return perms.list;
+}
+
+/** Whether the user holds a permission (call loadPermissions first, once, on the screen). */
+export const can = (permission) => perms.list.includes(permission);

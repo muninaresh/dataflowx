@@ -295,3 +295,8 @@ textarea.joincond { font-family: ui-monospace, Menlo, Consolas, monospace; font-
 .filepicker .plist .meta { margin-left: auto; color: var(--muted, #667); font-size: 12px; }
 .filepicker .pcols { display: flex; flex-wrap: wrap; gap: 4px; }
 .filepicker .tabs { display: flex; gap: 4px; } .filepicker .tabs button.active { font-weight: 600; border-bottom: 2px solid currentColor; }
+
+/* Delimiter dropdown: the select, and a one-character box that appears for "Custom…". */
+.delimiter-input { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.delimiter-input input[data-role="delimiter-custom"] { width: 9em; }
+.delimiter-input input[hidden] { display: none; }

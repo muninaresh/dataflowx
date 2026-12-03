@@ -111,7 +111,7 @@ test("a Source or Target runs as the operator of its connection's type", () => {
 test("choosing a connection clears the old object and resets settings only when the kind changes", () => {
   const n = { type: "target", config: {} };
   assert.deepEqual(E.selectConnection(n, FF), { changed: true, kindChanged: false });
-  assert.deepEqual(n.config, { connection: "ff_In", strategy: "truncate_load", confirm_truncate: true, fields: [] });
+  assert.deepEqual(n.config, { connection: "ff_In", delimiter: ",", strategy: "truncate_load", confirm_truncate: true, fields: [] });
   E.applySelection(n, { path: "out.csv" }, "file");
   assert.equal(n.config.path, "out.csv");
   assert.deepEqual(E.selectConnection(n, PG, FF), { changed: true, kindChanged: true });

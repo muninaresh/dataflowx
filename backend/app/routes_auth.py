@@ -8,7 +8,7 @@ from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field
 
 from .db import connection, set_org
-from .deps import audit, current_session
+from .deps import Ctx, audit, current_ctx, current_session
 from .security import hash_password, new_session_token, verify_password
 from .util import normalize_email, slugify
 
@@ -96,6 +96,13 @@ def login(body: LoginIn):
 def logout(sess: dict = Depends(current_session)):
     with connection() as conn:
         conn.execute("UPDATE sessions SET revoked_at = now() WHERE token_hash = %s", (sess["token_hash"],))
+
+
+@router.get("/my-permissions")
+def my_permissions(ctx: Ctx = Depends(current_ctx)):
+    """What the signed-in user may do in the chosen organisation. The browser uses it to show only the actions that will be accepted;
+    the server still checks every request itself."""
+    return {"role": ctx.role_id, "permissions": sorted(ctx.permissions)}
 
 
 @router.get("/me")
