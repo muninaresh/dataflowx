@@ -1,8 +1,8 @@
 {
   "spec_version": "1.0",
-  "settings": { "error_policy": "reject", "rejects_path": "out/orders_flatten_rejects.csv" },
+  "settings": { "error_policy": "reject", "rejects_path": "target_files/orders_flatten_rejects.csv" },
   "nodes": [
-    { "id": "src_orders", "type": "csv_source", "config": { "path": "orders_json.csv", "schema": { "order_id": "integer" } } },
+    { "id": "src_orders", "type": "csv_source", "config": { "path": "source_files/orders_json.csv", "schema": { "order_id": "integer" } } },
     { "id": "flat_orders", "type": "flatten", "config": {
         "source": "payload", "keep_fields": ["order_id"], "delimiter": "_", "on_error": "reject",
         "explode": [ { "path": "items", "on_empty": "keep", "index_field": "line_no" } ],
@@ -14,7 +14,7 @@
           { "path": "items.product", "name": "product" },
           { "path": "items.quantity", "name": "quantity", "type": "integer" }
         ] } },
-    { "id": "tgt_lines", "type": "csv_target", "config": { "path": "out/order_lines.csv", "strategy": "truncate_load", "confirm_truncate": true } }
+    { "id": "tgt_lines", "type": "csv_target", "config": { "path": "target_files/order_lines.csv", "strategy": "truncate_load", "confirm_truncate": true } }
   ],
   "edges": [
     { "from": "src_orders.out", "to": "flat_orders.in" },

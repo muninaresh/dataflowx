@@ -9,7 +9,7 @@
       "id": "src_customers",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv"
+        "path": "source_files/customers.csv"
       }
     },
     {
@@ -91,7 +91,7 @@
       "id": "tgt_valid",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_valid.csv",
+        "path": "target_files/customers_valid.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }
@@ -100,7 +100,7 @@
       "id": "tgt_invalid",
       "type": "csv_target",
       "config": {
-        "path": "out/customers_invalid.csv",
+        "path": "target_files/customers_invalid.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true
       }

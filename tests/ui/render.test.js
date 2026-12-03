@@ -199,7 +199,7 @@ test("New mapping from a template starts with the standard Source and Target att
   const spec = await createFromTemplate("csv_sample");
   assert.deepEqual(spec.nodes.map((n) => n.type).filter((t) => t === "source" || t === "target" || /_(source|target)$/.test(t)), ["source", "target"], "no per-technology node");
   const src = spec.nodes.find((n) => n.type === "source");
-  assert.deepEqual([src.config.connection, src.config.path], ["ff_Root", "customers.csv"]);
+  assert.deepEqual([src.config.connection, src.config.path], ["ff_Root", "source_files/customers.csv"]);
   assert.doesNotMatch(text(document.getElementById("toasts")), /needs a file connection/);
 });
 
@@ -208,7 +208,7 @@ test("New mapping from a template without a file connection keeps the sample fil
   overrides["GET /connections?workspace_id=w1"] = [];
   const spec = await createFromTemplate("csv_sample");
   const src = spec.nodes.find((n) => n.type === "source");
-  assert.deepEqual([src.config.connection, src.config.path], ["", "customers.csv"], "the file waits for a connection");
+  assert.deepEqual([src.config.connection, src.config.path], ["", "source_files/customers.csv"], "the file waits for a connection");
   assert.match(text(document.getElementById("toasts")), /2 file nodes need a file connection/);
 });
 
@@ -3030,7 +3030,7 @@ test("Lookup source: one connection list with every type; the file or table is c
   const opts = findAll(byAttr(root(), "data-role", "endpoint-connection"), (e) => e.tagName === "option").map((o) => text(o));
   assert.deepEqual(opts, ["— select a connection —", "demo_pg (PostgreSQL)", "demo_mysql (MySQL)", "ff_Root (Flat file (CSV))"]);
   assert.equal(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), undefined, "no free-text connection or table fields");
-  assert.match(text(byAttr(root(), "data-role", "endpoint")), /File\s*customers\.csv/, "the converted file is shown");
+  assert.match(text(byAttr(root(), "data-role", "endpoint")), /File\s*source_files\/customers\.csv/, "the converted file is shown");
   assert.ok(find(root(), (e) => e.classList && e.classList.contains("field") && text(e).startsWith("Column types")), "a file lookup has column types");
   assert.equal(lkpBtn("lookup-override"), undefined);
 });

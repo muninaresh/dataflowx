@@ -3,14 +3,14 @@
   "mapping_id": "m_customer_dedup_exists",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/customer_dedup_rejects.csv"
+    "rejects_path": "target_files/customer_dedup_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_contacts",
       "type": "csv_source",
       "config": {
-        "path": "customer_contacts.csv",
+        "path": "source_files/customer_contacts.csv",
         "schema": { "CUSTOMER_ID": "integer", "UPDATED_AT": "date", "BALANCE": "decimal" }
       }
     },
@@ -18,7 +18,7 @@
       "id": "src_blocked",
       "type": "csv_source",
       "config": {
-        "path": "blocked_customers.csv",
+        "path": "source_files/blocked_customers.csv",
         "schema": { "CUSTOMER_ID": "integer" }
       }
     },
@@ -46,12 +46,12 @@
     {
       "id": "tgt_clean",
       "type": "csv_target",
-      "config": { "path": "out/customer_clean.csv", "strategy": "truncate_load", "confirm_truncate": true }
+      "config": { "path": "target_files/customer_clean.csv", "strategy": "truncate_load", "confirm_truncate": true }
     },
     {
       "id": "tgt_duplicates",
       "type": "csv_target",
-      "config": { "path": "out/customer_duplicates.csv", "strategy": "truncate_load", "confirm_truncate": true }
+      "config": { "path": "target_files/customer_duplicates.csv", "strategy": "truncate_load", "confirm_truncate": true }
     }
   ],
   "edges": [

@@ -3,14 +3,14 @@
   "mapping_id": "mysql_data_driven",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/dd_rejects.csv"
+    "rejects_path": "target_files/dd_rejects.csv"
   },
   "nodes": [
     {
       "id": "src",
       "type": "csv_source",
       "config": {
-        "path": "customers.csv"
+        "path": "source_files/customers.csv"
       }
     },
     {

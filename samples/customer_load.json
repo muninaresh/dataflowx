@@ -5,10 +5,10 @@
     { "name": "p_status", "type": "string", "default": "ACTIVE" },
     { "name": "p_min_balance", "type": "decimal", "default": "1000" }
   ],
-  "settings": { "error_policy": "reject", "rejects_path": "out/customer_rejects.csv" },
+  "settings": { "error_policy": "reject", "rejects_path": "target_files/customer_rejects.csv" },
   "nodes": [
     { "id": "src_customers", "type": "csv_source",
-      "config": { "path": "customers.csv",
+      "config": { "path": "source_files/customers.csv",
                   "schema": { "CUSTOMER_ID": "integer", "BALANCE": "decimal", "SIGNUP_DATE": "date" } } },
     { "id": "flt_active", "type": "filter",
       "config": { "condition": "STATUS = $p_status AND BALANCE > $p_min_balance" } },
@@ -17,7 +17,7 @@
         { "name": "NAME_UPPER", "expr": "UPPER(TRIM(CUSTOMER_NAME))", "type": "string" },
         { "name": "TIER", "expr": "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')" } ] } },
     { "id": "tgt_customers", "type": "csv_target",
-      "config": { "path": "out/active_customers.csv", "strategy": "truncate_load", "confirm_truncate": true,
+      "config": { "path": "target_files/active_customers.csv", "strategy": "truncate_load", "confirm_truncate": true,
                   "fields": [
                     { "target": "CUSTOMER_KEY", "source": "CUSTOMER_ID" },
                     { "target": "CUSTOMER_NAME", "source": "NAME_UPPER" },

@@ -5,10 +5,10 @@
     { "name": "p_status", "type": "string", "default": "ACTIVE" },
     { "name": "p_min_balance", "type": "decimal", "default": "1000" }
   ],
-  "settings": { "error_policy": "reject", "rejects_path": "out/mysql_customer_rejects.csv" },
+  "settings": { "error_policy": "reject", "rejects_path": "target_files/mysql_customer_rejects.csv" },
   "nodes": [
     { "id": "src", "type": "csv_source",
-      "config": { "path": "customers.csv",
+      "config": { "path": "source_files/customers.csv",
                   "schema": { "CUSTOMER_ID": "integer", "BALANCE": "decimal", "SIGNUP_DATE": "date" } } },
     { "id": "flt", "type": "filter",
       "config": { "condition": "STATUS = $p_status AND BALANCE > $p_min_balance" } },

@@ -9,6 +9,7 @@ Three layers:
 import copy, csv, json, re, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
+from tests.sample_files import stage_sources
 
 from engine import target_ops as to
 from engine.connectors import mysql as my
@@ -805,7 +806,7 @@ class WithOtherTransformations(unittest.TestCase):
         sample = json.loads((self.SAMPLES / "customer_validation.json").read_text())
         dv = [n for n in sample["nodes"] if n["type"] == "data_validation"][0]
         tmp = tempfile.mkdtemp()
-        (Path(tmp) / "customers.csv").write_text((self.SAMPLES / "customers.csv").read_text())
+        stage_sources(tmp, "customers.csv")
         sp = {"spec_version": "1.0", "mapping_id": "m", "settings": {},
               "nodes": [{"id": "src", "type": "csv_source", "config": {"path": "customers.csv"}}, dv,
                         {"id": "tgt", "type": "pg_target", "config": {"connection": "demo", "object": "public.dim", "strategy": "append",

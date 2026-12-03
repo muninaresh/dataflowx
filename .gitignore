@@ -3,5 +3,7 @@ __pycache__/
 .venv/
 node_modules/
 samples/out/
+samples/target_files/*
+!samples/target_files/.gitkeep
 *.dfx-tmp
 .env

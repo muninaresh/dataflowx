@@ -3,14 +3,14 @@
   "mapping_id": "m_orders_pivot",
   "settings": {
     "error_policy": "reject",
-    "rejects_path": "out/orders_pivot_rejects.csv"
+    "rejects_path": "target_files/orders_pivot_rejects.csv"
   },
   "nodes": [
     {
       "id": "src_orders",
       "type": "csv_source",
       "config": {
-        "path": "orders.csv",
+        "path": "source_files/orders.csv",
         "schema": {
           "ORDER_ID": "integer",
           "CUSTOMER_ID": "integer",
@@ -46,7 +46,7 @@
       "id": "tgt_wide",
       "type": "csv_target",
       "config": {
-        "path": "out/orders_by_status.csv",
+        "path": "target_files/orders_by_status.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true,
         "fields": [
@@ -89,7 +89,7 @@
       "id": "tgt_long",
       "type": "csv_target",
       "config": {
-        "path": "out/orders_long.csv",
+        "path": "target_files/orders_long.csv",
         "strategy": "truncate_load",
         "confirm_truncate": true,
         "fields": [

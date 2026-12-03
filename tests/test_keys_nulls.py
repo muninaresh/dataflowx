@@ -475,12 +475,13 @@ class SampleMapping(Base):
         import shutil
         from pathlib import Path
         samples = Path(__file__).resolve().parent.parent / "samples"
-        shutil.copy(samples / "customers.csv", self.tmp / "customers.csv")
+        from tests.sample_files import stage_sources
+        stage_sources(self.tmp, "customers.csv")
         from engine.runner import run_spec
         res = run_spec(json.loads((samples / "customer_keys.json").read_text()), None, str(self.tmp))
         self.assertEqual(res["status"], "succeeded_with_warnings", res)       # customer 4 has a BALANCE that is not a number
         self.assertTrue(res["balanced"], res["nodes"])
-        good, bad = self.read("out/customers_keyed.csv"), self.read("out/customers_null_rows.csv")
+        good, bad = self.read("target_files/customers_keyed.csv"), self.read("target_files/customers_null_rows.csv")
         self.assertEqual([r["CUSTOMER_ID"] for r in good], ["1", "2", "3", "5", "7", "8"])
         self.assertEqual([r["CUSTOMER_ID"] for r in bad], ["6"])
         self.assertEqual([r["CUSTOMER_SK"] for r in good], ["1000", "1001", "1002", "1003", "1004", "1005"])

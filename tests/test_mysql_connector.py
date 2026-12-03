@@ -16,6 +16,7 @@ from engine.connectors import mysql as my
 from engine.connectors import postgres as pg
 from engine.runner import run_spec
 from engine.spec import build_plan
+from tests.sample_files import stage_sources
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 PASSWORD = "SECRETPW-123"
@@ -250,7 +251,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.server = FakeServer()
         self.tmp = Path(tempfile.mkdtemp())
-        shutil.copy(SAMPLES / "customers.csv", self.tmp / "customers.csv")
+        stage_sources(self.tmp, "customers.csv")
         p = mock.patch.dict(sys.modules, self.server.module()); p.start(); self.addCleanup(p.stop)
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
@@ -596,7 +597,7 @@ class ShippedSampleTests(Base):
         self.server.tables["dfx_mysql_demo.customers_dim"] = self.server.tables.pop("testdb.dim")
         self.server.databases.append("dfx_mysql_demo")
         self.cfg = dict(CFG, database="dfx_mysql_demo")
-        (self.tmp / "out").mkdir(exist_ok=True)
+        (self.tmp / "target_files").mkdir(exist_ok=True)
 
     def load(self, name):
         return json.loads((SAMPLES / name).read_text())
@@ -606,14 +607,14 @@ class ShippedSampleTests(Base):
         self.assertEqual(res["status"], "succeeded_with_warnings", res)
         self.assertEqual((res["nodes"]["src"]["rows_in"], res["nodes"]["tgt"]["written"], res["rejected_total"]), (8, 3, 2))
         self.assertEqual(visible(self.server.rows("dfx_mysql_demo.customers_dim")), EXPECTED)
-        self.assertEqual(len(list(csv.reader(open(self.tmp / "out" / "mysql_customer_rejects.csv")))), 3)   # header + the 2 bad CSV rows
+        self.assertEqual(len(list(csv.reader(open(self.tmp / "target_files" / "mysql_customer_rejects.csv")))), 3)   # header + the 2 bad CSV rows
 
     def test_mysql_to_csv_sample(self):
         self.server.source = {"columns": ["customer_id", "customer_name", "balance", "is_vip"],
                               "rows": [(1, "alice rao", decimal.Decimal("15000.50"), 1), (2, "  bob khan ", decimal.Decimal("800.00"), 0)]}
         res = self.run_spec(self.load("mysql_to_csv.json"), resolver=lambda n: dict(self.cfg))
         self.assertEqual(res["status"], "succeeded", res)
-        rows = list(csv.DictReader(open(self.tmp / "out" / "mysql_active_customers.csv")))
+        rows = list(csv.DictReader(open(self.tmp / "target_files" / "mysql_active_customers.csv")))
         self.assertEqual([(r["customer_id"], r["balance"], r["is_vip"]) for r in rows], [("1", "15000.50", "1"), ("2", "800.00", "0")])
 
     def test_cli_connection_file_resolver(self):
@@ -823,7 +824,7 @@ class RegistrationAndIsolationTests(unittest.TestCase):
         self.assertTrue({"mysql_source", "mysql_target", "pg_source", "pg_target", "csv_source", "csv_target"} <= set(ALL_OPS))
 
     def test_engine_runs_without_the_driver_for_file_only_mappings(self):
-        tmp = Path(tempfile.mkdtemp()); shutil.copy(SAMPLES / "customers.csv", tmp / "customers.csv")
+        tmp = Path(tempfile.mkdtemp()); stage_sources(tmp, "customers.csv")
         sp = spec(); sp["nodes"][3] = {"id": "tgt", "type": "csv_target", "config": {"path": "out/o.csv", "strategy": "truncate_load", "confirm_truncate": True}}
         with mock.patch.dict(sys.modules, {"pymysql": None}):
             res = run_spec(sp, None, str(tmp))

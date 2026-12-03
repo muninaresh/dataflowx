@@ -8,6 +8,7 @@ from pathlib import Path
 
 from engine.analysis import analyze_spec
 from engine.runner import run_spec
+from tests.sample_files import stage_sources
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = json.loads((ROOT / "samples" / "m12_lookup_window_router.json").read_text())
@@ -21,8 +22,7 @@ def read(path):
 class Sample(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        for f in ("orders.csv", "customers.csv"):
-            shutil.copy(ROOT / "samples" / f, self.tmp / f)
+        stage_sources(self.tmp, "orders.csv", "customers.csv")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -40,21 +40,20 @@ class Sample(unittest.TestCase):
 
     def test_the_sample_values_are_the_hand_worked_ones(self):
         run_spec(SAMPLE, None, str(self.tmp))
-        large = read(self.tmp / "out" / "m12_large.csv")
+        large = read(self.tmp / "target_files" / "m12_large.csv")
         self.assertEqual([(r["ORDER_ID"], r["CUST_NAME"]) for r in large], [("100", "alice rao"), ("104", "esha patel"), ("106", "gita menon")])
         first = large[0]
         self.assertEqual((first["ORDER_NO"], first["PREV_AMOUNT"], first["RUNNING_TOTAL"]), ("1", "", "250.00"))
-        other = {r["ORDER_ID"]: r for r in read(self.tmp / "out" / "m12_other.csv")}
+        other = {r["ORDER_ID"]: r for r in read(self.tmp / "target_files" / "m12_other.csv")}
         self.assertEqual((other["101"]["ORDER_NO"], other["101"]["PREV_AMOUNT"], other["101"]["RUNNING_TOTAL"], other["101"]["AVG_LAST_2"]), ("2", "250.00", "349.50", "174.75"))
         self.assertEqual(other["107"]["CUST_NAME"], "(unknown customer)")                  # customer 9 does not exist
-        self.assertEqual([r["ORDER_ID"] for r in read(self.tmp / "out" / "m12_refunded.csv")], ["103"])
+        self.assertEqual([r["ORDER_ID"] for r in read(self.tmp / "target_files" / "m12_refunded.csv")], ["103"])
 
 
 class ValidationAnswer(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        for f in ("orders.csv", "customers.csv"):
-            shutil.copy(ROOT / "samples" / f, self.tmp / f)
+        stage_sources(self.tmp, "orders.csv", "customers.csv")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)

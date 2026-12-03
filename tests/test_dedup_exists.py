@@ -655,8 +655,8 @@ class WithDataValidation(unittest.TestCase):
             {"from": "dv_customers.invalid", "to": "dd.in"}, {"from": "dd.out", "to": "tgt_dd.in"},
             {"from": "dv_customers.invalid", "to": "ex.primary"}, {"from": "dv_customers.out", "to": "ex.reference"}, {"from": "ex.out", "to": "tgt_ex.in"}]
         tmp = Path(tempfile.mkdtemp())
-        for f in root.joinpath("samples").glob("*.csv"):
-            shutil.copy(f, tmp / f.name)
+        from tests.sample_files import stage_sources
+        stage_sources(tmp)
         try:
             refused = run_spec(spec, None, str(tmp))                                    # the VALID output has no validation columns (unless flag mode / valid_metadata)
             self.assertEqual(refused["status"], "failed")
