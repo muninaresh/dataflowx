@@ -8,9 +8,20 @@ import { mappingExplorer } from "./explorer.js";
 import { newEditorState, interpretCheck } from "./expr_editor.js";
 import { incomingTypes, portTypes, matchProblems, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
 import { closeModal } from "./modal.js";
+import { icon, iconPath, statusBadge, breadcrumbs } from "./components.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 
 const W = 190, H = 62;
+
+// Presentation only: a colour and an icon per node type. Unknown types fall back to the group's look.
+const TYPE_LOOK = {
+  filter: ["#7C3AED", "filter"], expression: ["#F59E0B", "sigma"], joiner: ["#16A34A", "join"], aggregator: ["#0EA5E9", "sigma"], sorter: ["#64748B", "sort"],
+  router: ["#EC4899", "branch"], lookup: ["#F97316", "database"], window: ["#8B5CF6", "layout"], union: ["#14B8A6", "join"],
+  deduplicate: ["#0D9488", "copy"], remove_null_rows: ["#0D9488", "filter"], row_existence: ["#0D9488", "search"], hash_key: ["#6366F1", "shield"], surrogate_key: ["#6366F1", "shield"],
+  pivot: ["#A855F7", "layout"], unpivot: ["#A855F7", "layout"], data_validation: ["#DC6B19", "shield"],
+};
+const GROUP_LOOK = { Sources: ["#0891B2", "database"], Transformations: ["#3B82F6", "flow"], Targets: ["#2563EB", "database"] };
+const lookOf = (type, info) => TYPE_LOOK[type] || GROUP_LOOK[info.group] || ["#3B82F6", "flow"];
 
 const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + "…" : String(t));
 const closest = (el, cls) => {
@@ -93,12 +104,21 @@ export async function designerPage(root, routeParams) {
       const sel = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const stat = stats[n.id];
       const line3 = stat ? M.statLine(stat, n.type) : info.label;
+      const [color, ic] = lookOf(n.type, info);
+      const done = stat && !bad;
       const g = s("g", { class: `node${sel ? " selected" : ""}${bad ? " err" : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
-        s("rect", { class: "box", width: W, height: hOf(n), rx: 8 }),
-        s("rect", { class: "stripe", width: 6, height: hOf(n), rx: 3, fill: info.color }),
-        s("text", { class: "t1", x: 16, y: 21 }, clip(n.id, 20)),
-        s("text", { class: "t2", x: 16, y: 39 }, M.summary(n)),
+        s("rect", { class: "box", width: W, height: hOf(n), rx: 10 }),
+        s("rect", { class: "stripe", width: 5, height: hOf(n) - 16, x: 0, y: 8, rx: 2.5, fill: color }),
+        s("circle", { class: "nicon-bg", cx: 28, cy: 22, r: 13, fill: color }),
+        s("g", { transform: "translate(19.5 13.5) scale(.72)" }, s("path", { class: "nicon", d: iconPath(ic), stroke: color })),
+        s("svg", { x: 48, y: 6, width: W - 74, height: 18, overflow: "hidden" }, s("text", { class: "t1", x: 0, y: 14 }, clip(n.id, 20))),
+        s("svg", { x: 48, y: 24, width: W - 74, height: 16, overflow: "hidden" }, s("text", { class: "t2", x: 0, y: 12 }, M.summary(n))),   // clipped by the box, text kept whole
+        
         s("text", { class: "t3", x: 16, y: 55 }, clip(line3, 30)),
+        bad ? s("circle", { class: "vmark bad", cx: W - 14, cy: 14, r: 7 }) : null,
+        done ? s("circle", { class: "vmark ok", cx: W - 14, cy: 14, r: 7 }) : null,
+        done ? s("path", { class: "vglyph", d: "M-3 0l2 2 4-4", transform: `translate(${W - 14} 14)` }) : null,
+        bad ? s("path", { class: "vglyph", d: "M0 -3.5v3.5M0 2.6h.01", transform: `translate(${W - 14} 14)` }) : null,
         bad ? s("title", {}, bad.join("\n")) : null);
       const ports = info.inPorts;
       ports.forEach((p) => {
@@ -313,18 +333,22 @@ export async function designerPage(root, routeParams) {
     } catch (e) { if (!quiet) toast(e.message, "error"); }
   }
 
-  const btn = (label, action, handler, cls = "") => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: handler } }, label);
+  const BTN_ICON = { validate: "checkCircle", "run-draft": "play", publish: "rocket", "run-published": "play" };
+  const btn = (label, action, handler, cls = "") => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: handler } }, BTN_ICON[action] ? icon(BTN_ICON[action], 15) : null, label);
 
   function renderToolbar() {
     const blocked = M.saveBlockers(st.live.errors).length > 0;
     const published = st.versions.length ? `published: ${st.versions.map((v) => v.label).join(", ")}` : "not published yet";
+    const status = st.versions.length ? statusBadge("published") : statusBadge("draft");
     mount(toolbar,
-      h("a", { class: "back", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, "← Mappings"),
-      h("strong", { class: "mname" }, data.name),
-      h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`),
+      h("div", { class: "dhead" },
+        h("div", { class: "breadcrumbs", "aria-label": "Breadcrumb" },
+          h("a", { class: "back", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, icon("chevronLeft", 13), "Mappings")),
+        h("div", { class: "dtitle" }, h("span", { class: "micon" }, icon("flow", 18)), h("strong", { class: "mname" }, data.name), status,
+          h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`))),
       h("span", { class: "spacer" }),
       h("button", { class: `btn ${st.dirty ? "primary" : ""}`, type: "button", "data-action": "save", disabled: st.busy || blocked, on: { click: () => guard(save) },
-        title: blocked ? "Resolve the datatype or column name problems first (see the nodes marked in red)" : null }, "Save"),
+        title: blocked ? "Resolve the datatype or column name problems first (see the nodes marked in red)" : null }, icon("save", 15), "Save"),
       btn("Validate", "validate", () => guard(validate)),
       btn("Run draft", "run-draft", () => guard(() => run(true))),
       btn("Publish…", "publish", () => guard(publish)),
@@ -336,7 +360,7 @@ export async function designerPage(root, routeParams) {
     const box = h("div", { class: "palgroup" }, h("h4", {}, group));
     for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group && !i.legacy)) {
       box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
-        h("span", { class: `dot t-${type}` }), info.label));
+        h("span", { class: `dot t-${type}`, style: `background:${lookOf(type, info)[0]}` }), info.label));
     }
     palette.appendChild(box);
   }
@@ -474,11 +498,13 @@ export async function designerPage(root, routeParams) {
   }
 
   // ---------- assemble ----------
-  const controls = h("div", { class: "zoomctl" },
-    h("button", { class: "btn small", type: "button", "data-action": "zoom-in", on: { click: () => zoom(1.2) } }, "+"),
-    h("button", { class: "btn small", type: "button", "data-action": "zoom-out", on: { click: () => zoom(1 / 1.2) } }, "−"),
-    h("button", { class: "btn small", type: "button", "data-action": "fit", on: { click: fit } }, "Fit"),
-    h("button", { class: "btn small", type: "button", "data-action": "tidy", on: { click: () => { M.autoLayout(st.model, true); touch(); } } }, "Tidy layout"));
+  const ctl = (ic, label, action, handler) => h("button", { class: "btn small", type: "button", "data-action": action, title: label, "aria-label": label, on: { click: handler } }, icon(ic, 16));
+  const controls = h("div", { class: "zoomctl", role: "toolbar", "aria-label": "Canvas controls" },
+    ctl("zoomIn", "Zoom in", "zoom-in", () => zoom(1.2)),
+    ctl("zoomOut", "Zoom out", "zoom-out", () => zoom(1 / 1.2)),
+    h("span", { class: "sep" }),
+    ctl("fit", "Fit to screen", "fit", fit),
+    ctl("layout", "Tidy layout", "tidy", () => { M.autoLayout(st.model, true); touch(); }));
   // Three sections: Mapping Explorer (left); canvas (top right) above a resizable divider; properties panel (bottom right).
   const explorer = mappingExplorer({ projectId: data.project_id, currentId: mappingId, isDisposed: () => disposed,
     onNavigate: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } });

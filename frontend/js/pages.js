@@ -3,25 +3,28 @@ import { h, mount, toast, fmtTime, fmtDuration } from "./ui.js";
 import { get, post, put, del, api, session, ApiError } from "./api.js";
 import { field, textInput, selectInput, checkInput } from "./forms.js";
 import { badge, executionDetail, runResult } from "./results.js";
+import { icon, button, iconButton, statusBadge, pageHeader, breadcrumbs, summaryCard, card, emptyState, errorState, searchInput, filterSelect, filterBar, dataTable, pageOf, pager } from "./components.js";
 import { TEMPLATES } from "./templates.js";
 import { standardizeSpec } from "./endpoint.js";
-import { CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
+import { CONNECTION_TYPES, CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
 
 const go = (hash) => { window.location.hash = hash; };
 const reload = () => window.dispatchEvent(new Event("hashchange"));
 const fail = (e) => toast(e instanceof ApiError ? e.message : `Unexpected error: ${e.message}`, "error");
 const guarded = (fn) => async (...a) => { try { await fn(...a); } catch (e) { fail(e); if (!(e instanceof ApiError)) throw e; } };
 
-// ---------- shared layout: left panel + content with a title row and a New button ----------
-function workArea({ nav, title, crumbs, actions = [], body }) {
+// ---------- shared layout: page header (title, description, actions) + project tabs where a project is open ----------
+// The project tabs keep every route and data-nav hook. On workspace-level pages the same links are already in the sidebar, so that row is hidden there.
+function workArea({ nav, title, description, crumbs, actions = [], body }) {
+  const project = nav.find((n) => n.header);
+  const tabs = h("nav", { class: "projectbar", "aria-label": project ? "Project sections" : "Sections", hidden: !project },
+    project ? h("span", { class: "pname-chip" }, icon("folder", 17), project.header) : null,
+    nav.filter((n) => !n.header).map((n) => h("a", { class: `side${n.active ? " active" : ""}`, href: n.href, "data-nav": n.key, "aria-current": n.active ? "page" : null },
+      n.label, n.soon ? h("small", { class: "soon" }, "not built yet") : null)));
   return h("div", { class: "workarea" },
-    h("aside", { class: "sidenav" }, nav.map((n) => (n.header
-      ? h("div", { class: "sidehead" }, n.header)
-      : h("a", { class: `side${n.active ? " active" : ""}`, href: n.href, "data-nav": n.key }, n.label, n.soon ? h("small", { class: "soon" }, "not built yet") : null)))),
-    h("section", { class: "content" },
-      crumbs ? h("div", { class: "crumbs" }, crumbs) : null,
-      h("div", { class: "pagehead" }, h("h2", {}, title), h("div", { class: "actions" }, actions)),
-      body));
+    h("section", { class: "content" }, tabs,
+      pageHeader({ title, description, crumbs: crumbs ? crumbs : null, actions }),
+      h("div", { class: "pagebody" }, body)));
 }
 
 function newMenu(items) {
@@ -30,7 +33,7 @@ function newMenu(items) {
   for (const it of items) {
     list.appendChild(h("button", { class: "menuitem", type: "button", "data-new": it.key, on: { click: () => { list.setAttribute("hidden", ""); it.onClick(); } } }, it.label));
   }
-  return h("div", { class: "menu" }, h("button", { class: "btn primary", type: "button", "data-action": "new", on: { click: toggle } }, "New ▾"), list);
+  return h("div", { class: "menu" }, h("button", { class: "btn primary", type: "button", "data-action": "new", on: { click: toggle } }, icon("plus", 16), h("span", {}, "New"), icon("chevronDown", 14)), list);
 }
 
 const exploreNav = (active) => [
@@ -54,29 +57,33 @@ async function currentWorkspace() {
   return { list, current: list.find((w) => w.id === want) || list[0] };
 }
 
-const table = (headers, rows) => h("table", { class: "grid" },
-  h("thead", {}, h("tr", {}, headers.map((x) => h("th", {}, x)))),
-  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))));
+const table = (headers, rows) => dataTable(headers, rows);
 
 // ---------- login ----------
 export async function loginPage(root, _p, { onLogin }) {
   let mode = "login";
   const f = { email: "", password: "", org_name: "", display_name: "", workspace_name: "Default" };
   const render = () => {
+    let showPw = false;
+    const pwInput = textInput(f.password, (v) => { f.password = v; }, { type: "password", autocomplete: mode === "login" ? "current-password" : "new-password", "data-role": "login-password" });
+    const toggle = h("button", { class: "iconbtn", type: "button", title: "Show or hide the password", "aria-label": "Show or hide the password", "data-action": "toggle-password", on: { click: () => {
+      showPw = !showPw; pwInput.setAttribute("type", showPw ? "text" : "password"); toggle.replaceChildren(icon(showPw ? "eyeOff" : "eye", 16));
+    } } }, icon("eye", 16));
     const inputs = [
       mode === "register" ? field("Organisation name", textInput(f.org_name, (v) => { f.org_name = v; })) : null,
       mode === "register" ? field("Your name", textInput(f.display_name, (v) => { f.display_name = v; })) : null,
       field("Email", textInput(f.email, (v) => { f.email = v; }, { type: "email", autocomplete: "username" })),
-      field("Password", textInput(f.password, (v) => { f.password = v; }, { type: "password", autocomplete: mode === "login" ? "current-password" : "new-password" }), mode === "register" ? "At least 10 characters." : null),
+      field("Password", h("span", { class: "pwwrap" }, pwInput, toggle), mode === "register" ? "At least 10 characters." : null),
       mode === "register" ? field("First workspace", textInput(f.workspace_name, (v) => { f.workspace_name = v; })) : null,
     ];
-    mount(root, h("div", { class: "login" },
-      h("h1", {}, "DataFlowX"),
+    mount(root, h("div", { class: "loginpage" }, h("div", { class: "login" },
+      h("div", { class: "loginbrand" }, h("span", { class: "logomark" }, "D"), h("h1", {}, "DataFlowX")),
+      h("p", { class: "loginsub" }, mode === "login" ? "Log in to design, run and monitor your data integrations." : "Create your organisation to get started."),
       h("div", { class: "tabs" },
         h("button", { class: `tab${mode === "login" ? " active" : ""}`, type: "button", "data-tab": "login", on: { click: () => { mode = "login"; render(); } } }, "Log in"),
         h("button", { class: `tab${mode === "register" ? " active" : ""}`, type: "button", "data-tab": "register", on: { click: () => { mode = "register"; render(); } } }, "Create organisation")),
       h("div", { class: "form" }, ...inputs,
-        h("button", { class: "btn primary", type: "button", "data-action": "submit", on: { click: guarded(submit) } }, mode === "login" ? "Log in" : "Create and log in"))));
+        h("button", { class: "btn primary", type: "button", "data-action": "submit", on: { click: guarded(submit) } }, mode === "login" ? "Log in" : "Create and log in")))));
   };
   async function submit() {
     if (mode === "register") await post("/auth/register", { org_name: f.org_name, email: f.email, display_name: f.display_name, password: f.password, workspace_name: f.workspace_name || "Default" });
@@ -89,12 +96,25 @@ export async function loginPage(root, _p, { onLogin }) {
   render();
 }
 
-// ---------- Explore: the projects of this organisation ----------
+// ---------- Explore: dashboard of this workspace (summary, projects, recent runs) ----------
+const ago = (iso) => {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "";
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  return fmtTime(iso).slice(0, 10);
+};
+const RUN_TONE = { succeeded: ["ok", "checkCircle"], succeeded_with_warnings: ["warn", "alert"], failed: ["bad", "xCircle"], running: ["info", "clock"] };
+
 export async function explorePage(root) {
   const { list, current } = await currentWorkspace();
-  if (!current) { mount(root, h("div", { class: "content" }, h("p", {}, "This organisation has no workspace yet."))); return; }
+  if (!current) { mount(root, h("div", { class: "content" }, emptyState({ title: "No workspace yet", text: "This organisation has no workspace yet.", icon: "folder" }))); return; }
   session.update({ workspaceId: current.id });
   const projects = await get(`/projects?workspace_id=${current.id}`);
+  let runs = null;                                    // recent runs of the organisation; viewers without run access just do not see the run figures
+  try { runs = await get("/executions?limit=200"); } catch { runs = null; }
   const panel = h("div", {});
   const form = { name: "", description: "" };
   const openForm = () => mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New project"),
@@ -107,16 +127,50 @@ export async function explorePage(root) {
           go(`#/project/${p.id}/mappings`);
         }) } }, "Create project"),
         h("button", { class: "btn", type: "button", on: { click: () => mount(panel) } }, "Cancel")))));
+
+  const totalMappings = projects.reduce((n, p) => n + Number(p.mapping_count || 0), 0);
+  const summaries = [
+    summaryCard({ label: "Projects", value: projects.length, icon: "folder", tone: "blue", role: "sum-projects" }),
+    summaryCard({ label: "Mappings", value: totalMappings, icon: "flow", tone: "indigo", role: "sum-mappings" }),
+  ];
+  if (runs) {
+    const done = runs.filter((r) => r.status !== "running");
+    const ok = done.filter((r) => r.status === "succeeded" || r.status === "succeeded_with_warnings").length;
+    const hint = runs.length >= 200 ? "latest 200 runs" : null;
+    summaries.push(summaryCard({ label: "Runs", value: runs.length, icon: "play", tone: "blue", hint, role: "sum-runs" }),
+      summaryCard({ label: "Success rate", value: done.length ? `${((ok / done.length) * 100).toFixed(1)}%` : "—", icon: "checkCircle", tone: "green", hint: done.length ? `${ok} of ${done.length} finished runs` : "no finished runs yet", role: "sum-success" }));
+  }
+
+  // projects table with search and paging (all projects stay reachable)
+  const st = { q: "", page: 1 };
+  const tableBox = h("div", {});
+  const paint = () => {
+    const q = st.q.trim().toLowerCase();
+    const rows = projects.filter((p) => !q || `${p.name} ${p.description || ""}`.toLowerCase().includes(q));
+    const pg = pageOf(rows, st.page, 10); st.page = pg.page;
+    mount(tableBox, projects.length
+      ? [rows.length ? dataTable(["Name", "Description", "Mappings", "Updated"], pg.items.map((p) => [
+        h("a", { href: `#/project/${p.id}/mappings`, "data-project": p.id }, p.name), p.description || "", p.mapping_count, fmtTime(p.updated_at)])) : emptyState({ title: "No project matches", text: "Try a different search.", icon: "search" }),
+        pager(pg, (n) => { st.page = n; paint(); })]
+      : emptyState({ title: "No projects yet", text: "A project holds your mappings, sessions and run history. Use New to create the first one.", icon: "folder" }));
+  };
+  paint();
+
+  const feed = runs === null ? null : card({ title: "Recent execution activity", action: h("a", { href: "#/runs" }, "View all"), role: "activity", body: runs.length
+    ? h("ul", { class: "feed" }, runs.slice(0, 6).map((r) => { const [tone, ic] = RUN_TONE[r.status] || ["info", "clock"];
+      return h("li", {}, h("span", { class: `fi ${tone}` }, icon(ic, 17)), h("div", {}, h("a", { href: `#/runs/${r.id}` }, r.mapping_name), " ", statusBadge(r.status), h("span", { class: "when" }, `${ago(r.started_at)}${r.finished_at ? ` · ${fmtDuration(r.started_at, r.finished_at)}` : ""}`))); }))
+    : emptyState({ title: "No runs yet", text: "Run a mapping from the designer and its result appears here.", icon: "play" }) });
+
   mount(root, workArea({
-    nav: exploreNav("projects"), title: "Projects",
+    nav: exploreNav("projects"), title: "Projects", description: "Design and run data integrations in this workspace.",
     actions: [
       list.length > 1 ? selectInput(current.id, list.map((w) => [w.id, w.name]), (v) => { session.update({ workspaceId: v }); reload(); }) : h("span", { class: "help" }, `Workspace: ${current.name}`),
       newMenu([{ key: "project", label: "New project", onClick: openForm }]),
     ],
-    body: [panel, projects.length
-      ? table(["Name", "Description", "Mappings", "Updated"], projects.map((p) => [
-        h("a", { href: `#/project/${p.id}/mappings`, "data-project": p.id }, p.name), p.description || "", p.mapping_count, fmtTime(p.updated_at)]))
-      : h("p", { class: "help" }, "No projects yet. Use New to create the first one.")],
+    body: [panel, h("div", { class: "summaries" }, summaries),
+      h("div", { class: feed ? "dashgrid" : "" },
+        card({ title: "Projects", role: "projects", action: searchInput("", (v) => { st.q = v; st.page = 1; paint(); }, "Search projects…", "search-projects"), body: tableBox }),
+        feed)],
   }));
 }
 
@@ -128,7 +182,7 @@ export async function projectArea(root, [projectId, area = "mappings", sub]) {
   const builders = { mappings: (a) => folderArea({ ...a, kind: "mappings" }), sessions: (a) => folderArea({ ...a, kind: "sessions" }), workflows: soonArea, connections: connectionsArea, runs: runsArea };
   const key = builders[area] ? area : "mappings";
   const part = await builders[key]({ project, workspace: current, sub, area: key });
-  mount(root, workArea({ nav: projectNav(project, key), crumbs: part.crumbs, title: part.title, actions: part.actions, body: part.body }));
+  mount(root, workArea({ nav: projectNav(project, key), crumbs: part.crumbs, title: part.title, description: part.description, actions: part.actions, body: part.body }));
 }
 
 // Folders are shared by all asset types of a project; each area shows its own kind of asset.
@@ -137,7 +191,9 @@ const KINDS = {
     title: "Mappings", list: (project) => get(`/projects/${project.id}/mappings`),
     headers: ["Type", "Name", "Revision", "Published", "Updated"],
     folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at)],
-    row: (m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version || "—", fmtTime(m.updated_at)],
+    row: (m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version ? [statusBadge("published"), " ", m.latest_version] : statusBadge("draft"), fmtTime(m.updated_at)],
+    statusOf: (m) => (m.latest_version ? "published" : "draft"), statusOptions: [["", "All statuses"], ["published", "Published"], ["draft", "Draft"]],
+    description: "Manage and design your data mappings.",
     empty: "No mappings or folders yet. Use New to create one.", newKey: "mapping", newLabel: "New mapping",
   },
   sessions: {
@@ -146,10 +202,12 @@ const KINDS = {
     folderRow: (f, link) => ["Folder", link, "", "", "", ""],
     row: (t) => ["Session", h("a", { href: `#/session/${t.id}`, "data-session": t.id }, t.name), t.mapping_name, t.version_label || "latest published",
       t.last_status ? [badge(t.last_status), " ", fmtTime(t.last_run_at)] : "—",
-      h("button", { class: "btn small", type: "button", "data-action": "run-session", "data-session": t.id, on: { click: guarded(async () => {
+      h("button", { class: "btn small primary", type: "button", "data-action": "run-session", "data-session": t.id, on: { click: guarded(async () => {
         const r = await post(`/sessions/${t.id}/run`);
         toast(`${t.name}: ${r.status}`, r.status === "failed" ? "error" : "ok"); reload();
-      }) } }, "Run")],
+      }) } }, icon("play", 12), "Run")],
+    description: "A session runs a published mapping with its own parameter values.",
+    statusOf: (t) => t.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["running", "Running"]],
     empty: "No sessions yet. A session runs a published mapping with its own parameter values. Use New to create one.", newKey: "session", newLabel: "New session",
   },
 };
@@ -162,7 +220,6 @@ async function folderArea({ project, sub, kind }) {
   const here = folder ? folder.id : null;
   const chain = [];
   for (let f = folder; f; f = folders.find((x) => x.id === f.parent_id)) chain.unshift(f);
-  const crumbs = [h("a", { href: `#/project/${project.id}/${kind}` }, project.name), ...chain.flatMap((f) => [" / ", h("a", { href: `#/project/${project.id}/${kind}/${f.id}` }, f.name)])];
   const panel = h("div", {});
   const close = () => mount(panel);
   const cancel = h("button", { class: "btn", type: "button", on: { click: close } }, "Cancel");
@@ -204,13 +261,37 @@ async function folderArea({ project, sub, kind }) {
         : h("div", {}, h("p", {}, "This project has no mappings yet. Create a mapping first."), cancel)));
   };
   const menu = [{ key: cfg.newKey, label: cfg.newLabel, onClick: kind === "mappings" ? newMapping : newSession }, { key: "folder", label: "New folder", onClick: newFolder }];
-  const rows = [
-    ...folders.filter((f) => (f.parent_id || null) === here).map((f) => cfg.folderRow(f, h("a", { href: `#/project/${project.id}/${kind}/${f.id}`, "data-folder": f.id }, f.name))),
-    ...items.filter((i) => (i.folder_id || null) === here).map(cfg.row),
-  ];
+  const st = { q: "", status: "", page: 1 };
+  const listBox = h("div", {});
+  const here_items = items.filter((i) => (i.folder_id || null) === here);
+  const here_folders = folders.filter((f) => (f.parent_id || null) === here);
+  const paint = () => {
+    const q = st.q.trim().toLowerCase();
+    const filtering = !!(q || st.status);
+    const shown = here_items.filter((i) => (!q || String(i.name).toLowerCase().includes(q)) && (!st.status || cfg.statusOf(i) === st.status));
+    const rows = [
+      ...(filtering ? [] : here_folders.map((f) => cfg.folderRow(f, h("a", { href: `#/project/${project.id}/${kind}/${f.id}`, "data-folder": f.id }, f.name)))),
+      ...shown.map(cfg.row),
+    ];
+    const pg = pageOf(rows, st.page, 12); st.page = pg.page;
+    mount(listBox, rows.length
+      ? [dataTable(cfg.headers, pg.items), pager(pg, (n) => { st.page = n; paint(); })]
+      : emptyState({ title: filtering ? "Nothing matches" : (folder ? "This folder is empty" : "Nothing here yet"), text: filtering ? `No ${kind} match the filters.` : (folder ? "This folder is empty." : cfg.empty), icon: filtering ? "search" : (kind === "mappings" ? "flow" : "list") }));
+  };
+  paint();
+  const searchEl = searchInput("", (v) => { st.q = v; st.page = 1; paint(); }, `Search ${kind}…`, "search-list");
+  const statusEl = filterSelect("", cfg.statusOptions, (v) => { st.status = v; st.page = 1; paint(); }, "Status", "filter-status");
+  const bar = filterBar(searchEl, statusEl,
+    button("Reset", { action: "reset-filters", onClick: () => {
+      st.q = ""; st.status = ""; st.page = 1;
+      const input = searchEl.children.find ? searchEl.children.find((c) => c.tagName && c.tagName.toLowerCase() === "input") : searchEl.querySelector("input");
+      if (input) input.value = ""; statusEl.value = ""; paint();
+    } }));
   return {
-    crumbs, title: folder ? folder.name : cfg.title, actions: [newMenu(menu)],
-    body: [panel, rows.length ? table(cfg.headers, rows) : h("p", { class: "help" }, folder ? "This folder is empty." : cfg.empty)],
+    crumbs: [h("a", { href: `#/project/${project.id}/${kind}` }, project.name), ...chain.flatMap((f) => [" / ", h("a", { href: `#/project/${project.id}/${kind}/${f.id}` }, f.name)])],
+    title: folder ? folder.name : cfg.title, description: folder ? null : cfg.description, actions: [newMenu(menu)],
+    body: [card({ role: "list", body: [bar, listBox] }), h("div", { class: "panelslot" }, panel)],   // the form sits first on screen (CSS order) and last in the page, so the list filters come first for keyboard users
+
   };
 }
 
@@ -293,12 +374,18 @@ async function connectionsBody(workspace) {
   const body = [
     h("p", { class: "help" }, `Connections belong to the workspace “${workspace.name}” and are shared by all its projects. Database connections (db_…) store where the data lives and its login; file connections (ff_…) point at a folder of flat files. Passwords are hidden while typed, stored encrypted and never shown again.`),
     panel,
+    h("h3", { class: "sectiontitle" }, "Connection types"),
+    h("div", { class: "connectors", "data-role": "connectors" }, CONNECTION_TYPES.map(([type, label, category]) =>
+      h("button", { class: `connector ${category}`, type: "button", "data-connector": type, title: `New ${label} connection`, on: { click: () => openForm(null, switchType(blankConnection("postgres"), type)) } },
+        h("span", { class: "cicon" }, icon(category === "file" ? "file" : "database", 22)),
+        h("span", {}, h("strong", {}, label), h("small", {}, category === "file" ? "Folder of flat files" : "Database server"))))),
+    h("h3", { class: "sectiontitle" }, "Configured connections"),
     conns.length ? table(["Name", "Category", "Type", "Server / folder", "Database", "User", "Password", ""], conns.map((c) => [c.name, categoryLabel(c.category || (isFileType(c.type) ? "file" : "database")), typeLabel(c.type), whereOf(c), c.config.database || "—", c.config.user || "—", passwordLabel(c),
-      [h("button", { class: "btn small", type: "button", "data-action": "test", "data-conn": c.name, on: { click: guarded(async () => {
+      [h("button", { class: "btn small", type: "button", "data-action": "test", "data-conn": c.name, title: "Test this connection", on: { click: guarded(async () => {
         const r = await post(`/connections/${c.id}/test`);
         mount(out, h("p", { class: r.ok ? "good" : "bad" }, testMessage(r, c.name)));
-      }) } }, "Test"),
-      h("button", { class: "btn small", type: "button", "data-action": "edit", "data-conn": c.name, on: { click: () => openForm(c) } }, "Edit"),
+      }) } }, icon("check", 12), "Test"),
+      h("button", { class: "btn small", type: "button", "data-action": "edit", "data-conn": c.name, on: { click: () => openForm(c) } }, icon("edit", 12), "Edit"),
       isFileType(c.type)
         ? h("button", { class: "btn small", type: "button", "data-action": "browse", "data-conn": c.name, on: { click: guarded(async () => {
           const r = await get(`/connections/${c.id}/files`);
@@ -309,17 +396,17 @@ async function connectionsBody(workspace) {
           const r = await get(`/connections/${c.id}/preview?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(previewForm.table)}&limit=20`);
           mount(out, h("p", {}, `${c.name}: ${schema}.${previewForm.table} (first ${r.rows.length} rows)`), table(r.columns, r.rows.map((row) => row.map((v) => (v === null ? "∅" : String(v))))));
         }) } }, "Preview table"),
-      h("button", { class: "btn small danger", type: "button", on: { click: guarded(async () => { if (window.confirm(`Delete connection ${c.name}?`)) { await del(`/connections/${c.id}`); reload(); } }) } }, "Delete")]]))
-      : h("p", { class: "help" }, "No connections yet. Use New → New connection to create one."),
+      h("button", { class: "btn small danger", type: "button", "data-action": "delete-connection", "data-conn": c.name, on: { click: guarded(async () => { if (window.confirm(`Delete connection ${c.name}?`)) { await del(`/connections/${c.id}`); reload(); } }) } }, icon("trash", 12), "Delete")]]))
+      : emptyState({ title: "No connections yet", text: "Use New → New connection, or pick a connection type above.", icon: "plug" }),
     conns.some((c) => !isFileType(c.type)) ? h("div", { class: "form inline" }, h("span", {}, "Preview uses: "), textInput(previewForm.schema, (v) => { previewForm.schema = v; }, { placeholder: "schema / database" }), textInput(previewForm.table, (v) => { previewForm.table = v; }, { placeholder: "table" })) : null,
     out,
   ];
-  return { body, actions: [newMenu([{ key: "connection", label: "New connection", onClick: () => openForm() }])] };
+  return { description: "Manage your data source and target connections.", body, actions: [newMenu([{ key: "connection", label: "New connection", onClick: () => openForm() }])] };
 }
 
 async function connectionsArea({ workspace }) {
   const { body, actions } = await connectionsBody(workspace);
-  return { title: "Connections", actions, body };
+  return { title: "Connections", description: "Manage your data source and target connections.", actions, body };
 }
 
 async function runsArea({ project, sub }) {
@@ -328,14 +415,34 @@ async function runsArea({ project, sub }) {
     return { crumbs: [h("a", { href: `#/project/${project.id}/runs` }, "Run history")], title: "Run detail", body: executionDetail(ex) };
   }
   const rows = await get(`/executions?project_id=${project.id}&limit=50`);
-  return { title: "Run history", body: runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`) };
+  return { title: "Run history", description: "View and monitor your mapping execution history.", body: runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`) };
 }
 
-function runsTable(rows, hrefOf) {
-  return rows.length
-    ? table(["Started", "Finished", "Took", "Mapping", "Session", "Revision", "Version", "Status"], rows.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)),
-      r.finished_at ? fmtTime(r.finished_at) : "running…", fmtDuration(r.started_at, r.finished_at), r.mapping_name, r.session_name || "—", r.revision, r.version || "draft", badge(r.status)]))
-    : h("p", { class: "help" }, "No runs yet. Run a mapping from the designer.");
+// Run history: filters work on the runs already loaded (the API returns the latest 50); nothing is invented.
+const RANGES = [["", "Any time"], ["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]];
+function runsTable(rows, hrefOf, refresh) {
+  if (!rows.length) return emptyState({ title: "No runs yet", text: "Run a mapping from the designer or a session and it appears here.", icon: "history" });
+  const st = { status: "", mapping: "", range: "", page: 1 };
+  const box = h("div", {});
+  const mappings = [...new Set(rows.map((r) => r.mapping_name))].sort();
+  const paint = () => {
+    const since = st.range ? Date.now() - Number(st.range) * 86400000 : 0;
+    const shown = rows.filter((r) => (!st.status || r.status === st.status) && (!st.mapping || r.mapping_name === st.mapping) && (!since || new Date(r.started_at).getTime() >= since));
+    const pg = pageOf(shown, st.page, 12); st.page = pg.page;
+    mount(box, shown.length
+      ? [dataTable(["Started", "Finished", "Took", "Mapping", "Session", "Revision", "Version", "Status"], pg.items.map((r) => [h("a", { href: hrefOf(r), "data-run": r.id }, fmtTime(r.started_at)),
+        r.finished_at ? fmtTime(r.finished_at) : "running…", fmtDuration(r.started_at, r.finished_at), r.mapping_name, r.session_name || "—", r.revision, r.version || "draft", badge(r.status)])),
+        pager(pg, (n) => { st.page = n; paint(); })]
+      : emptyState({ title: "No runs match", text: "Change or reset the filters.", icon: "search" }));
+  };
+  paint();
+  const sel = (opts, key, label, role) => filterSelect("", opts, (v) => { st[key] = v; st.page = 1; paint(); }, label, role);
+  const status = sel([["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["running", "Running"]], "status", "Status", "filter-status");
+  const mapping = sel([["", "All mappings"], ...mappings.map((m) => [m, m])], "mapping", "Mapping", "filter-mapping");
+  const range = sel(RANGES, "range", "Date range", "filter-range");
+  return card({ role: "runs", body: [filterBar(range, mapping, status,
+    button("Reset", { action: "reset-filters", onClick: () => { st.status = ""; st.mapping = ""; st.range = ""; st.page = 1; status.value = ""; mapping.value = ""; range.value = ""; paint(); } }),
+    h("span", { class: "spacer" }), button("Refresh", { icon: "refresh", action: "refresh", onClick: () => (refresh ? refresh() : reload()) })), box] });
 }
 
 // ---------- workspace-level pages (reachable from Explore) ----------
@@ -343,7 +450,7 @@ export async function connectionsPage(root) {
   const { current } = await currentWorkspace();
   if (!current) { mount(root, h("div", { class: "content" }, h("p", {}, "No workspace."))); return; }
   const { body, actions } = await connectionsBody(current);
-  mount(root, workArea({ nav: exploreNav("connections"), title: "Connections", actions, body }));
+  mount(root, workArea({ nav: exploreNav("connections"), title: "Connections", description: "Manage your data source and target connections.", actions, body }));
 }
 
 export async function runsPage(root, [executionId]) {
@@ -353,7 +460,7 @@ export async function runsPage(root, [executionId]) {
     return;
   }
   const rows = await get("/executions?limit=50");
-  mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", body: runsTable(rows, (r) => `#/runs/${r.id}`) }));
+  mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", description: "View and monitor your mapping execution history.", body: runsTable(rows, (r) => `#/runs/${r.id}`) }));
 }
 
 // ---------- one session: settings, parameters, run, history ----------

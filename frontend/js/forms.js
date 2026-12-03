@@ -810,8 +810,12 @@ function joinerOutputs(ctx, node, types) {
   const box = h("div", { class: "outcols", "data-role": "output-columns" });
   const count = h("span", { class: "outcount", "data-role": "output-count" });
   // The rows shown: the saved list (in its order) plus every incoming column that is not in it yet. Not customised: every column, right-hand names as the default naming gives them.
+  // The name a column has when nothing was typed: a right column whose name is already used on the left gets the prefix (right_CUSTOMER_ID).
+  let defaultName = (side, n) => n;
   const build = () => {
     const left = ctx.fields("left"), right = ctx.fields("right"), ty = types();
+    const dnames = new Map(joinerRightNames(left, right, prefix()));
+    defaultName = (side, n) => (side === "right" && dnames.has(n) ? dnames.get(n) : n);
     const have = (side, n) => (side === "left" ? left : right).includes(n);
     const type = (side, n) => (side === "left" ? ty.left : ty.right)[n];
     if (!Array.isArray(c.output_columns)) {
@@ -820,8 +824,8 @@ function joinerOutputs(ctx, node, types) {
         .map((r) => ({ ...r, type: type(r.side, r.name), missing: false }));
     }
     const saved = c.output_columns.filter((o) => o && o.name && (o.side === "left" || o.side === "right"));
-    const rows = saved.map((o) => ({ side: o.side, name: o.name, output: o.output || o.name, include: o.include !== false, type: type(o.side, o.name), missing: !have(o.side, o.name) }));
-    for (const side of ["left", "right"]) for (const n of side === "left" ? left : right) if (!saved.some((o) => o.side === side && o.name === n)) rows.push({ side, name: n, output: n, include: false, type: type(side, n), missing: false, fresh: true });
+    const rows = saved.map((o) => ({ side: o.side, name: o.name, output: o.output || defaultName(o.side, o.name), include: o.include !== false, type: type(o.side, o.name), missing: !have(o.side, o.name) }));
+    for (const side of ["left", "right"]) for (const n of side === "left" ? left : right) if (!saved.some((o) => o.side === side && o.name === n)) rows.push({ side, name: n, output: defaultName(side, n), include: false, type: type(side, n), missing: false, fresh: true });
     return rows;
   };
   let rows = build();
@@ -848,7 +852,7 @@ function joinerOutputs(ctx, node, types) {
     const line = (r, i) => {
       const note = h("small", { class: "onote" });
       const name = h("input", { type: "text", value: r.output ?? "", "data-role": "out-name", "aria-label": `Output name for ${r.side} ${r.name}`, disabled: !r.include ? true : null, on: { input: (e) => { r.output = e.target.value.trim(); commit(); refresh(); } } });
-      const tick = h("input", { type: "checkbox", checked: r.include, "data-role": "out-include", "aria-label": `Include ${r.side} ${r.name}`, on: { change: (e) => { r.include = e.target.checked; if (r.include && !r.output) r.output = r.name; commit(); if (r.include) name.removeAttribute("disabled"); else name.setAttribute("disabled", ""); refresh(); } } });
+      const tick = h("input", { type: "checkbox", checked: r.include, "data-role": "out-include", "aria-label": `Include ${r.side} ${r.name}`, on: { change: (e) => { r.include = e.target.checked; if (r.include && !r.output) { r.output = defaultName(r.side, r.name); name.value = r.output; } commit(); if (r.include) name.removeAttribute("disabled"); else name.setAttribute("disabled", ""); refresh(); } } });
       const row = h("div", { class: "outrow", "data-side": r.side, "data-col": r.name }, tick, h("span", { class: `sidebadge sb-${r.side}`, title: r.side === "left" ? "Left input" : "Right input" }, r.side === "left" ? "L" : "R"),
         h("span", { class: "oname", title: r.name }, r.name), h("span", { class: "ctype" }, typeLabel(r.type)), name, note,
         r.missing ? h("button", { class: "x", type: "button", title: "Remove", on: { click: () => { rows.splice(i, 1); commit(); draw(); } } }, "×") : h("span", {}));
@@ -858,7 +862,7 @@ function joinerOutputs(ctx, node, types) {
     box.replaceChildren(h("div", { class: "outhead" }, h("span", {}, ""), h("span", {}, "Side"), h("span", {}, "Column"), h("span", {}, "Type"), h("span", {}, "Output name"), h("span", {}, ""), h("span", {}, "")), ...rows.map(line));
     refresh();
   };
-  const setAll = (v) => { rows.forEach((r) => { r.include = v; if (v && !r.output) r.output = r.name; }); commit(); draw(); };
+  const setAll = (v) => { rows.forEach((r) => { r.include = v; if (v && !r.output) r.output = defaultName(r.side, r.name); }); commit(); draw(); };
   const tools = h("div", { class: "outtools" },
     h("button", { class: "btn small", type: "button", "data-action": "select-all", on: { click: () => setAll(true) } }, "Select all"),
     h("button", { class: "btn small", type: "button", "data-action": "clear-all", on: { click: () => setAll(false) } }, "Clear all"),
