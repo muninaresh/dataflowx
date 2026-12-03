@@ -33,10 +33,13 @@ const OBJECT_KEYS = ["path", "object", "query"];
 /** Settings that only make sense for one kind of connection: they are reset when the kind changes. */
 const KIND_KEYS = ["path", "object", "query", "delimiter", "schema", "strategy", "keys", "confirm_truncate", "operation", "fields"];
 
+/** The column delimiter a file connection is set to (a comma when it says nothing): new file nodes start with it. */
+const connDelimiter = (conn) => ((conn && conn.config && conn.config.delimiter) || ",");
+
 /** The starting settings for a node whose connection kind is now `connType`. */
-export function kindDefaults(genericType, connType) {
+export function kindDefaults(genericType, connType, delimiter = ",") {
   const role = roleOf(genericType);
-  if (isFileType(connType)) return role !== "target" ? { delimiter: ",", schema: {} } : { strategy: "truncate_load", confirm_truncate: true, fields: [] };
+  if (isFileType(connType)) return role !== "target" ? { delimiter, schema: {} } : { delimiter, strategy: "truncate_load", confirm_truncate: true, fields: [] };
   return role !== "target" ? {} : { strategy: "upsert", keys: [], fields: [] };
 }
 
@@ -56,14 +59,14 @@ export function selectConnection(node, conn, previous = null) {
   const was = previous ? categoryOf(previous.type) : null, kind = conn ? categoryOf(conn.type) : null;
   if (!c.connection && conn && pendingKind(c) === kind) {          // a pre-filled file / table that fits the chosen connection is kept
     c.connection = name;
-    for (const [k, v] of Object.entries(kindDefaults(node.type, conn.type))) if (!(k in c)) c[k] = v;
+    for (const [k, v] of Object.entries(kindDefaults(node.type, conn.type, connDelimiter(conn)))) if (!(k in c)) c[k] = v;
     return { changed: true, kindChanged: false };
   }
   const sameKind = was !== null && was === kind;
   for (const k of OBJECT_KEYS) delete c[k];
   if (!sameKind) for (const k of KIND_KEYS) delete c[k];         // first choice, or database <-> files: start from the new kind's defaults
   c.connection = name;
-  if (conn && !sameKind) Object.assign(c, kindDefaults(node.type, conn.type));
+  if (conn && !sameKind) Object.assign(c, kindDefaults(node.type, conn.type, connDelimiter(conn)));
   return { changed: true, kindChanged: was !== null && kind !== null && was !== kind };
 }
 

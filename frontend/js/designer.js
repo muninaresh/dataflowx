@@ -1,6 +1,7 @@
 // The mapping designer: left pane (mapping explorer + sources, transformations and targets), free canvas (top), properties panel (bottom, resizable), toolbar, (pan, zoom, drag, link), properties, validate, save, publish, run.
 import { h, s, mount, toast } from "./ui.js";
-import { get, post, put, ApiError } from "./api.js";
+import { get, post, put, ApiError, loadPermissions, can } from "./api.js";
+import { confirmDelete } from "./delete_ui.js";
 import * as M from "./model.js";
 import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
@@ -31,6 +32,7 @@ const closest = (el, cls) => {
 
 export async function designerPage(root, routeParams) {
   const mappingId = Array.isArray(routeParams) ? routeParams[0] : routeParams;   // the router passes the captured parts as a list
+  await loadPermissions();
   const data = await get(`/mappings/${mappingId}`);
   let conns = [];
   try { conns = await get(`/connections?workspace_id=${data.workspace_id}`); } catch { /* viewers may not list connections */ }
@@ -352,7 +354,14 @@ export async function designerPage(root, routeParams) {
       btn("Validate", "validate", () => guard(validate)),
       btn("Run draft", "run-draft", () => guard(() => run(true))),
       btn("Publish…", "publish", () => guard(publish)),
-      btn("Run published", "run-published", () => guard(() => run(false)), "go"));
+      btn("Run published", "run-published", () => guard(() => run(false)), "go"),
+      can("asset.delete") ? btn("Delete…", "delete-mapping", () => deleteThisMapping(), "danger") : null);
+  }
+
+  // Deleting leaves the designer: unsaved changes go with the mapping, which the confirmation window says.
+  function deleteThisMapping() {
+    confirmDelete({ noun: "mapping", name: data.name, dependenciesPath: `/mappings/${mappingId}/dependencies`, deletePath: `/mappings/${mappingId}`,
+      onDeleted: () => { st.dirty = false; window.location.hash = `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`; } });
   }
 
   const palette = h("section", { class: "palette", "data-role": "palette" }, h("h3", {}, "Add to canvas"));

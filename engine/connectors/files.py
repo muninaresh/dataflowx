@@ -7,6 +7,8 @@ Operations mirror the database connectors where they make sense: test, list_file
 import csv
 from pathlib import Path
 
+from .. import delimiters
+
 DEFAULT_DIRECTORY = ""
 FILE_EXTENSIONS = (".csv", ".tsv", ".txt")
 MAX_LISTING = 1000
@@ -24,9 +26,9 @@ def validate_config(cfg):
         problems.append("The folder path is too long (200 characters at most).")
     if "\x00" in d:
         problems.append("The folder contains an invalid character.")
-    delim = cfg.get("delimiter", ",")
-    if not isinstance(delim, str) or len(delim) != 1:
-        problems.append("The delimiter must be a single character.")
+    msg = delimiters.problem(cfg.get("delimiter", ","))
+    if msg:
+        problems.append(f"Delimiter: {msg[0].upper()}{msg[1:]}.")
     return problems
 
 
@@ -109,7 +111,7 @@ def preview(cfg, data_root, rel, delimiter=None, limit=20):
     p = resolve(data_root, cfg, rel)
     if not p.is_file():
         raise ValueError(f"file {rel!r} not found")
-    delim = delimiter or cfg.get("delimiter", ",")
+    delim = delimiters.normalize(delimiter or cfg.get("delimiter", ","))
     with open(p, newline="", encoding="utf-8-sig") as fh:
         rd = csv.reader(fh, delimiter=delim)
         header = next(rd, None) or []

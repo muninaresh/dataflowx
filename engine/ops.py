@@ -14,6 +14,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from . import delimiters
 from . import expression as ex
 from . import target_ops
 
@@ -189,12 +190,19 @@ class CsvSource(Op):
             raise self.err("config.path is required")
         return resolve_source_path(self.ctx["data_root"], self.config["path"])
 
+    def _delimiter(self):
+        try:
+            return delimiters.normalize(self.config.get("delimiter"))
+        except ValueError as exc:
+            raise self.err(f"config.delimiter: {exc}")
+
     def out_fields(self, in_fields):
         path = self._path()
+        delim = self._delimiter()
         if not path.is_file():
             raise self.err(f"File not found: {self.config['path']}")
         with open(path, newline="", encoding=self.config.get("encoding", "utf-8-sig")) as fh:
-            header = next(csv.reader(fh, delimiter=self.config.get("delimiter", ",")), None)
+            header = next(csv.reader(fh, delimiter=delim), None)
         if not header:
             raise self.err("File has no header row")
         if len(set(header)) != len(header):
@@ -210,7 +218,7 @@ class CsvSource(Op):
     def read_batches(self, batch_size):
         path, schema = self._path(), self.config.get("schema", {})
         empty_null = self.config.get("empty_as_null", True)
-        enc, delim = self.config.get("encoding", "utf-8-sig"), self.config.get("delimiter", ",")
+        enc, delim = self.config.get("encoding", "utf-8-sig"), self._delimiter()
         with open(path, newline="", encoding=enc) as fh:
             reader = csv.DictReader(fh, delimiter=delim)
             good, bad, count = [], [], 0
@@ -448,6 +456,10 @@ class CsvTarget(Op):
         if len(set(targets)) != len(targets):
             msgs.append("duplicate target column names")
         msgs += target_ops.validate_file_target(cfg.get("operation"), self.kind)
+        try:
+            self.delimiter = delimiters.normalize(cfg.get("delimiter"))     # absent = comma, as in mappings saved before delimiters were selectable
+        except ValueError as exc:
+            msgs.append(f"config.delimiter: {exc}")
         if msgs:
             raise SpecError([f"[{self.id}] {m}" for m in msgs])
         self.mapping = mapping
@@ -460,7 +472,7 @@ class CsvTarget(Op):
         fd, name = tempfile.mkstemp(dir=self.target_path.parent, suffix=".dfx-tmp")
         self.tmp = name
         self.fh = os.fdopen(fd, "w", newline="", encoding="utf-8")
-        self.writer = csv.writer(self.fh, lineterminator="\n")
+        self.writer = csv.writer(self.fh, delimiter=self.delimiter, lineterminator="\n")
         self.writer.writerow(self.columns)
         self.rows_written = 0
 
@@ -476,7 +488,7 @@ class CsvTarget(Op):
             os.replace(self.tmp, self.target_path)
             return
         with open(self.target_path, newline="", encoding="utf-8") as fh:
-            existing = next(csv.reader(fh), None)
+            existing = next(csv.reader(fh, delimiter=self.delimiter), None)
         if existing != self.columns:
             self.rollback()
             raise RuntimeError(f"[{self.id}] append refused: existing file columns {existing} differ from {self.columns}")

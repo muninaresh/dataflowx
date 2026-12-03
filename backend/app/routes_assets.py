@@ -62,7 +62,7 @@ def list_projects(workspace_id: uuid.UUID | None = Query(default=None), ctx: Ctx
     require(ctx, "asset.read")
     with tenant_tx(ctx) as conn:
         sql = ("SELECT p.id, p.workspace_id, p.name, p.description, p.owner_user_id, p.created_at, p.updated_at, "
-               "(SELECT count(*) FROM mappings m WHERE m.project_id = p.id AND m.organization_id = p.organization_id) AS mapping_count "
+               "(SELECT count(*) FROM mappings m WHERE m.project_id = p.id AND m.organization_id = p.organization_id AND m.deleted_at IS NULL) AS mapping_count "
                "FROM projects p WHERE p.organization_id = %s")
         args = [ctx.org_id]
         if workspace_id:
@@ -120,6 +120,52 @@ def create_folder(project_id: uuid.UUID, body: FolderIn, ctx: Ctx = Depends(curr
             raise HTTPException(409, "a folder with this name already exists here")
         audit(conn, ctx.org_id, ctx.user_id, "folder.create", "folder", row["id"], {"name": row["name"], "project_id": str(project_id)})
     return row
+
+
+def _folder_or_404(conn, ctx, project_id, folder_id):
+    row = conn.execute("SELECT id, name, parent_id FROM folders WHERE id = %s AND project_id = %s AND organization_id = %s",
+                       (folder_id, project_id, ctx.org_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "folder not found")
+    return row
+
+
+def folder_dependencies(conn, ctx, project_id, folder_id) -> dict:
+    """What is inside a folder. A folder can only be deleted when it is empty: nothing is ever deleted behind the user's back."""
+    args = (ctx.org_id, project_id, folder_id)
+    folders = conn.execute("SELECT id, name FROM folders WHERE organization_id = %s AND project_id = %s AND parent_id = %s ORDER BY name", args).fetchall()
+    mappings = conn.execute("SELECT id, name FROM mappings WHERE organization_id = %s AND project_id = %s AND folder_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
+    sessions = conn.execute("SELECT id, name FROM mapping_tasks WHERE organization_id = %s AND project_id = %s AND folder_id = %s ORDER BY name", args).fetchall()
+    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "subfolder"), (mappings, "mapping"), (sessions, "session")) if rows]
+    blockers = [f"the folder is not empty: it contains {', '.join(parts)}. Move or delete {'them' if sum(len(x) for x in (folders, mappings, sessions)) != 1 else 'it'} first"] if parts else []
+    return {"folders": folders, "mappings": mappings, "sessions": sessions, "blockers": blockers, "can_delete": not blockers}
+
+
+@router.get("/projects/{project_id}/folders/{folder_id}/dependencies")
+def get_folder_dependencies(project_id: uuid.UUID, folder_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        f = _folder_or_404(conn, ctx, project_id, folder_id)
+        return {"id": f["id"], "name": f["name"], **folder_dependencies(conn, ctx, project_id, folder_id)}
+
+
+@router.delete("/projects/{project_id}/folders/{folder_id}", status_code=204)
+def delete_folder(project_id: uuid.UUID, folder_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """Deletes an EMPTY folder (subfolders, mappings and sessions must be moved or deleted first)."""
+    require(ctx, "asset.delete")
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        f = _folder_or_404(conn, ctx, project_id, folder_id)
+        conn.execute("SELECT 1 FROM folders WHERE id = %s AND organization_id = %s FOR UPDATE", (folder_id, ctx.org_id))
+        dep = folder_dependencies(conn, ctx, project_id, folder_id)
+        if dep["blockers"]:
+            raise HTTPException(409, {"message": "this folder cannot be deleted yet", "errors": dep["blockers"]})
+        try:
+            conn.execute("DELETE FROM folders WHERE id = %s AND organization_id = %s", (folder_id, ctx.org_id))
+        except ForeignKeyViolation:   # something was put in the folder between the check and the delete
+            raise HTTPException(409, {"message": "this folder cannot be deleted yet", "errors": ["something was just added to the folder"]})
+        audit(conn, ctx.org_id, ctx.user_id, "folder.delete", "folder", folder_id, {"name": f["name"], "project_id": str(project_id)})
 
 
 @router.get("/audit")

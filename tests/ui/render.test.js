@@ -59,6 +59,7 @@ function route(method, p, body) {
   if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
   if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12" }];
   if (p === "/executions/e1") return { id: "e1", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12", result: runResult() };
+  if (p === "/my-permissions") return { role: "org_admin", permissions: ["admin.users", "asset.delete", "asset.read", "asset.write", "run.execute", "run.view"] };
   throw new Error(`fake API has no route for ${method} ${p}`);
 }
 const ANALYZED = { src_customers: ["CUSTOMER_ID", "STATUS", "BALANCE"], flt_active: ["CUSTOMER_ID", "STATUS", "BALANCE"], exp_derive: ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"], tgt_customers: ["CUSTOMER_KEY", "CUSTOMER_NAME", "BALANCE", "TIER"] };
@@ -566,6 +567,9 @@ test("session page: delete asks first, then returns to the sessions list", async
   await setup("#/session/s1");
   await until(() => byAttr(root(), "data-action", "delete-session"), "delete button");
   click(byAttr(root(), "data-action", "delete-session"));
+  await until(() => byAttr(document.body, "data-action", "confirm-delete") && !byAttr(document.body, "data-action", "confirm-delete").hasAttribute("disabled"), "confirmation window");
+  assert.equal(calls.some((c) => c.method === "DELETE"), false, "nothing is deleted before the user confirms");
+  click(byAttr(document.body, "data-action", "confirm-delete"));
   await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/sessions/s1"), "deleted");
   await until(() => dom.win.location.hash === "#/project/p1/sessions", "back to list");
 });
@@ -3270,4 +3274,130 @@ test("designer: legacy source and target nodes in a saved mapping still open, an
   assert.ok(roleIn(root(), "legacy-endpoint"), "the sample mapping's CSV source is legacy");
   assert.match(text(root()), /File path/, "its own form is intact");
   assert.ok(find(root(), (e) => e.attrs["data-action"] === "convert-endpoint"));
+});
+
+
+// ---------- deleting mappings, sessions and folders ----------
+const confirmBtn = () => byAttr(document.body, "data-action", "confirm-delete");
+const MAP_DEPS = { id: "m1", name: "Active customers", sessions: [], running: 0, runs: 4, revisions: 3, versions: 1, blockers: [], can_delete: true };
+const VIEWER = { role: "viewer", permissions: ["asset.read", "run.view"] };
+
+test("mapping list: Delete asks first, shows what is kept, and deletes only after the user confirms", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /mappings/m1/dependencies"] = MAP_DEPS;
+  await until(() => byAttr(root(), "data-action", "delete-mapping"), "delete buttons");
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-mapping" && e.attrs["data-id"] === "m1"));
+  await until(() => confirmBtn() && !confirmBtn().hasAttribute("disabled"), "confirmation window");
+  assert.match(text(document.body), /Delete mapping .Active customers/);
+  assert.match(text(byAttr(document.body, "data-role", "delete-keeps")), /4 runs/);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false);
+  click(confirmBtn());
+  await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/mappings/m1"), "deleted");
+});
+
+test("mapping list: Cancel deletes nothing", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /mappings/m1/dependencies"] = MAP_DEPS;
+  await until(() => byAttr(root(), "data-action", "delete-mapping"), "delete buttons");
+  click(byAttr(root(), "data-action", "delete-mapping"));
+  await until(() => confirmBtn(), "window");
+  click(byAttr(document.body, "data-action", "cancel-delete"));
+  await flush();
+  assert.equal(byAttr(document.body, "data-action", "confirm-delete"), undefined);
+  assert.equal(calls.some((c) => c.method === "DELETE"), false);
+});
+
+test("mapping list: a mapping that sessions use cannot be deleted, and the window says which", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /mappings/m1/dependencies"] = { ...MAP_DEPS, sessions: [{ id: "s1", name: "Nightly load" }], blockers: ["1 session runs this mapping (Nightly load): delete it first"], can_delete: false };
+  await until(() => byAttr(root(), "data-action", "delete-mapping"), "delete buttons");
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-mapping" && e.attrs["data-id"] === "m1"));
+  await until(() => byAttr(document.body, "data-role", "delete-blockers"), "blockers shown");
+  assert.match(text(byAttr(document.body, "data-role", "delete-blockers")), /Nightly load/);
+  assert.ok(confirmBtn().hasAttribute("disabled"), "Delete is not offered while something blocks it");
+  click(confirmBtn());
+  await flush();
+  assert.equal(calls.some((c) => c.method === "DELETE"), false);
+});
+
+test("mapping list: when the server refuses the delete (a session appeared meanwhile) the window shows why and stays open", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /mappings/m1/dependencies"] = MAP_DEPS;
+  overrides["DELETE /mappings/m1"] = { __status: 409, body: { detail: { message: "this mapping cannot be deleted yet", errors: ["1 session runs this mapping (New one): delete it first"] } } };
+  await until(() => byAttr(root(), "data-action", "delete-mapping"), "delete buttons");
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-mapping" && e.attrs["data-id"] === "m1"));
+  await until(() => confirmBtn() && !confirmBtn().hasAttribute("disabled"), "window");
+  click(confirmBtn());
+  await until(() => byAttr(document.body, "data-role", "delete-error"), "error shown");
+  assert.match(text(byAttr(document.body, "data-role", "delete-error")), /New one/);
+});
+
+const asViewer = () => { overrides["GET /my-permissions"] = VIEWER; session.update({}); };   // a changed session forgets the permissions it had loaded
+
+test("a viewer is not offered any Delete button (mappings, folders, sessions)", async () => {
+  await setup("#/explore");
+  asViewer();
+  dom.win.location.hash = "#/project/p1/mappings";
+  await until(() => byAttr(root(), "data-mapping", "m1"), "list");
+  assert.ok(byAttr(root(), "data-folder", "f1"), "the folder is listed");
+  assert.equal(findAll(root(), (e) => String(e.attrs["data-action"] || "").startsWith("delete-")).length, 0);
+  dom.win.location.hash = "#/project/p1/sessions";
+  await until(() => byAttr(root(), "data-action", "run-session"), "sessions");
+  assert.equal(findAll(root(), (e) => String(e.attrs["data-action"] || "").startsWith("delete-")).length, 0);
+});
+
+test("folder: Delete asks, an empty folder is deleted, a folder with content is refused with the reason", async () => {
+  await setup("#/project/p1/mappings");
+  overrides["GET /projects/p1/folders/f1/dependencies"] = { id: "f1", name: "Daily loads", folders: [{ id: "f2", name: "Archive" }], mappings: [{ id: "m2", name: "Nested mapping" }], sessions: [],
+    blockers: ["the folder is not empty: it contains 1 subfolder, 1 mapping. Move or delete them first"], can_delete: false };
+  await until(() => byAttr(root(), "data-action", "delete-folder"), "folder delete button");
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-folder" && e.attrs["data-id"] === "f1"));
+  await until(() => byAttr(document.body, "data-role", "delete-blockers"), "blockers");
+  assert.match(text(document.body), /1 subfolder, 1 mapping/);
+  assert.ok(confirmBtn().hasAttribute("disabled"));
+  click(byAttr(document.body, "data-action", "cancel-delete"));
+  overrides["GET /projects/p1/folders/f1/dependencies"] = { id: "f1", name: "Daily loads", folders: [], mappings: [], sessions: [], blockers: [], can_delete: true };
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-folder" && e.attrs["data-id"] === "f1"));
+  await until(() => confirmBtn() && !confirmBtn().hasAttribute("disabled"), "empty folder can be deleted");
+  click(confirmBtn());
+  await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/projects/p1/folders/f1"), "folder deleted");
+});
+
+test("sessions list: each session and folder has a Delete button for users who may delete", async () => {
+  await setup("#/project/p1/sessions");
+  await until(() => byAttr(root(), "data-action", "delete-session"), "session delete button");
+  click(find(root(), (e) => e.attrs["data-action"] === "delete-session" && e.attrs["data-id"] === "s1"));
+  await until(() => confirmBtn() && !confirmBtn().hasAttribute("disabled"), "window");
+  assert.match(text(byAttr(document.body, "data-role", "delete-keeps")), /run history is kept/i);
+  click(confirmBtn());
+  await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/sessions/s1"), "deleted");
+  assert.ok(byAttr(root(), "data-action", "run-session"), "Run is still offered next to Delete");
+});
+
+test("designer: Delete… is offered to users who may delete and leaves the designer once the mapping is gone", async () => {
+  await setup("#/mapping/m1");
+  overrides["GET /mappings/m1/dependencies"] = MAP_DEPS;
+  await until(() => byAttr(root(), "data-action", "delete-mapping"), "designer delete button");
+  click(byAttr(root(), "data-action", "delete-mapping"));
+  await until(() => confirmBtn() && !confirmBtn().hasAttribute("disabled"), "window");
+  click(confirmBtn());
+  await until(() => calls.some((c) => c.method === "DELETE" && c.path === "/mappings/m1"), "deleted");
+  await until(() => dom.win.location.hash === "#/project/p1/mappings", "back to the mapping list");
+});
+
+test("designer: no Delete… for a user without the delete permission", async () => {
+  await setup("#/explore");
+  asViewer();
+  dom.win.location.hash = "#/mapping/m1";
+  await until(() => byAttr(root(), "data-action", "save"), "designer");
+  assert.ok(byAttr(root(), "data-action", "run-published"), "the rest of the toolbar is there");
+  assert.equal(byAttr(root(), "data-action", "delete-mapping"), undefined);
+});
+
+test("session page: no Delete for a user without the delete permission", async () => {
+  await setup("#/explore");
+  asViewer();
+  dom.win.location.hash = "#/session/s1";
+  await until(() => byAttr(root(), "data-action", "save-session"), "session page");
+  assert.equal(byAttr(root(), "data-action", "delete-session"), undefined);
 });

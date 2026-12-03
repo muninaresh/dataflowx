@@ -1,7 +1,9 @@
 // Screens: login, Explore (projects), project work areas (mappings, sessions, workflows, connections, run history).
 import { h, mount, toast, fmtTime, fmtDuration } from "./ui.js";
-import { get, post, put, del, api, session, ApiError } from "./api.js";
+import { get, post, put, del, api, session, ApiError, loadPermissions, can } from "./api.js";
+import { confirmDelete } from "./delete_ui.js";
 import { field, textInput, selectInput, checkInput } from "./forms.js";
+import { delimiterInput } from "./delimiters.js";
 import { badge, executionDetail, runResult } from "./results.js";
 import { icon, button, iconButton, statusBadge, pageHeader, breadcrumbs, summaryCard, card, emptyState, errorState, searchInput, filterSelect, filterBar, dataTable, pageOf, pager } from "./components.js";
 import { TEMPLATES } from "./templates.js";
@@ -189,9 +191,9 @@ export async function projectArea(root, [projectId, area = "mappings", sub]) {
 const KINDS = {
   mappings: {
     title: "Mappings", list: (project) => get(`/projects/${project.id}/mappings`),
-    headers: ["Type", "Name", "Revision", "Published", "Updated"],
-    folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at)],
-    row: (m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version ? [statusBadge("published"), " ", m.latest_version] : statusBadge("draft"), fmtTime(m.updated_at)],
+    headers: ["Type", "Name", "Revision", "Published", "Updated", ""],
+    folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at), ""],
+    row: (m) => ["Mapping", h("a", { href: `#/mapping/${m.id}`, "data-mapping": m.id }, m.name), m.latest_revision, m.latest_version ? [statusBadge("published"), " ", m.latest_version] : statusBadge("draft"), fmtTime(m.updated_at), ""],
     statusOf: (m) => (m.latest_version ? "published" : "draft"), statusOptions: [["", "All statuses"], ["published", "Published"], ["draft", "Draft"]],
     description: "Manage and design your data mappings.",
     empty: "No mappings or folders yet. Use New to create one.", newKey: "mapping", newLabel: "New mapping",
@@ -214,6 +216,8 @@ const KINDS = {
 
 async function folderArea({ project, sub, kind }) {
   const cfg = KINDS[kind];
+  await loadPermissions();
+  const canDelete = can("asset.delete");
   const [folders, items, mappings] = await Promise.all([
     get(`/projects/${project.id}/folders`), cfg.list(project), kind === "sessions" ? get(`/projects/${project.id}/mappings`) : Promise.resolve([])]);
   const folder = folders.find((f) => f.id === sub) || null;
@@ -265,13 +269,21 @@ async function folderArea({ project, sub, kind }) {
   const listBox = h("div", {});
   const here_items = items.filter((i) => (i.folder_id || null) === here);
   const here_folders = folders.filter((f) => (f.parent_id || null) === here);
+  // Delete buttons go in the last cell of a row, and only for users who hold asset.delete (the server checks again).
+  const noun = kind === "mappings" ? "mapping" : "session";
+  const deleteButton = (what, item, path, depsPath) => h("button", { class: "btn small danger", type: "button", "data-action": `delete-${what}`, "data-id": item.id, title: `Delete ${what} ${item.name}`,
+    on: { click: () => confirmDelete({ noun: what, name: item.name, dependenciesPath: depsPath, deletePath: path, onDeleted: reload }) } }, icon("trash", 12), "Delete");
+  const withAction = (row, btn) => { if (!canDelete) return row; const last = row[row.length - 1]; return [...row.slice(0, -1), last === "" || last === null || last === undefined ? btn : [last, " ", btn]]; };
   const paint = () => {
     const q = st.q.trim().toLowerCase();
     const filtering = !!(q || st.status);
     const shown = here_items.filter((i) => (!q || String(i.name).toLowerCase().includes(q)) && (!st.status || cfg.statusOf(i) === st.status));
     const rows = [
-      ...(filtering ? [] : here_folders.map((f) => cfg.folderRow(f, h("a", { href: `#/project/${project.id}/${kind}/${f.id}`, "data-folder": f.id }, f.name)))),
-      ...shown.map(cfg.row),
+      ...(filtering ? [] : here_folders.map((f) => withAction(cfg.folderRow(f, h("a", { href: `#/project/${project.id}/${kind}/${f.id}`, "data-folder": f.id }, f.name)),
+        deleteButton("folder", f, `/projects/${project.id}/folders/${f.id}`, `/projects/${project.id}/folders/${f.id}/dependencies`)))),
+      ...shown.map((i) => withAction(cfg.row(i), noun === "mapping"
+        ? deleteButton("mapping", i, `/mappings/${i.id}`, `/mappings/${i.id}/dependencies`)
+        : deleteButton("session", i, `/sessions/${i.id}`, null))),
     ];
     const pg = pageOf(rows, st.page, 12); st.page = pg.page;
     mount(listBox, rows.length
@@ -345,7 +357,7 @@ async function connectionsBody(workspace) {
     const fileFields = () => [
       field("Folder", textInput(f.directory, (v) => { f.directory = v; }, { placeholder: "customers", "data-role": "conn-directory" }),
         "Relative to the server's data folder; leave empty for the data folder itself. Files are always chosen inside this folder."),
-      field("Delimiter", textInput(f.delimiter, (v) => { f.delimiter = v; }, { "data-role": "conn-delimiter" }), "Default column separator of the files (a comma for CSV)."),
+      field("Delimiter", delimiterInput(f.delimiter, (v) => { f.delimiter = v; }, { "data-role": "conn-delimiter" }), "Default column separator of the files. A Source or Target can choose its own."),
     ];
     mount(panel, h("div", { class: "newpanel" }, h("h3", {}, editing ? `Edit ${typeLabel(f.type)} connection ${f.name}` : "New connection"),
       h("div", { class: "form" },
@@ -465,6 +477,7 @@ export async function runsPage(root, [executionId]) {
 
 // ---------- one session: settings, parameters, run, history ----------
 export async function sessionPage(root, [sessionId]) {
+  await loadPermissions();
   const t = await get(`/sessions/${sessionId}`);
   const { current } = await currentWorkspace();
   const project = (await get(`/projects?workspace_id=${current.id}`)).find((p) => p.id === t.project_id);
@@ -510,9 +523,8 @@ export async function sessionPage(root, [sessionId]) {
             h("p", {}, h("a", { href: `#/project/${t.project_id}/runs/${r.execution_id}` }, "Open run detail")));
           toast(`Run finished: ${r.status}`, r.status === "failed" ? "error" : "ok");
         }) } }, "Save and run now"),
-        h("button", { class: "btn danger", type: "button", "data-action": "delete-session", on: { click: guarded(async () => {
-          if (window.confirm(`Delete session ${t.name}? Its run history is kept.`)) { await del(`/sessions/${sessionId}`); go(listHref); }
-        }) } }, "Delete")))),
+        can("asset.delete") ? h("button", { class: "btn danger", type: "button", "data-action": "delete-session", on: { click: () => confirmDelete({
+          noun: "session", name: t.name, deletePath: `/sessions/${sessionId}`, onDeleted: () => go(listHref) }) } }, "Delete") : null))),
     out,
     h("h3", {}, "Run history"),
     history.length ? table(["Started", "Finished", "Took", "Version", "Status"], history.map((r) => [h("a", { href: `#/project/${t.project_id}/runs/${r.id}`, "data-run": r.id }, fmtTime(r.started_at)),

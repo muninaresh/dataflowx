@@ -11,6 +11,28 @@ Frontend only: no backend, engine, API, spec-format or authentication change.
 - **Pages**: login (password toggle), Projects dashboard (summary from real data), Mappings and Sessions lists (search, status filter, paging), Connections (connector cards for the existing types), Run history (date, mapping and status filters), Mapping Designer header, node look, palette and canvas controls.
 - Not done yet: Data Preview / Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
 
+## Version M23: Bug fixes and enhancements (delete options, file delimiters)
+
+**Upgrade.** Apply `db/migrations/010_delete_support.sql` (`./db/migrate.sh`). Nothing else changes in the spec format: every saved and published mapping keeps running as before.
+
+### 1. Delete mappings, sessions and folders
+- **Permission `asset.delete`** (new, in the role table): `org_admin` and `designer` have it, `operator` and `viewer` do not. Those two roles are exactly the ones that already had `asset.write`, so nobody who could delete a session before loses that right. The browser asks `GET /api/v1/my-permissions` and only shows Delete where it will be accepted; the server checks the permission on every request regardless.
+- **Where**: a **Delete** button on every row of the Mappings and Sessions lists (mappings, sessions and folders), **Delete…** in the designer toolbar, and Delete on the session page. Each one opens the same confirmation window, which first asks the server what depends on the item and offers Delete only when nothing blocks it.
+- **Dependency rules** (`GET .../dependencies` gives the same answer the window shows; `DELETE` enforces them again, under a row lock):
+  - a **mapping** cannot be deleted while a **session** runs it, or while one of its runs is in progress. The message names the sessions;
+  - a **folder** must be **empty** (no subfolders, mappings or sessions). Nothing is deleted behind your back;
+  - a **session** can always be deleted; its run history stays.
+- **A mapping is deleted softly** (`mappings.deleted_at`). Revisions and published versions are immutable by design and every run points at the revision it executed, so they are kept: the run history of a deleted mapping stays in Run history. A deleted mapping disappears from lists and counts, cannot be opened, saved, published, validated or run, and its name can be used again. It is detached from its folder so the folder can be deleted. There is no undelete screen yet.
+- Every delete is written to the audit log (`mapping.delete`, `session.delete`, `folder.delete`).
+
+### 2. File delimiters
+- The delimiter box is now a **dropdown** with **Comma, Pipe, Tab, Semicolon, Colon, Caret, Tilde and Custom** (a single character of your choice), on the file **Source**, the file **Target** and the **file connection** (its default). The same list is used in the Lookup's file source.
+- **Reading and writing both honour it** (the file Target ignored the delimiter before: it always wrote commas). Values that contain the delimiter, quotes or line breaks are quoted on write and read back unchanged. Appending to an existing file needs the same delimiter (otherwise the run is refused and the file is left as it was).
+- A delimiter is stored as the character itself (`"|"`, tab). In a hand-written mapping the names (`"pipe"`, `"tab"`...) and the text `\t` are also understood. A delimiter must be one character; letters and digits, the double quote and line breaks are refused with a message (they occur inside the data or would make the file unreadable). A multi-character delimiter such as `||` is not supported, because Python's `csv` module works with one character.
+- **Compatibility**: a node without a delimiter reads as before (the connection's delimiter, else comma) and a Target without a delimiter still writes commas. New file Sources and Targets start with the delimiter of the connection they are attached to.
+
+Tests: `tests/test_delimiters.py` (21: every delimiter for reading and writing, quoting, all preset pairs, append, validation, old mappings unchanged), `tests/ui/delimiters.test.js` (8) and 11 new delete tests in `tests/ui/render.test.js`. `tests/api_smoke_delete.py` checks the delete rules against the running stack (permissions, dependencies, kept history, tenant isolation); it needs migration 010 and was **not run here** (no PostgreSQL in the build environment), and neither was the migration itself.
+
 ## Version M22: Standard Source, Target and Connections (built on the M21 code)
 
 Sources, targets and connections now follow the usual ETL-tool workflow. Nothing from M2-M21 was removed.
