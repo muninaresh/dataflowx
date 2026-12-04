@@ -42,6 +42,7 @@ class Plan:
     outputs: dict = field(default_factory=dict)  # node -> {output port: [downstream node ids]}
     port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
     meta: dict = field(default_factory=dict)     # node -> extra facts for the designer (for example the columns of a Lookup source)
+    types: dict = field(default_factory=dict)    # node -> {field: datatype} where the type is certain (see engine/types.py)
 
 
 def _name_conflicts(names):
@@ -105,8 +106,13 @@ def _resolve_params(spec, overrides, errors):
     return values
 
 
-def build_plan(spec, data_root, overrides=None, connections=None):
-    """Validate a spec and return a Plan, or raise SpecError listing every problem."""
+def build_plan(spec, data_root, overrides=None, connections=None, partial=False):
+    """Validate a spec and return a Plan, or raise SpecError listing every problem.
+
+    partial=True is for the Data Preview, which looks at ONE node of a mapping that may still be unfinished: the checks that only
+    matter for a complete mapping are skipped (every branch ends in a target, there is a target, outputs are linked as their settings
+    say). Everything that decides whether the node's own rows can be worked out (settings, fields, expressions, connections, inputs)
+    is checked exactly as for a run."""
     errors = []
     if not isinstance(spec, dict):
         raise SpecError("Specification must be a JSON object")
@@ -187,6 +193,8 @@ def build_plan(spec, data_root, overrides=None, connections=None):
                 errors.append(f"[{nid}] has no input connected" if len(op.input_ports) == 1 and needed == 1
                               else f"[{nid}] needs {'an input' if needed == 1 else f'at least {needed} inputs'} on port {port!r}")
         op.linked_outputs = frozenset(outputs[nid])
+        if partial:
+            continue
         if not op.is_target and not children[nid]:
             errors.append(f"[{nid}] has no downstream node; every branch must end in a target")
         elif not op.is_target and "out" in op.output_ports and "out" not in outputs[nid]:
@@ -208,9 +216,9 @@ def build_plan(spec, data_root, overrides=None, connections=None):
 
     sources = [n for n in ops if not ops[n].input_ports]
     targets = [n for n in ops if ops[n].is_target]
-    if not sources:
+    if not sources and not partial:
         errors.append("the mapping needs at least one source")
-    if not targets:
+    if not targets and not partial:
         errors.append("the mapping needs at least one target")
 
     # field propagation: the validator is the source of truth for field metadata
@@ -286,7 +294,7 @@ def build_plan(spec, data_root, overrides=None, connections=None):
             collect_meta(nid, op)
 
     for nid in order:
-        if fields.get(nid) is not None:
+        if fields.get(nid) is not None and not partial:
             errors.extend(ops[nid].link_errors())
 
     if settings.get("rejects_path"):
@@ -302,4 +310,4 @@ def build_plan(spec, data_root, overrides=None, connections=None):
         failure.port_fields = port_fields
         failure.meta = meta
         raise failure
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields, meta)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields, meta, types)

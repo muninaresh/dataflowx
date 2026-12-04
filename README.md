@@ -9,7 +9,31 @@ Frontend only: no backend, engine, API, spec-format or authentication change.
 - **Components**: `frontend/js/components.js` (icons, button, iconButton, statusBadge, breadcrumbs, pageHeader, summaryCard, card, emptyState, loadingState, errorState, searchInput, filterSelect, filterBar, dataTable, pager, tabBar).
 - **Shell**: `frontend/js/app.js` (collapsible sidebar with Projects / Connections / Run history, top header with organisation, user and log out). Project sections remain a tab row inside a project.
 - **Pages**: login (password toggle), Projects dashboard (summary from real data), Mappings and Sessions lists (search, status filter, paging), Connections (connector cards for the existing types), Run history (date, mapping and status filters), Mapping Designer header, node look, palette and canvas controls.
-- Not done yet: Data Preview / Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
+- Data Preview tab: done, see Version M24. Not done yet: Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
+
+## Version M24: Transformation Data Preview
+
+**Upgrade.** Nothing to apply: no migration, no change to the spec format or to any existing endpoint. Every saved and published mapping runs as before.
+
+### What you get
+A **Data Preview** tab next to *Properties* in the designer's bottom panel, for **every** node (sources, every transformation, targets). It stays open while you click through the nodes.
+- **Source**: the rows it reads (and the rows it rejected, with the reason). **Transformation**: *Input* and *Output* side by side. A Joiner shows `left` and `right`, a Union one tab per link, a Router one tab per group, Data Validation `out` / `invalid`, Deduplicate `out` / `duplicates`, Remove Null Rows `out` / `rejected`. **Target**: the rows that reach it and *To be written*, which applies the target's field mapping (renamed or dropped columns).
+- Each side has the column names with datatypes, the first 50 rows (empty values show as NULL), a row count, statistics (in / out / rejected / filtered), rejected rows (folded away) and the transformation's own statistics (for example `duplicates_found`).
+- **Rows to read** (100 / 500 / 1,000 / 5,000 / 10,000, default 1,000) and **Refresh**. The preview uses the **unsaved draft** on the canvas: nothing has to be saved first. An answer is reused while the mapping is unchanged (moving a node does not count) and fetched again when it changes.
+
+### How it is worked out (`engine/preview.py`, `POST /api/v1/mappings/{id}/preview`)
+The real operators and the real settings run over a **sample**: every source delivers its first *N* rows. So the numbers are those of a run **on that sample**; joins, lookups, duplicate checks and totals are computed on the sample only (the screen says so, and names the sources that have more rows: read more rows for a fuller picture). For a source that fits in the sample the preview equals the run (`tests/test_preview.py` compares every target of every sample mapping with the file a real run writes).
+- **Read-only.** A target is never started, written or committed; the reject file (`settings.rejects_path`) is never opened; nothing is stored. The only side effect is one audit entry (`mapping.preview`: node, node type, ok, sample size; never the data).
+- **Lenient.** The mapping need not be finished. Only the node and what feeds it are checked and run (the engine's `build_plan(..., partial=True)`: no target needed, outputs need no link). Settings problems are reported with the same messages as Validate; problems in an unrelated branch do not matter. Rejected rows are listed whatever `settings.error_policy` says. A target whose own settings are wrong still shows the rows that reach it, with the problem listed.
+- **Bounded.** 30 s time limit, at most 200,000 rows held between two nodes (a Flatten or a join can multiply rows), at most 50,000 source rows and 200 rows shown, `max_buffered_rows` capped at 1,000,000.
+- **Permission.** `asset.write` (the same as *Run draft* and Validate), because it shows real rows. `operator` and `viewer` get a clear message instead of data. Another organisation's mapping is a 404.
+- Delimiters, quoting and column types are honoured exactly as in a run (file Source and Target, connection default delimiter, all presets and custom characters).
+
+### Fixed while testing
+- `samples/orders_json.csv` (an identical copy of `samples/source_files/orders_json.csv`) and `samples/data/target_files/out/*` (old outputs) were left over and made `tests/test_sample_paths.py` fail; removed. Nothing referenced them.
+
+Tests: `tests/test_preview.py` (51: every node of every sample, preview = run, read-only, unfinished mappings, sampling, failures and limits, Union / Router / Validation / Dedup ports, delimiters, standard Source / Target), `tests/ui/preview.test.js` (11) and 9 designer tests in `tests/ui/render.test.js`. Live check (needs the running stack): `python3 tests/api_smoke_preview.py`.
+Totals: 920 Python tests (`python3 -m unittest discover -s tests -p 'test_*.py'`) and 361 UI tests (`cd tests/ui && node --test`). Not run here: the `api_smoke_*` scripts (they need the Docker stack), the database migrations, and the real PostgreSQL / MySQL paths (no database server in the build environment). Four older UI tests (Data Validation engine messages, the database Source SQL query, MySQL connections) used to fail now and then on a busy machine, because they waited a fixed number of ticks for a designer that re-checks the mapping 500 ms after an edit; they now wait by the clock and for what is shown (8 full runs at once: no failures).
 
 ## Version M23: Bug fixes and enhancements (delete options, file delimiters)
 

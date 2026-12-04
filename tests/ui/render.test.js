@@ -10,10 +10,11 @@ const sampleSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples"
 const pgSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "pg_customer_load.json"), "utf8"));
 const ordersSpec = JSON.parse(readFileSync(path.join(here, "..", "..", "samples", "orders_report.json"), "utf8"));
 const flush = () => new Promise((r) => setTimeout(r, 0));
-const until = async (fn, label) => { for (let i = 0; i < 50; i++) { if (fn()) return; await flush(); } throw new Error(`timed out waiting for: ${label}`); };
+// Waits by the clock, not by counting ticks: the designer re-checks the mapping 500 ms after an edit, and a busy machine can run 50 zero-delay ticks in a few milliseconds.
+const until = async (fn, label, ms = 5000) => { const end = Date.now() + ms; for (;;) { if (fn()) return; if (Date.now() > end) throw new Error(`timed out waiting for: ${label}`); await new Promise((r) => setTimeout(r, 2)); } };
 
 // ---- fake API ----
-let calls, overrides, extraConnections = [], pendingExtra = [];
+let calls, overrides, extraConnections = [], pendingExtra = [], permsOverride = null;
 function installFetch() {
   calls = []; overrides = {}; extraConnections = pendingExtra; pendingExtra = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -49,6 +50,7 @@ function route(method, p, body) {
   if (p === "/mappings/m1" || p === "/mappings/m9") return { id: p.split("/")[2], project_id: "p1", folder_id: null, workspace_id: "w1", name: "Active customers", revision: 1, spec: sampleSpec, versions: [] };
   if (p === "/mappings/m1/spec") return { revision: body && body.base_revision + 1 };
   if (p === "/mappings/m1/analyze") return { valid: true, errors: [], fields: ANALYZED };
+  if (p === "/mappings/m1/preview") return previewAnswer(body);
   if (p === "/functions") return FUNCTIONS_DOC;
   if (p === "/mappings/m1/validate") return { revision: 2, valid: true, errors: [], fields: { src_customers: ["CUSTOMER_ID", "STATUS"], flt_active: ["CUSTOMER_ID", "STATUS"], exp_derive: ["CUSTOMER_ID", "NAME_UPPER"], tgt_customers: ["CUSTOMER_KEY"] } };
   if (p === "/mappings/m1/publish") return { label: body.label, revision: 2 };
@@ -59,9 +61,20 @@ function route(method, p, body) {
   if (p.startsWith("/connections/c1/preview")) return { columns: ["customer_id", "balance"], rows: [[1, "15000.50"], [2, null]] };
   if (p.startsWith("/executions?")) return [{ id: "e1", mapping_id: "m1", mapping_name: "Active customers", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12" }];
   if (p === "/executions/e1") return { id: "e1", session_name: "Nightly load", revision: 2, version: "v1", status: "succeeded", params: {}, started_at: "2026-01-01T10:00:00", finished_at: "2026-01-01T10:00:12", result: runResult() };
+  if (p === "/my-permissions" && permsOverride) return permsOverride;
   if (p === "/my-permissions") return { role: "org_admin", permissions: ["admin.users", "asset.delete", "asset.read", "asset.write", "run.execute", "run.view"] };
   throw new Error(`fake API has no route for ${method} ${p}`);
 }
+const previewSide = (port, rows, from) => ({ port, label: port, from: from || null, from_port: from ? "out" : null, columns: [{ name: "CUSTOMER_ID", type: "integer" }, { name: "STATUS", type: "string" }],
+  rows, row_count: rows.length, shown: rows.length, available: true });
+const previewAnswer = (body) => {
+  const r1 = { CUSTOMER_ID: 1, STATUS: "ACTIVE" }, r2 = { CUSTOMER_ID: 2, STATUS: null };
+  const role = /^src_/.test(body.node_id) ? "source" : /^tgt_/.test(body.node_id) ? "target" : "transformation";
+  return { ok: true, node: body.node_id, type: "filter", role, validation_errors: [], error: null,
+    inputs: role === "source" ? [] : [previewSide("in", [r1, r2], "src_customers")], outputs: [previewSide(role === "target" ? "written" : "out", [r1])],
+    stats: { rows_in: 2, rows_out: 1, rejected: 0, filtered: 1 }, rejected: { count: 0, rows: [] }, details: {}, warnings: [],
+    sample: { source_rows: body.sample_rows, rows_shown: body.rows, limited_sources: [] }, notes: [] };
+};
 const ANALYZED = { src_customers: ["CUSTOMER_ID", "STATUS", "BALANCE"], flt_active: ["CUSTOMER_ID", "STATUS", "BALANCE"], exp_derive: ["CUSTOMER_ID", "STATUS", "BALANCE", "NAME_UPPER", "TIER"], tgt_customers: ["CUSTOMER_KEY", "CUSTOMER_NAME", "BALANCE", "TIER"] };
 const FUNCTIONS_DOC = { functions: [
   { name: "UPPER", category: "String", signature: "UPPER(text)", description: "Converts text to capital letters.", example: "UPPER('abc') = 'ABC'" },
@@ -1717,10 +1730,10 @@ test("MySQL connections: choose the type, defaults change, Test works before sav
   assert.equal(formInput("Password").attrs.type, "password", "the password is masked while typed");
 
   // mandatory fields are checked before anything is sent
-  const before = calls.length;
+  const before = calls.filter((c) => c.method !== "GET").length;
   click(byAttr(root(), "data-action", "create-connection")); await flush();
   click(byAttr(root(), "data-action", "test-new-connection")); await flush();
-  assert.equal(calls.length, before, "an incomplete form sends nothing");
+  assert.equal(calls.filter((c) => c.method !== "GET").length, before, "an incomplete form sends nothing");
 
   setInput(formInput("Name"), "demo_mysql"); setInput(formInput("Host"), "mysql"); setInput(formInput("Database"), "dfx_mysql_demo");
   setInput(formInput("User"), "dfx_demo_user"); setInput(formInput("Password reference"), "env:DFX_SECRET_DEMO_MYSQL");
@@ -2003,9 +2016,10 @@ test("Data Validation: the engine's message for a rule is shown under that rule,
   overrides["POST /mappings/m1/analyze"] = { valid: false, fields: ANALYZED, errors: ["[dv_1] rule 'regex_1': a repeated group contains another variable repeat, which can take forever on some text", "[dv_1] rule 'other': not this one"] };
   const before = analyzeCalls().length;
   setInput(ruleIn(dvRules()[0], "rule-pattern"), "(a+)+$");
-  await waitFor(() => analyzeCalls().length > before, "analysis after the edit"); await flush();
-  reselect("dv_1");
-  const shown = findAll(dvRules()[0], (e) => e.attrs["data-role"] === "rule-engine").map(text);
+  const engineMessages = () => findAll(dvRules()[0], (e) => e.attrs["data-role"] === "rule-engine").map(text);
+  await waitFor(() => analyzeCalls().length > before, "analysis after the edit");
+  await waitFor(() => { reselect("dv_1"); return engineMessages().length === 1; }, "the engine's message under the rule");   // wait for what is shown, not for the request
+  const shown = engineMessages();
   assert.equal(shown.length, 1);
   assert.match(shown[0], /take forever/);
   assert.ok(dvRules()[0].classList.contains("bad"));
@@ -3217,8 +3231,7 @@ test("designer: a database Source offers tables and a validated SQL query; a Tar
   assert.ok(!byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"));
   click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
   assert.match(text(roleIn(root(), "endpoint")), /SQL query\s*select customer_id from public\.customers_src/);
-  const analyzeCalls = calls.filter((c) => c.path === "/mappings/m1/analyze");
-  assert.ok(analyzeCalls[analyzeCalls.length - 1].body.spec.nodes.some((n) => n.type === "source" && n.config.query), "the query was checked by the engine");
+  await until(() => calls.filter((c) => c.path === "/mappings/m1/analyze").some((c) => c.body.spec.nodes.some((n) => n.type === "source" && n.config.query)), "the query was checked by the engine");
 
   // a failing query shows the engine's message and cannot be used
   addNode("source"); await chooseConnection("db_PostgreSQL_Prod"); await until(() => modalEl(), "second window");
@@ -3400,4 +3413,143 @@ test("session page: no Delete for a user without the delete permission", async (
   dom.win.location.hash = "#/session/s1";
   await until(() => byAttr(root(), "data-action", "save-session"), "session page");
   assert.equal(byAttr(root(), "data-action", "delete-session"), undefined);
+});
+
+// ---------------------------------------------------------------- Data Preview tab
+const previewCalls = () => calls.filter((c) => c.path === "/mappings/m1/preview");
+const openPreview = async () => { const panel = sectionOf("properties-panel"); click(byAttr(panel, "data-tab", "preview")); await flush(); await flush(); return panel; };
+
+test("Data Preview: a tab next to Properties; with nothing selected it says to pick a node and asks the server nothing", async () => {
+  await openDesigner();
+  const panel = await openPreview();
+  assert.deepEqual(findAll(panel, (e) => e.attrs["data-tab"]).map((e) => e.attrs["data-tab"]), ["node", "preview", "mapping", "results"]);
+  assert.ok(byAttr(panel, "data-tab", "preview").classList.contains("active"));
+  assert.match(text(panel), /Select a node on the canvas/);
+  assert.equal(previewCalls().length, 0);
+});
+
+test("Data Preview: every kind of node gets the tab, asks for exactly that node on the unsaved draft, and shows rows", async () => {
+  await openDesigner(); await analyzed();
+  for (const id of ["src_customers", "flt_active", "exp_derive", "tgt_customers"]) {
+    pick(id);
+    const panel = await openPreview();
+    await until(() => byAttr(panel, "data-role", "data-preview") && byAttr(panel, "data-role", "pv-grid"), `${id}: rows shown`);
+    const call = previewCalls().filter((c) => c.body.node_id === id).pop();
+    assert.ok(call, `${id}: requested`);
+    assert.equal(call.method, "POST");
+    assert.equal(call.body.sample_rows, 1000);
+    assert.equal(call.body.rows, 50);
+    assert.equal(call.body.spec.nodes.length, 4, `${id}: the whole draft is sent, nothing needs saving`);
+    assert.equal(byAttr(panel, "data-role", "data-preview").attrs["data-node"], id);
+  }
+  assert.equal(calls.filter((c) => c.method === "PUT").length, 0, "previewing saves nothing");
+});
+
+test("Data Preview: source shows only output, target only input, others both; empty values read NULL", async () => {
+  await openDesigner();
+  const panels = {};
+  for (const id of ["src_customers", "flt_active", "tgt_customers"]) {
+    pick(id); const panel = await openPreview();
+    await until(() => byAttr(panel, "data-role", "pv-stats"), `${id}: loaded`);
+    panels[id] = { input: !!byAttr(panel, "data-role", "pv-in"), output: !!byAttr(panel, "data-role", "pv-out"), text: text(panel) };
+  }
+  assert.deepEqual([panels.src_customers.input, panels.src_customers.output], [false, true]);
+  assert.deepEqual([panels.flt_active.input, panels.flt_active.output], [true, true]);
+  assert.deepEqual([panels.tgt_customers.input, panels.tgt_customers.output], [true, true], "a target shows the rows it receives and the rows it would write");
+  assert.match(panels.flt_active.text, /NULL/);
+  assert.match(panels.flt_active.text, /ACTIVE/);
+  assert.match(panels.tgt_customers.text, /To be written/);
+});
+
+test("Data Preview: the tab stays open while you click through nodes, and answers are reused until the mapping changes", async () => {
+  await openDesigner();
+  pick("flt_active"); const panel = await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-grid"), "first node");
+  pick("exp_derive");
+  assert.ok(byAttr(panel, "data-tab", "preview").classList.contains("active"), "still on Data Preview");
+  await until(() => byAttr(panel, "data-role", "data-preview") && byAttr(panel, "data-role", "data-preview").attrs["data-node"] === "exp_derive" && byAttr(panel, "data-role", "pv-grid"), "second node");
+  const n = previewCalls().length;
+  pick("flt_active"); await flush();
+  assert.equal(previewCalls().length, n, "nothing changed: the earlier answer is shown without asking again");
+  // change the mapping: the old answers no longer apply
+  click(find(root(), (e) => e.attrs["data-add"] === "sorter")); await flush();
+  pick("flt_active"); await flush(); await flush();
+  assert.ok(previewCalls().length > n, "the mapping changed: the node is previewed again");
+  // moving a node is not a change to the data
+  const after = previewCalls().length;
+  const g = nodes().find((x) => x.attrs["data-node"] === "flt_active");
+  byAttr(root(), "class", "canvas").dispatch("pointerdown", { target: g, clientX: 10, clientY: 10 });
+  dom.win.dispatch("pointermove", { clientX: 60, clientY: 60 }); dom.win.dispatch("pointerup", { clientX: 60, clientY: 60 }); await flush();
+  assert.equal(previewCalls().length, after, "layout is not part of what the data depends on");
+});
+
+test("Data Preview: Refresh asks again; choosing how many rows to read asks again with that number", async () => {
+  await openDesigner();
+  pick("flt_active"); const panel = await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-grid"), "loaded");
+  const n = previewCalls().length;
+  click(byAttr(panel, "data-action", "pv-refresh")); await flush(); await flush();
+  assert.equal(previewCalls().length, n + 1);
+  const sel = byAttr(panel, "data-role", "pv-sample");
+  assert.deepEqual(sel.childNodes.map((o) => o.value), ["100", "500", "1000", "5000", "10000"]);
+  sel.value = "5000"; sel.dispatch("change", { target: sel }); await flush(); await flush();
+  assert.equal(previewCalls().pop().body.sample_rows, 5000);
+});
+
+test("Data Preview: problems are explained where the data would be: validation errors, run errors, refused roles and server failures", async () => {
+  await openDesigner();
+  overrides["POST /mappings/m1/preview"] = { ok: false, node: "flt_active", type: "filter", role: "transformation", validation_errors: ["[flt_active] has no input connected"], error: null, inputs: [], outputs: [], stats: null, rejected: { count: 0, rows: [] }, details: {}, warnings: [], sample: null, notes: [] };
+  pick("flt_active"); const panel = await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-blocked"), "blocked message");
+  assert.match(text(panel), /cannot be shown yet/); assert.match(text(panel), /has no input connected/);
+  assert.ok(!byAttr(panel, "data-role", "pv-grid"));
+
+  overrides["POST /mappings/m1/preview"] = { __status: 403, body: { detail: "your role (viewer) lacks permission asset.write" } };
+  pick("exp_derive"); await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-denied"), "refused role");
+  assert.match(text(panel), /does not allow data preview/);
+
+  overrides["POST /mappings/m1/preview"] = { __status: 500, body: { detail: "boom" } };
+  pick("src_customers"); await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-error"), "server failure");
+  assert.match(text(panel), /boom/);
+});
+
+test("Data Preview: a role without asset.write is told so without calling the server", async () => {
+  permsOverride = { role: "viewer", permissions: ["asset.read", "run.view"] };
+  try {
+    await openDesigner();
+    pick("flt_active"); const panel = await openPreview();
+    assert.ok(byAttr(panel, "data-role", "pv-denied"));
+    assert.equal(previewCalls().length, 0);
+    assert.ok(byAttr(panel, "data-action", "pv-refresh").attrs.disabled !== undefined, "Refresh is disabled");
+  } finally { permsOverride = null; }
+});
+
+test("Data Preview: several inputs or outputs get one sub-tab each; values and messages from the server are shown as text", async () => {
+  await openDesigner();
+  const two = (port, label) => ({ ...previewSide(port, [{ CUSTOMER_ID: 7, STATUS: "<b>x</b>" }]), label });
+  overrides["POST /mappings/m1/preview"] = { ...previewAnswer({ node_id: "flt_active", sample_rows: 1000, rows: 50 }), inputs: [two("left", "left"), two("right", "right")], outputs: [two("out", "out"), two("invalid", "invalid")],
+    warnings: ["<i>careful</i>"], sample: { source_rows: 1000, rows_shown: 50, limited_sources: ["src_customers"] } };
+  pick("flt_active"); const panel = await openPreview();
+  await until(() => byAttr(panel, "data-role", "pv-in"), "loaded");
+  assert.deepEqual(findAll(byAttr(panel, "data-role", "pv-in"), (e) => e.attrs["data-port-tab"]).map((e) => e.attrs["data-port-tab"]), ["in:left", "in:right"]);
+  assert.deepEqual(findAll(byAttr(panel, "data-role", "pv-out"), (e) => e.attrs["data-port-tab"]).map((e) => e.attrs["data-port-tab"]), ["out:out", "out:invalid"]);
+  click(find(byAttr(panel, "data-role", "pv-out"), (e) => e.attrs["data-port-tab"] === "out:invalid"));
+  assert.ok(find(byAttr(panel, "data-role", "pv-out"), (e) => e.attrs["data-port-tab"] === "out:invalid").classList.contains("active"));
+  assert.match(text(panel), /<b>x<\/b>/, "markup in data is shown as text");
+  assert.equal(findAll(panel, (e) => e.tagName === "b" || e.tagName === "i").length, 0);
+  assert.match(text(byAttr(panel, "data-role", "pv-note")), /first 1,000 rows of src_customers/);
+});
+
+test("Data Preview: nothing else in the designer changed (Properties form, Delete, Mapping and Results tabs)", async () => {
+  await openDesigner();
+  pick("flt_active"); await openPreview();
+  const panel = sectionOf("properties-panel");
+  click(byAttr(panel, "data-tab", "node"));
+  assert.ok(byAttr(panel, "data-role", "node-id")); assert.match(text(panel), /Keep rows where/);
+  pick("exp_derive");
+  assert.ok(byAttr(panel, "data-tab", "node").classList.contains("active"), "selecting a node from another tab still opens its Properties");
+  click(byAttr(panel, "data-tab", "results")); pick("flt_active");
+  assert.ok(byAttr(panel, "data-tab", "node").classList.contains("active"));
 });
