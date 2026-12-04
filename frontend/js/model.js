@@ -129,6 +129,14 @@ export const NODE_TYPES = {
   mysql_target: { label: "MySQL target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ connection: "", object: "", strategy: "upsert", keys: [], fields: [] }) },
 };
+/**
+ * The transformations offered in the left pane for one group, in alphabetical order (A-Z by the name shown, ignoring case).
+ * Computed from NODE_TYPES every time, so a transformation added later is placed correctly without touching a list.
+ * Legacy nodes are not offered. Only the ORDER is decided here: names, groups and types are never changed.
+ */
+export const paletteTypes = (group) => Object.entries(NODE_TYPES)
+  .filter(([, info]) => info.group === group && !info.legacy)
+  .sort(([ta, a], [tb, b]) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true }) || (ta < tb ? -1 : ta > tb ? 1 : 0));
 const UNKNOWN = { label: "Unknown node", group: "Other", inPorts: P1, outputs: 1, color: "#777", prefix: "node", defaults: () => ({}) };
 export const typeInfo = (type) => NODE_TYPES[type] || UNKNOWN;
 

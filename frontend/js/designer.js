@@ -10,20 +10,11 @@ import { newEditorState, interpretCheck } from "./expr_editor.js";
 import { incomingTypes, portTypes, matchProblems, upstreamPgSources, columnEngineType, sourceKey } from "./types.js";
 import { closeModal } from "./modal.js";
 import { icon, iconPath, statusBadge, breadcrumbs } from "./components.js";
+import { lookOf, nodeIcon } from "./node_icons.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 import { dataPreviewTab, noNodeSelected, DEFAULT_SAMPLE, SHOWN_ROWS } from "./preview.js";
 
 const W = 190, H = 62;
-
-// Presentation only: a colour and an icon per node type. Unknown types fall back to the group's look.
-const TYPE_LOOK = {
-  filter: ["#7C3AED", "filter"], expression: ["#F59E0B", "sigma"], joiner: ["#16A34A", "join"], aggregator: ["#0EA5E9", "sigma"], sorter: ["#64748B", "sort"],
-  router: ["#EC4899", "branch"], lookup: ["#F97316", "database"], window: ["#8B5CF6", "layout"], union: ["#14B8A6", "join"],
-  deduplicate: ["#0D9488", "copy"], remove_null_rows: ["#0D9488", "filter"], row_existence: ["#0D9488", "search"], hash_key: ["#6366F1", "shield"], surrogate_key: ["#6366F1", "shield"],
-  pivot: ["#A855F7", "layout"], unpivot: ["#A855F7", "layout"], data_validation: ["#DC6B19", "shield"],
-};
-const GROUP_LOOK = { Sources: ["#0891B2", "database"], Transformations: ["#3B82F6", "flow"], Targets: ["#2563EB", "database"] };
-const lookOf = (type, info) => TYPE_LOOK[type] || GROUP_LOOK[info.group] || ["#3B82F6", "flow"];
 
 const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + "…" : String(t));
 const closest = (el, cls) => {
@@ -369,9 +360,9 @@ export async function designerPage(root, routeParams) {
   const palette = h("section", { class: "palette", "data-role": "palette" }, h("h3", {}, "Add to canvas"));
   for (const group of ["Sources", "Transformations", "Targets"]) {
     const box = h("div", { class: "palgroup" }, h("h4", {}, group));
-    for (const [type, info] of Object.entries(M.NODE_TYPES).filter(([, i]) => i.group === group && !i.legacy)) {
+    for (const [type, info] of M.paletteTypes(group)) {                      // A-Z by name; computed, so new transformations sort themselves
       box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
-        h("span", { class: `dot t-${type}`, style: `background:${lookOf(type, info)[0]}` }), info.label));
+        nodeIcon(type, { info, size: 16 }), h("span", { class: "pal-label" }, info.label)));
     }
     palette.appendChild(box);
   }
@@ -490,7 +481,7 @@ export async function designerPage(root, routeParams) {
     const editing = node.type === "expression" && editorState(node).view === "expression";   // the Expression tab gets a compact header and more height
     return h("div", { class: `pnode${editing ? " editing" : ""}` },
       h("div", { class: "phead" },
-        h("h3", {}, info.label),
+        h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
         h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
         h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),

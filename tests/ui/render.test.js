@@ -3184,7 +3184,8 @@ test("designer: a new Source asks for a connection, then opens the file window a
   overrides["GET /connections/c3/files?path="] = listing([{ name: "archive", path: "archive", kind: "folder" }, { name: "customers.csv", path: "customers.csv", kind: "file", size: 2048 }]);
   overrides["GET /connections/c3/file-preview?path=customers.csv&limit=5"] = { columns: ["id", "name"], rows: [] };
   addNode("source");
-  assert.match(text(roleIn(root(), "endpoint")), /Connection\s*none selected/);
+  assert.equal(roleIn(root(), "endpoint-connection").value, "", "M27: no connection is selected yet");
+  assert.match(text(roleIn(root(), "source-status")), /Needs configuration/);
   const opts = findAll(roleIn(root(), "endpoint-connection"), (e) => e.tagName === "option").map((o) => text(o));
   assert.deepEqual(opts, ["— select a connection —", "db_PostgreSQL_Prod (PostgreSQL)", "ff_Customer_Data (Flat file (CSV))"]);
   assert.equal(find(root(), (e) => e.attrs["data-action"] === "select-object"), undefined, "no object button before a connection");
@@ -3200,7 +3201,8 @@ test("designer: a new Source asks for a connection, then opens the file window a
   click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
   assert.equal(modalEl(), undefined, "the window closed");
   const block = text(roleIn(root(), "endpoint"));
-  assert.match(block, /Connection\s*ff_Customer_Data/); assert.match(block, /Connection type\s*Flat file \(CSV\)/); assert.match(block, /File\s*customers\.csv/);
+  assert.equal(roleIn(root(), "endpoint-connection").value, "ff_Customer_Data"); assert.match(block, /ff_Customer_Data \(Flat file \(CSV\)\)/); assert.match(block, /File\s*customers\.csv/);   // M27 layout: the connection is the drop-down, the file a read-only box
+  assert.match(text(roleIn(root(), "source-format")), /^CSV$/); assert.match(text(roleIn(root(), "source-status")), /Configured/);
   assert.match(text(root()), /Delimiter/, "CSV options appear for a file connection");
   assert.equal(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "customers.csv"), undefined, "no free-text file path field");
   const spec = await savedSpec();
@@ -3552,4 +3554,149 @@ test("Data Preview: nothing else in the designer changed (Properties form, Delet
   assert.ok(byAttr(panel, "data-tab", "node").classList.contains("active"), "selecting a node from another tab still opens its Properties");
   click(byAttr(panel, "data-tab", "results")); pick("flt_active");
   assert.ok(byAttr(panel, "data-tab", "node").classList.contains("active"));
+});
+
+// ---- M27: icons in the palette and the panel header, alphabetical palette, Source properties layout
+test("M27 designer: the palette is A-Z in every group and each name has its own icon before it", async () => {
+  await openStandardDesigner();
+  const groups = allByClass(root(), "palgroup");
+  assert.equal(groups.length, 3);
+  for (const g of groups) {
+    const buttons = findAll(g, (e) => e.attrs["data-add"]);
+    const names = buttons.map((b) => text(b));
+    assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })), `${text(find(g, (e) => e.tagName === "h4"))} is alphabetical`);
+    for (const b of buttons) {
+      const ic = find(b, (e) => e.classList.contains("nodeicon"));
+      assert.ok(ic, `${b.attrs["data-add"]}: has an icon`);
+      assert.equal(ic.attrs["data-node-type"], b.attrs["data-add"]);
+      assert.equal(b.children[0], ic, "the icon is the first thing in the button, before the name");
+    }
+  }
+  const icons = findAll(root(), (e) => e.attrs["data-add"]).map((b) => find(b, (e) => e.classList.contains("nodeicon")).attrs["data-icon"]);
+  assert.equal(new Set(icons).size, icons.length, "every palette entry has a different icon");
+});
+
+test("M27 designer: the properties header shows the same icon before the transformation name; adding from the palette still works", async () => {
+  await openStandardDesigner();
+  const before = nodes().length;
+  click(find(root(), (e) => e.attrs["data-add"] === "joiner"));
+  assert.equal(nodes().length, before + 1, "clicking a palette entry still adds the node");
+  const title = roleIn(root(), "node-title");
+  const ic = find(title, (e) => e.classList.contains("nodeicon"));
+  assert.equal(ic.attrs["data-node-type"], "joiner"); assert.equal(title.children[0], ic);
+  assert.equal(text(title), "Joiner", "the name itself is unchanged");
+});
+
+test("M27 designer: every node drawn on the canvas has an icon glyph of its type", async () => {
+  await openStandardDesigner();
+  for (const t of ["filter", "joiner", "router", "window", "flatten"]) click(find(root(), (e) => e.attrs["data-add"] === t));
+  const glyphs = nodes().map((g) => find(g, (e) => e.classList.contains("nicon")).attrs.d);
+  assert.ok(glyphs.every((d) => d && d.length > 5));
+  const added = glyphs.slice(-5);
+  assert.equal(new Set(added).size, 5, "five different transformations, five different glyphs");
+});
+
+const openFileSource = async () => {
+  await openStandardDesigner();
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "customers.csv", path: "customers.csv", kind: "file", size: 2048 }]);
+  overrides["GET /connections/c3/file-preview?path=customers.csv&limit=5"] = { columns: ["id", "name"], rows: [] };
+  addNode("source");
+  await chooseConnection("ff_Customer_Data");
+  await until(() => byAttr(modalEl(), "data-entry", "customers.csv"), "files listed");
+  click(byAttr(modalEl(), "data-entry", "customers.csv"));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "select enabled");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+};
+
+test("M27 Source (file): connection, file, format, delimiter and header in one card; column types in a second", async () => {
+  await openFileSource();
+  const card = roleIn(root(), "endpoint");
+  assert.match(text(card), /Connection settings/);
+  for (const label of ["Connection", "File", "File format", "Delimiter", "Header row"]) assert.match(text(card), new RegExp(label), label);
+  assert.equal(text(roleIn(root(), "source-object")), "customers.csv");
+  assert.equal(text(roleIn(root(), "source-format")), "CSV");
+  assert.ok(roleIn(card, "node-delimiter"), "the existing delimiter control is inside the card");
+  assert.match(text(roleIn(root(), "source-columns")), /Column types/);
+  assert.match(text(roleIn(root(), "source-columns")), /Columns that are not listed are read as text/);
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Configured");
+  assert.equal(find(root(), (e) => e.attrs["data-role"] === "endpoint-problems"), undefined, "nothing is missing");
+  assert.equal(text(find(root(), (e) => e.attrs["data-action"] === "select-object")), "Change file…");
+  assert.equal(findAll(root(), (e) => e.classList.contains("src-card")).length, 2);
+});
+
+test("M27 Source (file): the delimiter and column types are saved exactly as before", async () => {
+  await openFileSource();
+  const sel = roleIn(roleIn(root(), "source-delimiter-row"), "node-delimiter"); sel.value = "pipe"; sel.dispatch("change");
+  const cols = roleIn(root(), "source-columns");
+  click(find(cols, (e) => e.classList.contains("add")));
+  const inputs = findAll(cols, (e) => e.tagName === "input"); setInput(inputs[inputs.length - 1], "CUSTOMER_ID");
+  const types = findAll(cols, (e) => e.tagName === "select"); types[types.length - 1].value = "integer"; types[types.length - 1].dispatch("change");
+  const src = (await savedSpec()).nodes.find((n) => n.type === "source");
+  assert.equal(src.config.connection, "ff_Customer_Data"); assert.equal(src.config.path, "customers.csv");
+  assert.equal(src.config.delimiter, "|"); assert.deepEqual(src.config.schema, { CUSTOMER_ID: "integer" });
+  assert.deepEqual(Object.keys(src.config).sort(), ["connection", "delimiter", "path", "schema"], "no new keys are introduced");
+});
+
+test("M27 Source: a Source with no connection says what is missing; browsing and the old file selection window still work", async () => {
+  await openStandardDesigner();
+  addNode("source");
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Needs configuration");
+  assert.equal(roleIn(root(), "source-object"), undefined); assert.equal(roleIn(root(), "source-columns"), undefined);
+  assert.equal(find(root(), (e) => e.attrs["data-action"] === "test-source-connection"), undefined, "nothing to test yet");
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "a.csv", path: "a.csv", kind: "file", size: 10 }]);
+  await chooseConnection("ff_Customer_Data"); await until(() => modalEl(), "window opens");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  assert.equal(text(roleIn(root(), "source-object")), "No file selected");
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Needs configuration");
+  assert.match(text(roleIn(root(), "endpoint-problems")), /Select a file/);
+  click(find(root(), (e) => e.attrs["data-action"] === "select-object")); await until(() => modalEl(), "the Select file button opens the window again");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+});
+
+test("M27 Source: Test uses the existing connection test and shows the answer in place without touching the mapping", async () => {
+  await openFileSource();
+  overrides["POST /connections/c3/test"] = { ok: true, directory: "customers", files: 2 };
+  const dirtyBefore = text(find(root(), (e) => e.attrs["data-role"] === "status"));
+  click(find(root(), (e) => e.attrs["data-action"] === "test-source-connection"));
+  await until(() => /found/.test(text(roleIn(root(), "source-test-result"))), "test answer shown");
+  assert.match(text(roleIn(root(), "source-test-result")), /folder customers found \(2 files\)/);
+  assert.ok(calls.some((c) => c.method === "POST" && c.path === "/connections/c3/test"));
+  overrides["POST /connections/c3/test"] = { ok: false, error: "folder not found" };
+  click(find(root(), (e) => e.attrs["data-action"] === "test-source-connection"));
+  await until(() => /not found/.test(text(roleIn(root(), "source-test-result"))), "failure shown");
+  assert.equal(roleIn(root(), "source-test-result").children[0].classList.contains("bad"), true);
+  assert.equal(text(find(root(), (e) => e.attrs["data-role"] === "status")), dirtyBefore, "testing a connection does not change the mapping");
+});
+
+test("M27 Source (database): the table or query is shown, with no file-only controls; a Target keeps its own block", async () => {
+  await openStandardDesigner();
+  overrides["GET /connections/c1/schemas"] = ["public"];
+  overrides["GET /connections/c1/objects?schema=public"] = [{ name: "customers_src", type: "table" }];
+  overrides["GET /connections/c1/columns?schema=public&table=customers_src"] = [{ name: "customer_id", data_type: "integer" }];
+  addNode("source"); await chooseConnection("db_PostgreSQL_Prod");
+  await until(() => modalEl() && byAttr(modalEl(), "data-entry", "public.customers_src"), "tables");
+  click(byAttr(modalEl(), "data-entry", "public.customers_src"));
+  await until(() => !byAttr(modalEl(), "data-action", "picker-select").hasAttribute("disabled"), "enabled");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.match(text(roleIn(root(), "endpoint")), /Table\s*public\.customers_src/);
+  assert.equal(text(find(root(), (e) => e.attrs["data-action"] === "select-object")), "Change table or query…");
+  assert.equal(roleIn(root(), "node-delimiter"), undefined, "no delimiter for a database"); assert.equal(roleIn(root(), "source-columns"), undefined);
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Configured");
+  addNode("target");
+  assert.match(text(roleIn(root(), "endpoint")), /Target properties/, "the Target still uses the standard block");
+  assert.equal(roleIn(root(), "source-properties"), undefined);
+});
+
+test("M27 Source: a saved mapping with a file Source (older settings) opens in the new layout with its values", async () => {
+  await openStandardDesigner();
+  const spec = JSON.parse(JSON.stringify(sampleSpec));
+  const n = spec.nodes.find((x) => x.id === "src_customers");
+  n.type = "source"; n.config = { connection: "ff_Customer_Data", path: "customers.csv", delimiter: ";", schema: { BALANCE: "decimal" } };
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "Active customers", revision: 1, spec, versions: [] };
+  dom.win.location.hash = "#/explore"; await flush(); dom.win.location.hash = "#/mapping/m1";
+  await until(() => nodes().length === 4, "mapping drawn"); await analyzed();
+  selectNode("src_customers");
+  assert.equal(text(roleIn(root(), "source-object")), "customers.csv");
+  assert.equal(roleIn(roleIn(root(), "source-delimiter-row"), "node-delimiter").value, "semicolon");
+  assert.match(text(roleIn(root(), "source-columns")), /Column types/);
 });

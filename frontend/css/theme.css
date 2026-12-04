@@ -245,3 +245,43 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .pv-rejects, .pv-details { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; } .pv-rejects summary, .pv-details summary { cursor: pointer; font-weight: 600; }
 .pv-rowjson { font: 12px var(--mono); max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- M27: transformation icons ---------- */
+/* One small tinted tile with the transformation's glyph; the colour comes from --nc (set in node_icons.js). The same size and alignment everywhere. */
+.nodeicon { position: relative; display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; color: var(--nc, var(--primary)); isolation: isolate; }
+.nodeicon::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--nc, var(--primary)); opacity: .13; z-index: -1; }
+.nodeicon svg { display: block; }
+.nodeicon.lg { width: 30px; height: 30px; border-radius: 8px; }
+.palette .pal .pal-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette .pal { gap: 9px; padding: 4px 8px; }
+.phead h3 { display: flex; align-items: center; gap: 9px; }
+.pv-title .pv-name { display: inline-flex; align-items: center; gap: 8px; }
+
+/* ---------- M27: Source properties (source_ui.js). All classes start with src- ---------- */
+.panel .pnode > .form.srcprops { display: flex; flex-direction: column; align-items: stretch; gap: 12px; margin-top: 10px; }   /* overrides the 2-column form grid and its align-items: start */
+.src-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 14px; background: var(--primary-soft); border: 1px solid #D6E4FF; border-radius: var(--radius); }
+.src-intro { margin: 0; color: var(--text-2); }
+.src-status { display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.src-status.ok { background: var(--success-soft); color: #15803d; } .src-status.todo { background: var(--warning-soft); color: var(--warning); }
+.src-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
+.src-grid.single { grid-template-columns: minmax(0, 760px); }
+.src-card { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.src-card-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--border); color: var(--primary-dark); }
+.src-card-head h4 { margin: 0; font-size: 13px; color: var(--text-1); text-transform: none; letter-spacing: 0; }
+.src-optional { margin-left: auto; font-size: 11px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; }
+.src-card-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; min-width: 0; }
+.src-note { margin: 0; }
+.src-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 3px 12px; align-items: start; }
+.src-label { padding-top: 8px; font-size: 12px; font-weight: 600; color: var(--text-1); }
+.src-control { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.src-control .help { margin: 0; }
+.src-conn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.src-conn { flex-wrap: nowrap; } .src-conn select { flex: 1 1 140px; min-width: 0; max-width: 340px; }
+.src-test { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.src-choose { display: flex; align-items: stretch; gap: 8px; }
+.src-pathbox { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-pathbox.none { color: var(--text-2); font-style: italic; } .src-pathbox.mono { font-family: var(--mono); font-size: 12.5px; }
+.src-browse { flex: none; white-space: nowrap; }
+.src-value { padding: 7px 0; font-weight: 500; }
+.src-control .delimiter-input select { min-width: 150px; }
+@media (max-width: 520px) { .src-row { grid-template-columns: 1fr; } .src-label { padding-top: 0; } .src-conn { flex-wrap: wrap; } }

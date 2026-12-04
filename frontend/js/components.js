@@ -48,7 +48,26 @@ const ICONS = {
   rocket: "M5 15c-1 1-2 4-2 6 2 0 5-1 6-2M14 4c4-1 6-1 6-1s0 2-1 6l-6 6-5-5zM9 14l-4-1 2-3 4-1",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z",
+  // --- M27: one dedicated glyph per transformation (see node_icons.js)
+  target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12 12h.01",
+  fx: "M13 4h-1a3 3 0 0 0-3 3v13M6 11h7M14 13l6 7M20 13l-6 7",
+  layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
+  union: "M6 4v7a6 6 0 0 0 12 0V4",
+  split: "M12 21v-7M12 14L6 8M12 14l6-6M6 12V8h4M18 12V8h-4",
+  appWindow: "M3 4h18v16H3zM3 9h18M6.5 6.5h.01M9.5 6.5h.01",
+  pivot: "M4 4v6a4 4 0 0 0 4 4h12M16 10l4 4-4 4",
+  unpivot: "M3 4h12a4 4 0 0 1 4 4v12M15 16l4 4 4-4",
+  braces: "M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1",
+  book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7",
+  searchCheck: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3M8 11l2 2 4-4",
+  emptySet: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM6 18L18 6",
+  hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
+  key: "M7.5 19.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.5 12.5L20 3M16 7l3 3M13 10l2 2",
+  shieldCheck: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
 };
+
+/** True when `name` is a drawn icon (icon() and iconPath() fall back to a generic glyph for unknown names). */
+export const hasIcon = (name) => Object.prototype.hasOwnProperty.call(ICONS, name);
 
 /** The path of an icon, for drawing it inside other SVG (the designer's nodes). */
 export const iconPath = (name) => ICONS[name] || ICONS.flow;

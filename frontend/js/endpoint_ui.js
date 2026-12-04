@@ -173,10 +173,12 @@ function dbPicker({ node, conn, role, info, c, onPick, checkQuery }) {
 
 // ---------- the properties block of a Source / Target ----------
 /**
- * The nodes the Source / Target form starts with: the connection choice and the selected-object block.
+ * The pieces every Source / Target / Lookup-source properties block is made of: the connection list and the chosen connection, the connection
+ * drop-down (choosing one opens the selection window), the function that opens that window, the rows describing what is selected and the
+ * problems still open. Shared so the standard layout (endpointSection) and the Source layout (source_ui.js) behave identically.
  * ctx: touch, refreshPanel, connectionList() -> [{id, name, type, config}], checkNode (to validate a Source query).
  */
-export function endpointSection(node, ctx, opts = {}) {
+export function endpointControls(node, ctx, opts = {}) {
   const c = node.config, role = roleOf(node.type), info = ROLE[role];
   const conns = (ctx.connectionList && ctx.connectionList()) || [];
   const conn = conns.find((x) => x.name === c.connection) || null;
@@ -199,6 +201,15 @@ export function endpointSection(node, ctx, opts = {}) {
 
   const rows = describeEndpoint(node, conn), problems = endpointProblems(node, conn, opts);
   const verb = !conn ? null : isFileType(conn.type) ? (c.path ? "Change file…" : "Select file…") : (c.object || c.query ? `Change ${info.objectNoun}…` : `Select ${info.objectNoun}…`);
+  return { c, role, info, conns, conn, select, pick, rows, problems, verb };
+}
+
+/**
+ * The nodes the Source / Target form starts with: the connection choice and the selected-object block.
+ * (The standard Source has its own layout, source_ui.js; Target and the Lookup source use this one.)
+ */
+export function endpointSection(node, ctx, opts = {}) {
+  const { info, conns, conn, select, pick, rows, problems, verb } = endpointControls(node, ctx, opts);
   const block = h("div", { class: "endpoint", "data-role": "endpoint" },
     h("h4", {}, `${info.label} properties`),
     h("dl", {}, rows.flatMap((r) => [h("dt", {}, r.label), h("dd", { class: r.empty ? "empty" : "", "data-field": r.label }, r.value)])),
