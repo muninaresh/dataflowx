@@ -3,6 +3,7 @@
 // The same screen serves every kind of node: a source shows what it reads, a target the rows it would receive, everything else both sides,
 // with one sub-tab per input port (a Joiner's left and right) and per output port (a Router's groups, a Data Validation's invalid rows).
 import { h } from "./ui.js";
+import { nodeIcon } from "./node_icons.js";
 import { icon, loadingState } from "./components.js";
 
 export const SAMPLE_CHOICES = [100, 500, 1000, 5000, 10000];
@@ -130,7 +131,7 @@ export function dataPreviewTab(view) {
   const role = data && data.role;
   const root = h("div", { class: "pv", "data-role": "data-preview", "data-node": node.id },
     h("div", { class: "pv-head" },
-      h("div", { class: "pv-title" }, h("strong", {}, label), h("span", { class: "pv-id" }, node.id), role ? h("span", { class: "pv-role", "data-role": "pv-role" }, ROLE_TEXT[role] || "") : null),
+      h("div", { class: "pv-title" }, h("strong", { class: "pv-name" }, nodeIcon(node.type, { size: 16 }), label), h("span", { class: "pv-id" }, node.id), role ? h("span", { class: "pv-role", "data-role": "pv-role" }, ROLE_TEXT[role] || "") : null),
       h("span", { class: "spacer" }),
       h("label", { class: "pv-sample" }, h("span", {}, "Rows to read"), select),
       h("button", { class: "btn primary", type: "button", "data-action": "pv-refresh", disabled: busy || status === "denied", on: { click: () => view.onRefresh() } }, icon("play", 15), busy ? "Loading…" : "Refresh")));

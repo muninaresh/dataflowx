@@ -9,6 +9,7 @@ import { openSqlEditor } from "./sql_editor.js";
 import { DB_TYPES, typeLabel as connTypeLabel, isFileType as isFileConnType } from "./connections.js";
 import { validationBody } from "./validation_form.js";
 import { endpointSection } from "./endpoint_ui.js";
+import { sourceProperties } from "./source_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
@@ -1014,11 +1015,33 @@ function flattenForm(node, ctx) {
 }
 
 /**
+ * The two settings of a CSV source that are not the connection or the file: the delimiter drop-down and the optional column types.
+ * Built once here and used by the CSV source form below and by the standard Source's layout (source_ui.js), so there is one implementation.
+ */
+export function csvSourceParts(node, ctx) {
+  const c = node.config, t = ctx.touch;
+  if (!c.schema) c.schema = {};
+  return {
+    delimiter: delimiterInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); }, { "data-role": "node-delimiter" }),
+    columnTypes: rowsEditor({
+      rows: Object.entries(c.schema).map(([column, type]) => ({ column, type })),
+      columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
+      onChange: (rows) => { c.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
+      addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
+    }),
+  };
+}
+
+/**
  * The standard Source / Target: the connection and the selected file / table / query come from the shared endpoint section; the settings that
  * belong to the connection's type (CSV delimiter and column types, load strategy, key columns, target operations, field mapping) are the existing
  * forms of the operator that will run it, shown without their own connection / path / table fields.
  */
 function endpointForm(node, ctx) {
+  if (node.type === "source") {            // M27: the Source has its own compact layout (source_ui.js); Target keeps the standard block below
+    const eff = effectiveNode(ctx.model, node);
+    return sourceProperties(node, ctx, eff.type === "csv_source" ? csvSourceParts(eff, ctx) : null);
+  }
   const section = endpointSection(node, ctx);
   const eff = effectiveNode(ctx.model, node);
   const rest = eff !== node ? nodeForm(eff, ctx, { generic: true }).childNodes : [];
@@ -1059,16 +1082,11 @@ export function nodeForm(node, ctx, opts = {}) {
   let body;
   switch (node.type) {
     case "csv_source": {
-      if (!c.schema) c.schema = {};
+      const parts = csvSourceParts(node, ctx);
       body = [
         generic ? null : field("File path", textInput(c.path, (v) => { c.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."),
-        field("Delimiter", delimiterInput(c.delimiter ?? ",", (v) => { c.delimiter = v; t(); }, { "data-role": "node-delimiter" }), "How the columns of the file are separated. Choose Custom for any other single character."),
-        field("Column types (optional)", rowsEditor({
-          rows: Object.entries(c.schema).map(([column, type]) => ({ column, type })),
-          columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
-          onChange: (rows) => { c.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
-          addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
-        }), "Unlisted columns are read as text."),
+        field("Delimiter", parts.delimiter, "How the columns of the file are separated. Choose Custom for any other single character."),
+        field("Column types (optional)", parts.columnTypes, "Unlisted columns are read as text."),
       ].filter(Boolean);
       break;
     }
