@@ -22,6 +22,7 @@ from engine.analysis import analyze_spec
 from engine.expression import OPERATOR_DOCS, SYSTEM_VARIABLE_DOCS, describe_functions
 from engine.jsonx import JsonPathError, designer_view
 from engine.ops import SpecError
+from engine.preview import DEFAULT_ROWS, DEFAULT_SAMPLE_ROWS, MAX_ROWS, MAX_SAMPLE_ROWS, preview_node
 from engine.runner import run_spec
 from engine.spec import build_plan, save_blockers
 
@@ -55,6 +56,14 @@ class ValidateIn(BaseModel):
 
 class AnalyzeIn(BaseModel):
     spec: dict
+
+
+class PreviewIn(BaseModel):
+    spec: dict                                                  # the DRAFT mapping as the designer holds it (nothing is saved)
+    node_id: str = Field(min_length=1, max_length=100)
+    rows: int = Field(default=DEFAULT_ROWS, ge=1, le=MAX_ROWS)                          # rows shown on each side
+    sample_rows: int = Field(default=DEFAULT_SAMPLE_ROWS, ge=1, le=MAX_SAMPLE_ROWS)     # rows read from each source
+    params: dict = Field(default_factory=dict)
 
 
 class FlattenInferIn(BaseModel):
@@ -272,6 +281,23 @@ def analyze_mapping(mapping_id: uuid.UUID, body: AnalyzeIn, ctx: Ctx = Depends(c
     with tenant_tx(ctx) as conn:
         m = _mapping(conn, ctx, mapping_id)
     return _validate(ctx, m["workspace_id"], body.spec)
+
+
+@router.post("/mappings/{mapping_id}/preview")
+def preview_mapping_node(mapping_id: uuid.UUID, body: PreviewIn, ctx: Ctx = Depends(current_ctx)):
+    """Data Preview: the rows going into and coming out of one node of an UNSAVED draft, worked out on a sample of the sources.
+    Read-only (no target is touched, no reject file is written, nothing is stored). It reads real data, so it needs the same
+    permission as running a draft (asset.write), and every preview is written to the audit log (never the data itself)."""
+    require(ctx, "asset.write")
+    _structure_or_422(body.spec)
+    with tenant_tx(ctx) as conn:
+        m = _mapping(conn, ctx, mapping_id)
+    result = preview_node(body.spec, body.node_id, DATA_ROOT, make_resolver(ctx, m["workspace_id"]), body.params,
+                          rows=body.rows, sample_rows=body.sample_rows)     # outside any database transaction
+    with tenant_tx(ctx) as conn:
+        audit(conn, ctx.org_id, ctx.user_id, "mapping.preview", "mapping", mapping_id,
+              {"node": body.node_id, "node_type": result.get("type"), "ok": bool(result.get("ok")), "sample_rows": body.sample_rows})
+    return result
 
 
 @router.get("/functions")

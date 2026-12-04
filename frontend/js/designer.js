@@ -11,6 +11,7 @@ import { incomingTypes, portTypes, matchProblems, upstreamPgSources, columnEngin
 import { closeModal } from "./modal.js";
 import { icon, iconPath, statusBadge, breadcrumbs } from "./components.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
+import { dataPreviewTab, noNodeSelected, DEFAULT_SAMPLE, SHOWN_ROWS } from "./preview.js";
 
 const W = 190, H = 62;
 
@@ -45,6 +46,7 @@ export async function designerPage(root, routeParams) {
     live: { fields: {}, errors: [], meta: {} }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
   st.model.connTypes = connTypes;      // lets a standard Source / Target be treated as the operator of its connection's type (not part of the saved spec)
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
+  const pv = { entries: new Map(), ports: new Map(), sample: DEFAULT_SAMPLE };   // Data Preview: one answer per node (kept while you look at other nodes), the sub-tab chosen on each side, rows read per source
   const editors = new WeakMap();   // per Expression node: open sub-tab, selected port and unconfirmed drafts (kept while you look at other nodes)
   const editorState = (node) => { if (!editors.has(node)) editors.set(node, newEditorState()); return editors.get(node); };
   const view = { tx: 20, ty: 20, k: 1 };
@@ -140,7 +142,7 @@ export async function designerPage(root, routeParams) {
     updateEdges();
   }
 
-  function select(sel) { st.sel = sel; if (sel) st.tab = "node"; renderCanvas(); renderPanel(); }
+  function select(sel) { st.sel = sel; if (sel && st.tab !== "preview") st.tab = "node"; renderCanvas(); renderPanel(); }   // the Data Preview tab stays open while you click through the nodes
 
   svg.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
@@ -384,10 +386,11 @@ export async function designerPage(root, routeParams) {
   // ---------- properties panel (below the canvas) ----------
   function renderPanel() {
     st.hooks = []; st.refreshLeaving = null;
-    const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
+    const tabs = h("div", { class: "tabs" }, [["node", "Properties"], ["preview", "Data Preview"], ["mapping", "Mapping"], ["results", "Results"]].map(([k, label]) =>
       h("button", { class: `tab${st.tab === k ? " active" : ""}`, type: "button", "data-tab": k, on: { click: () => { st.tab = k; renderPanel(); } } }, label)));
     let body;
-    if (st.tab === "mapping") body = mappingForm(st.model, touch);
+    if (st.tab === "preview") body = previewBody();
+    else if (st.tab === "mapping") body = mappingForm(st.model, touch);
     else if (st.tab === "results") body = renderResults(st.validation, st.run, (id) => { if (M.getNode(st.model, id)) select({ kind: "node", id }); });
     else body = propertiesBody();
     mount(panel, tabs, h("div", { class: "pbody" }, body));
@@ -411,6 +414,41 @@ export async function designerPage(root, routeParams) {
     };
     fill(); st.hooks.push(fill);
     return holder;
+  }
+
+  // ---------- Data Preview (the tab next to Properties) ----------
+  // The server runs the real operators on a sample of the sources, read-only, using the DRAFT you see (nothing needs saving).
+  const previewKey = () => JSON.stringify({ spec: { ...M.toSpec(st.model), layout: undefined }, sample: pv.sample });   // moving a node changes nothing the data depends on
+  function loadPreview(nodeId) {
+    const key = previewKey(), seq = (pv.entries.get(nodeId) || {}).seq + 1 || 1;
+    pv.entries.set(nodeId, { status: "loading", key, seq });
+    const current = () => !disposed && (pv.entries.get(nodeId) || {}).seq === seq;       // a newer request (or leaving the page) makes this answer irrelevant
+    const show = () => { if (current() && st.tab === "preview" && st.sel && st.sel.kind === "node" && st.sel.id === nodeId) renderPanel(); };
+    post(`/mappings/${mappingId}/preview`, { spec: M.toSpec(st.model), node_id: nodeId, rows: SHOWN_ROWS, sample_rows: pv.sample })
+      .then((data) => { if (current()) { pv.entries.set(nodeId, { status: "ready", key, seq, data }); show(); } })
+      .catch((e) => {
+        if (!current()) return;
+        const denied = e instanceof ApiError && e.status === 403;
+        pv.entries.set(nodeId, { status: denied ? "denied" : "error", key, seq, error: e && e.message ? e.message : "The preview could not be loaded." });
+        show();
+      });
+  }
+  function previewBody() {
+    const sel = st.sel;
+    if (!sel || sel.kind !== "node") return noNodeSelected();
+    const node = M.getNode(st.model, sel.id);
+    if (!node) return h("p", {}, "That node no longer exists.");
+    if (can("asset.write")) {
+      const have = pv.entries.get(node.id);
+      if (!have || have.key !== previewKey()) loadPreview(node.id);                     // first visit, or the mapping / sample size changed since
+    } else pv.entries.set(node.id, { status: "denied", key: previewKey(), seq: 1 });   // the server would refuse (asset.write): say so instead of asking
+    const e = pv.entries.get(node.id), ports = pv.ports.get(node.id) || { in: 0, out: 0 };
+    return dataPreviewTab({
+      node, label: M.typeInfo(node.type).label, status: e.status, data: e.data, error: e.error, stale: e.key !== previewKey(), sample: pv.sample, ports,
+      onRefresh: () => { loadPreview(node.id); renderPanel(); },
+      onSample: (n) => { pv.sample = n; loadPreview(node.id); renderPanel(); },
+      onPort: (kind, i) => { pv.ports.set(node.id, { ...ports, [kind]: i }); renderPanel(); },
+    });
   }
 
   function propertiesBody() {
