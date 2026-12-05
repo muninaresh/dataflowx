@@ -9,6 +9,8 @@ const ICONS = {
   flow: "M5 5h4v4H5zM15 15h4v4h-4zM15 5h4v4h-4zM9 7h6M17 9v6M7 9v4a2 2 0 0 0 2 2h6",
   plug: "M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  lineage: "M4 6h4v4H4zM4 14h4v4H4zM16 10h4v4h-4zM8 8h3a3 3 0 0 1 3 3v0M8 16h3a3 3 0 0 0 3-3v0M14 12h2",
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
   home: "M3 11l9-8 9 8M5 10v10h14V10",
   play: "M7 4l13 8-13 8z",

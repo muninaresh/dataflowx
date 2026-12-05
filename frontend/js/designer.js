@@ -569,6 +569,9 @@ export async function designerPage(root, routeParams) {
   mount(root, h("div", { class: "designer" }, toolbar, h("div", { class: "dbody" }, h("aside", { class: "sidebar", "data-role": "sidebar" }, explorer, palette), workspace)));
   fit(); renderToolbar(); renderCanvas(); renderPanel();
   runAnalyze();
+  // M28: "#/mapping/<id>?node=<node>" (from the Data Lineage page) opens the mapping with that node selected.
+  const wanted = Array.isArray(routeParams) && routeParams[1] ? decodeURIComponent(routeParams[1]) : null;
+  if (wanted && M.getNode(st.model, wanted)) select({ kind: "node", id: wanted });
 
   return {
     analyzeNow: runAnalyze,

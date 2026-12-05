@@ -3,6 +3,7 @@ import { h, mount, showBanner } from "./ui.js";
 import { api, session } from "./api.js";
 import { loginPage, explorePage, projectArea, connectionsPage, runsPage, sessionPage } from "./pages.js";
 import { designerPage } from "./designer.js";
+import { lineagePage } from "./lineage.js";
 import { icon, initials, errorState } from "./components.js";
 
 const ROUTES = [
@@ -11,7 +12,8 @@ const ROUTES = [
   [/^#\/connections$/, connectionsPage],
   [/^#\/runs(?:\/([A-Za-z0-9-]+))?$/, runsPage],
   [/^#\/project\/([A-Za-z0-9-]+)(?:\/([a-z]+))?(?:\/([A-Za-z0-9-]+))?$/, projectArea],
-  [/^#\/mapping\/([A-Za-z0-9-]+)$/, designerPage],
+  [/^#\/lineage$/, lineagePage],
+  [/^#\/mapping\/([A-Za-z0-9-]+)(?:\?node=([^&]+))?$/, designerPage],
   [/^#\/session\/([A-Za-z0-9-]+)$/, sessionPage],
 ];
 
@@ -28,6 +30,7 @@ const NAV = [
   { key: "projects", label: "Projects", href: "#/explore", icon: "home", match: /^#\/(explore|project\/|mapping\/|session\/)/ },
   { key: "connections", label: "Connections", href: "#/connections", icon: "plug", match: /^#\/connections/ },
   { key: "runs", label: "Run history", href: "#/runs", icon: "history", match: /^#\/runs/ },
+  { key: "lineage", label: "Data Lineage", href: "#/lineage", icon: "lineage", match: /^#\/lineage/ },
 ];
 
 function shell(content, wide) {
