@@ -11,6 +11,10 @@ Frontend only: no backend, engine, API, spec-format or authentication change.
 - **Pages**: login (password toggle), Projects dashboard (summary from real data), Mappings and Sessions lists (search, status filter, paging), Connections (connector cards for the existing types), Run history (date, mapping and status filters), Mapping Designer header, node look, palette and canvas controls.
 - Data Preview tab: done, see Version M24. Not done yet: Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
 
+## Version M28: Data Lineage
+
+New left-nav page **Data Lineage** (below Run history): column-level, end-to-end, static lineage from the saved mapping, with a graph and a detailed table view. New engine package `engine/lineage/`, endpoints in `backend/app/routes_lineage.py`. Details, API, data structures, tests and limitations: see `NOTES.md`.
+
 ## Version M27: transformation icons, alphabetical palette, Source properties
 
 Every transformation has its own icon (palette, canvas, Properties and Data Preview headers), the left-pane list is A-Z, and the Source properties panel has a compact two-card layout. UI only: engine, backend and saved mappings are unchanged. Details, files changed and test results: see `NOTES.md`.

@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_assets, routes_auth, routes_connections, routes_mappings, routes_sessions
+from . import routes_assets, routes_auth, routes_connections, routes_lineage, routes_mappings, routes_sessions
 
 app = FastAPI(title="DataFlowX Control Plane", version="0.6.0")
 
@@ -41,6 +41,7 @@ app.include_router(routes_auth.router)
 app.include_router(routes_assets.router)
 app.include_router(routes_connections.router)
 app.include_router(routes_mappings.router)
+app.include_router(routes_lineage.router)
 app.include_router(routes_sessions.router)
 
 

@@ -1,5 +1,46 @@
 # DataFlowX – implementation notes
 
+## Version M28: Data Lineage (column-level, end-to-end, static)
+
+**Baseline:** the M27 project. Nothing in M27 was changed except the additions below (nav item, one route, one designer hook, new icons/CSS); no unrelated designer change.
+**What it is:** a dedicated page `#/lineage` (left nav, directly below *Run history*). Pick Folder → Mapping → Target instance → Target column (searchable, with datatype) and press **View Lineage**. The server traces that column backwards through the saved mapping (links + transformation metadata). Nothing is executed and nothing is hardcoded: every node, port and edge comes from the mapping spec.
+
+### Components
+- `engine/lineage/` (pure Python, no DB):
+  - `resolver.py` – `Index` (links, static field lists) and `Builder` (recursive backward trace with memo, cycle stack, depth cap 2500; recursion limit raised during a trace). Handles Source/Target endpoints in table, file and query (override SQL) modes, parameters/variables, several sources/targets/branches.
+  - `analyzers.py` – one analyzer per transformation type (source, target, expression incl. variables and legacy outputs, filter, sorter, union, router, remove_null_rows, deduplicate, row_existence, data_validation, surrogate_key, hash_key, aggregator, window, pivot, unpivot, flatten, joiner, lookup) and a `generic` fallback for any other/future type (marked as an assumption, so the result is *partial*, never invented).
+  - `expr_deps.py` – expression dependency parser (uses the engine's own expression parser; token scan fallback marked approximate) and display tokens.
+  - `sql_deps.py` – SQL dependency parser for override queries: aliases, joins, WHERE/GROUP BY/HAVING, CTEs, subqueries, UNION (positional), CASE/CAST/window/aggregates, `*`; unparsable or ambiguous parts are reported as unresolved.
+  - `graph.py` – builds the lineage graph, propagates datatypes, computes status bottom-up, separates *value* from *context* dependencies (join keys, filters, group-by…), layers (longest path), steps, source columns, problems.
+  - `explain.py` – plain-language explanation. `__init__.py` – `trace_column(...)`, `targets_of(...)`, LRU cache (128) keyed by a SHA-256 fingerprint of the spec + known schemas; the response carries `cache:{hit,key,version}`.
+- `backend/app/routes_lineage.py` (registered in `main.py`).
+- `frontend/js/lineage_logic.js` (pure: indexes, up/downstream highlight, layout, zoom maths, expression tokens, detailed rows/CSV, selection validation), `lineage_graph.js` (SVG renderer: pan, wheel/button zoom, fit, expand/collapse, port-level highlighting, double-click opens the designer), `lineage.js` (the page). CSS: `lin-*` / `lg-*` classes appended to `theme.css` (no inline styles). `components.js`: `lineage`, `download` icons. `app.js`: route + nav item. `designer.js`: `#/mapping/<id>?node=<node>` selects that node.
+
+### API (permission `asset.read`)
+- `GET /api/v1/lineage/catalog?workspace_id=` → `{places:[{key,project_id,project_name,folder_id,name,path,depth,mappings:[{id,name,latest_revision}]}]}` (folders with their hierarchy).
+- `GET /api/v1/mappings/{id}/lineage/targets?revision=&live=` → `{mapping, targets:[{node,type,type_label,columns:[{name,source,datatype}],...}], live}`.
+- `POST /api/v1/mappings/{id}/lineage` `{target_node,target_column,revision?,live}` → lineage object + `mapping`, `live`. Invalid metadata (unknown target/column) → 422. `live:true` additionally uses the engine's analysis of the connections' column lists and needs `asset.write`.
+
+### Data structures (lineage object)
+`version, status (resolved|partial|unresolved), target{node,column,datatype,...}, nodes[{id,kind(source|sql|table|lookup_source|transformation|target|parameter|system|unresolved),type,name,designer_node,props,status,layer,context_only,ports[{id "o:<out>:<col>" / "i:<in>:<col>",dir,name,datatype,kind(direct|renamed|derived|calculated|conditional|aggregated|lookup|joined|constant|system|…),expression,deps[{port,role}],origin,status,assumed,unresolved,on_value_path,selected,physical}]}], edges[{id,from_node,from_port,to_node,to_port,role,context}], steps[], source_columns[], problems[], assumptions[], warnings[], stats, explanation[], cache`.
+Status rule: an assumption caps a port at *partial*; any unresolved dependency on the value path makes the result *unresolved* or *partial* (only what is truly unknown is reported as such).
+
+### UI
+Top selection strip (as in the reference), *Column Lineage* card with Graph / Detailed lineage switch (selection is kept), *Show context* toggle (filters, join keys…), zoom in/out, Fit to Screen, Expand/Collapse All; below: **Lineage Steps**, **Transformation Details** (Overview / Expression with syntax + dependency highlighting / Configuration / Dependencies) and **Selected Column Summary** (origin, status, source columns involved, logic explanation). Detailed view: Step, Instance, Type, Input, Output, Expression/condition, Upstream, Source/target info; filter, order toggle, CSV export.
+
+### Tests
+- `tests/test_lineage.py` – 44 tests on real spec JSON (all transformation types, SQL override cases, cycles, 600-deep chain, cache invalidation, samples).
+- `tests/ui/m28.test.js` (+ `tests/ui/fixtures/lineage_orders.json`, real engine output) – logic, graph and page tests with a fake API.
+- Results here: `python3 -m unittest discover -s tests -t .` 964 run, 1 failure, 3 skipped – the failure is the same pre-existing `test_sample_paths` one as in M27 (`samples/orders_json.csv`). `node --test` in `tests/ui`: 388 pass. A real-browser (Playwright) render of the page with a stubbed API was checked visually.
+- **Not run here:** `routes_lineage.py` (FastAPI/Postgres are not installed in the build environment; it is only syntax-checked) – run the API against a real server before release. No `api_smoke_lineage.py` was written for the same reason.
+
+### Limitations / assumptions
+- Static only: column lists of files/tables come from the mapping (schemas, target fields); without them (e.g. a Joiner whose inputs have unknown columns) the engine **assumes** a side and marks the result *partial* with the reason. `live` mode narrows this.
+- Override SQL: a hand-written parser (no external SQL library); dialect-specific syntax it cannot parse is reported unresolved, not guessed. Stored procedures / custom SQL steps use the generic fallback.
+- Sample check: 24 of 26 target columns in `samples/*.json` resolve fully; the 2 in `orders_report.json` (Joiner without column lists) are *partial* by design.
+- Graph shows only the relevant path by default; "+N more columns" expands a card. Very wide mappings are fit-to-screen (zoom to read).
+- The lineage cache is per process (not shared between workers). Version string of the app (`0.6.0`) is unchanged; M-versions are tracked in README/NOTES as before.
+
 ## Version M27: transformation icons, alphabetical palette, Source properties redesign
 
 **Baseline:** the uploaded project (`dataflowx-main`, referred to as M26). M27 was built in a separate copy (`dataflowx-m27`); the M26 folder was not modified.
