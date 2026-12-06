@@ -10,6 +10,7 @@ import { DB_TYPES, typeLabel as connTypeLabel, isFileType as isFileConnType } fr
 import { validationBody } from "./validation_form.js";
 import { endpointSection } from "./endpoint_ui.js";
 import { sourceProperties } from "./source_ui.js";
+import { lookupProperties } from "./lookup_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
@@ -507,61 +508,17 @@ function lookupForm(ctx, node) {
   if (!Array.isArray(c.advanced_conditions)) c.advanced_conditions = [];
   if (!Array.isArray(c.return_fields)) c.return_fields = [];
   const lookupFields = () => (ctx.lookupFields && ctx.lookupFields()) || [];
-  const lookupPicker = (placeholder) => (value, set) => {
-    const wrap = h("span", { class: "picker" });
-    const build = () => {
-      const names = lookupFields();
-      if (!names.length) return textInput(value, (v) => { value = v; set(v); }, { placeholder });
-      const opts = [["", `(${placeholder})`], ...names.map((f) => [f, f])];
-      if (value && !names.includes(value)) opts.push([value, `${value} (not available)`]);
-      return selectInput(value || "", opts, (v) => { value = v; set(v); });
-    };
-    let seen = JSON.stringify(lookupFields());
-    wrap.appendChild(build());
-    ctx.onFields(() => { const now = JSON.stringify(lookupFields()); if (now !== seen) { seen = now; wrap.replaceChildren(build()); } });
-    return wrap;
-  };
-  const inPick = (value, set) => fieldPicker(ctx, "in", value, set, "incoming field");
-
-  // --- source
-  // The standard way: choose a connection, then the file or table in the selection window (same as a Source). Its settings follow the connection's type:
-  // column types for a file, the Lookup override for a database. A source saved with an explicit type (CSV / PostgreSQL / MySQL) keeps working and can be converted.
   const conns = ctx.connectionList ? ctx.connectionList() : [];
   const legacySource = !!src.type;
-  const srcConn = conns.find((x) => x.name === src.connection) || null;
-  const isDb = legacySource ? src.type !== "csv" : !!srcConn && !isFileConnType(srcConn.type);
-  const isFile = legacySource ? src.type === "csv" : !!srcConn && isFileConnType(srcConn.type);
-  const columnTypes = () => {
-    if (!src.schema) src.schema = {};
-    return field("Column types", rowsEditor({
-      rows: Object.entries(src.schema).map(([column, type]) => ({ column, type })),
-      columns: [{ key: "column", placeholder: "column" }, { key: "type", options: typeOptions(false) }],
-      onChange: (rows) => { src.schema = Object.fromEntries(rows.filter((r) => r.column).map((r) => [r.column, r.type || "string"])); t(); },
-      addLabel: "+ add column type", blank: () => ({ column: "", type: "string" }),
-    }), "Give key columns the same type as the incoming field: text never equals a number.");
-  };
-  const overrideBox = () => h("div", { class: "field overridebox", "data-role": "override-box" },
-    h("span", { class: "flabel" }, "Lookup override"),
-    h("div", { class: "overriderow" },
-      h("button", { class: "btn", type: "button", "data-action": "lookup-override", on: { click: openOverride } }, c.override ? "Edit Lookup Override…" : "Lookup Override…"),
-      c.override ? h("button", { class: "btn small", type: "button", "data-action": "clear-override", on: { click: () => { delete c.override; t(); ctx.refreshPanel(); } } }, "Clear") : null,
-      c.override ? h("code", { class: "overridepreview", "data-role": "override-preview", title: c.override }, c.override.replace(/\s+/g, " ").slice(0, 120)) : h("small", { class: "help" }, "none: the table above is read")),
-    h("small", { class: "help" }, "Your own SELECT replaces the table. It opens in its own window and is validated before it is saved."));
-  let sourceBlock;
-  if (!legacySource) {
-    sourceBlock = [
-      h("p", { class: "help" }, "Read once into memory when the run starts; every incoming row is looked up in it."),
-      ...endpointSection({ type: "lookup_source", id: node.id, config: src },
-        // an override is SQL: it goes when the lookup moves to a file connection
-        { ...ctx, touch: () => { const cn = conns.find((x) => x.name === src.connection); if (cn && isFileConnType(cn.type)) delete c.override; t(); } }, { hasOverride: !!c.override }),
-      isFile ? columnTypes() : null,
-      isDb ? overrideBox() : null,
-    ].filter(Boolean);
-  } else {
+
+  // A source saved with an explicit type (CSV / PostgreSQL / MySQL) keeps working and can be converted to the standard connection + object.
+  let legacyBlock = null;
+  if (legacySource) {
     const files = conns.filter((x) => isFileConnType(x.type));
     let chosen = files.length ? files[0].name : "";
     const names = ctx.connectionsByType ? ctx.connectionsByType(src.type) : (ctx.connections || []);
-    sourceBlock = [
+    if (!src.schema && src.type === "csv") src.schema = {};
+    legacyBlock = h("div", { class: "lkp-legacy" },
       h("div", { class: "notice", "data-role": "legacy-endpoint" },
         h("p", {}, `This lookup source uses the older ${src.type === "csv" ? "CSV file" : connTypeLabel(src.type)} setting. It still runs; the standard way is a connection plus the file or table chosen in a window.`),
         src.type === "csv" ? (files.length ? selectInput(chosen, files.map((x) => [x.name, x.name]), (v) => { chosen = v; }) : h("small", { class: "help" }, "Create a file connection (ff_…) on the Connections page to convert this source.")) : null,
@@ -570,15 +527,11 @@ function lookupForm(ctx, node) {
           if (!r.ok) { toast(r.reason, "error"); return; }
           c.source = r.source; t(); ctx.refreshPanel();
         } } }, "Convert to the standard source") : null),
-      ...(src.type === "csv" ? [
-        field("File path", textInput(src.path, (v) => { src.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder."), columnTypes(),
-      ] : [
+      ...(src.type === "csv" ? [field("File path", textInput(src.path, (v) => { src.path = v; t(); }, { placeholder: "customers.csv" }), "Relative to the server's data folder.")] : [
         h("datalist", { id: "dl-lkp-conns" }, names.map((n) => h("option", { value: n }))),
         field(`${connTypeLabel(src.type)} connection`, textInput(src.connection, (v) => { src.connection = v; t(); }, { list: "dl-lkp-conns", placeholder: "connection name", "data-role": "lookup-connection" })),
         field("Table", textInput(src.object, (v) => { src.object = v; t(); }, { placeholder: src.type === "mysql" ? "database.table" : "schema.table" }), c.override ? "Not used while a Lookup override is set." : "Reads every column."),
-        overrideBox(),
-      ]),
-    ];
+      ]));
   }
 
   function openOverride() {
@@ -596,18 +549,11 @@ function lookupForm(ctx, node) {
       onSave: (sql) => { if (sql) c.override = sql; else delete c.override; t(); ctx.refreshPanel(); },
     });
   }
-
-  // --- conditions
-  const condBox = rowsEditor({
-    rows: c.conditions, columns: [{ key: "input", pick: (v, set) => inPick(v, set) }, { key: "operator", options: LOOKUP_OPERATORS }, { key: "lookup", pick: lookupPicker("lookup column") }],
-    onChange: t, addLabel: "+ add condition", blank: () => ({ input: "", operator: "=", lookup: "" }),
-  });
-  const advCount = () => c.advanced_conditions.filter((x) => x && String(x.expr || "").trim()).length;
   function openAdvanced() {
     const incoming = ctx.fields("in").map((f) => `IN_${f}`), lk = lookupFields().map((f) => `LKP_${f}`);
     openConditionEditor({
       title: "Advanced lookup conditions", noun: "condition", ctx,
-      intro: "Write conditions over both sides: incoming fields start with IN_ and lookup columns with LKP_ (for example IN_AMOUNT >= LKP_MIN_AMOUNT). All conditions, and the simple conditions above, must be true together.",
+      intro: "Write conditions over both sides: incoming fields start with IN_ and lookup columns with LKP_ (for example IN_AMOUNT >= LKP_MIN_AMOUNT). All conditions, and the simple conditions above, must be true together. Use AND, OR, NOT and brackets inside one expression for grouped and nested logic.",
       conditions: c.advanced_conditions,
       fieldSets: [{ title: "Incoming fields (IN_)", names: incoming, empty: "Connect this node's input to see its fields." }, { title: "Lookup columns (LKP_)", names: lk, empty: "Choose the lookup source to see its columns." }],
       validate: async (drafts) => {
@@ -617,40 +563,8 @@ function lookupForm(ctx, node) {
       onSave: (conds) => { c.advanced_conditions = conds; t(); ctx.refreshPanel(); },
     });
   }
-
-  // --- return fields
-  const returnBox = rowsEditor({
-    rows: c.return_fields, columns: [{ key: "field", pick: lookupPicker("lookup column") }, { key: "output", placeholder: "output name (same as column)" },
-      { key: "default", placeholder: "default if no match", pick: (v, set) => textInput(v ?? "", (x) => set(parseDefault(x)), { placeholder: "default if no match" }) }],
-    onChange: t, addLabel: "+ add return field", blank: () => ({ field: "", output: "", default: "" }),
-  });
-  const addAll = () => {
-    const have = new Set(c.return_fields.map((r) => r.field)), incoming = new Set(ctx.fields("in")), used = new Set([...incoming, ...c.return_fields.map((r) => r.output || r.field)]);
-    const fresh = lookupFields().filter((f) => !have.has(f)).map((f) => {
-      let out = f;
-      if (used.has(out)) out = `lkp_${f}`;
-      used.add(out);
-      return out === f ? { field: f, output: "", default: "" } : { field: f, output: out, default: "" };
-    });
-    if (!fresh.length) { toast(lookupFields().length ? "Every lookup column is already returned." : "The lookup columns are not known yet: choose the source first.", "info"); return; }
-    c.return_fields.push(...fresh); t(); ctx.refreshPanel();
-  };
-
-  const columnsNote = () => (lookupFields().length ? `Lookup columns: ${lookupFields().join(", ")}` : "The lookup columns appear once the source can be read.");
-  const colsEl = h("small", { class: "help", "data-role": "lookup-columns" }, columnsNote());
-  ctx.onFields(() => { colsEl.textContent = columnsNote(); });
-
-  return [
-    ...sourceBlock, colsEl,
-    field("Lookup conditions", condBox, "Each row compares an incoming field with a lookup column; every row must be true. A NULL never matches. Equality (=) conditions make the lookup fast."),
-    h("div", { class: "field" }, h("span", { class: "flabel" }, "Advanced conditions"),
-      h("div", { class: "overriderow" }, h("button", { class: "btn", type: "button", "data-action": "advanced-conditions", on: { click: openAdvanced } }, `Advanced Conditions…${advCount() ? ` (${advCount()})` : ""}`),
-        h("small", { class: "help", "data-role": "advanced-summary" }, advCount() ? c.advanced_conditions.filter((x) => String(x.expr || "").trim()).map((x) => String(x.expr).trim().replace(/\s+/g, " ")).join("  AND  ").slice(0, 140) : "none: use this for ranges and expressions over both sides"))),
-    field("Return fields", returnBox, "The lookup columns added to every row. The output name must be new; the default is used when nothing matches."),
-    h("div", { class: "mapbar" }, h("button", { class: "btn small", type: "button", "data-action": "add-all-lookup", on: { click: addAll } }, "Add all lookup columns")),
-    field("When several lookup rows match", selectInput(c.multiple_match || "first", [["first", "Use the first row"], ["last", "Use the last row"], ["error", "Reject the incoming row"]], (v) => { c.multiple_match = v; t(); }), "First and last follow the order of the lookup source."),
-    field("When no lookup row matches", selectInput(c.no_match || "null", [["null", "Return empty values (or the defaults)"], ["reject", "Reject the incoming row"]], (v) => { c.no_match = v; t(); })),
-  ];
+  const advancedCount = () => c.advanced_conditions.filter((x) => x && String(x.expr || "").trim()).length;
+  return [lookupProperties(node, ctx, { legacyBlock, openOverride, openAdvanced, advancedCount, parseDefault })];
 }
 
 /** Friendly names for the statistics an operator reports (run results and the node form). */

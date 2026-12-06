@@ -65,6 +65,10 @@ const ICONS = {
   emptySet: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM6 18L18 6",
   hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
   key: "M7.5 19.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM10.5 12.5L20 3M16 7l3 3M13 10l2 2",
+  sliders: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
+  scale: "M12 3v18M5 21h14M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
+  chevronUp: "M6 15l6-6 6 6",
   shieldCheck: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
 };
 

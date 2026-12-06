@@ -116,7 +116,7 @@ export const NODE_TYPES = {
   flatten: { label: "Flatten / Explode", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "flat",
     defaults: () => ({ source: "", root: "", delimiter: "_", columns: [], explode: [], null_elements: "keep", on_error: "reject" }) },
   lookup: { label: "Lookup", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "lkp",
-    defaults: () => ({ source: { connection: "" }, conditions: [{ input: "", operator: "=", lookup: "" }], advanced_conditions: [], return_fields: [], multiple_match: "first", no_match: "null" }) },
+    defaults: () => ({ source: { connection: "" }, conditions: [{ input: "", operator: "=", lookup: "" }], advanced_conditions: [], return_fields: [], multiple_match: "first", no_match: "null", cache: { enabled: true, type: "memory", memory_mb: 100 } }) },
   router: { label: "Router", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "rtr",
     outPorts: (config) => routerPorts(config), defaults: () => ({ mode: "all_matches", groups: [] }) },
   window: { label: "Window", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "win",
@@ -263,10 +263,15 @@ function cleanLookup(c) {
   if (src.type === "csv" || (!src.type && src.path)) delete c.override;         // an override is SQL: only a database source has one
   if ((src.type === "csv" || src.path) && src.schema) src.schema = Object.fromEntries(Object.entries(src.schema).filter(([k]) => k));
   c.source = dropEmpty(src);
-  c.conditions = (c.conditions || []).filter((x) => x && (x.input || x.lookup)).map((x) => ({ input: x.input || "", operator: x.operator || "=", lookup: x.lookup || "" }));
+  c.conditions = (c.conditions || []).filter((x) => x && (x.input || x.lookup)).map((x) => {
+    const q = { input: x.input || "", operator: x.operator || "=", lookup: /^\s*IS\s+(NOT\s+)?NULL\s*$/i.test(x.operator || "") ? "" : x.lookup || "" };
+    if (String(x.boolean || "").toUpperCase() === "OR") q.boolean = "OR";                 // AND is the default and is not stored (M29 shape)
+    return q;
+  });
   c.advanced_conditions = (c.advanced_conditions || []).filter(hasText).map((x) => ({ expr: x.expr }));
-  c.return_fields = (c.return_fields || []).filter((f) => f && f.field).map((f) => dropEmpty({ field: f.field, output: f.output, default: f.default }));
+  c.return_fields = (c.return_fields || []).filter((f) => f && f.field).map((f) => dropEmpty({ field: f.field, output: f.output, default: f.default, include: f.include === false ? false : undefined, type: f.type }));
   if (typeof c.override === "string" && c.override.trim() === "") delete c.override;
+  if (c.cache && typeof c.cache === "object") { c.cache = dropEmpty(c.cache); if (!Object.keys(c.cache).length) delete c.cache; } else delete c.cache;
 }
 
 /** What the engine receives for a node: empty optional values are removed. */

@@ -594,7 +594,7 @@ def joiner_(ix, node, out_port, col):
 @analyzer("lookup")
 def lookup_(ix, node, out_port, col):
     cfg = node.get("config") or {}
-    returns = [r for r in (cfg.get("return_fields") or []) if isinstance(r, dict) and r.get("field")]
+    returns = [r for r in (cfg.get("return_fields") or []) if isinstance(r, dict) and r.get("field") and r.get("include", True) is not False]   # M30: an excluded one is not an output
     hit = next((r for r in returns if (r.get("output") or r["field"]) == col), None)
     if hit is None:
         c = _passthrough(col, description="passed through unchanged")
@@ -602,11 +602,21 @@ def lookup_(ix, node, out_port, col):
         c = Contribution("lookup", expression=f"LOOKUP({hit['field']})", props={"lookup_column": hit["field"], "default": hit.get("default")},
                          deps=[Dep("lookup", hit["field"])], description=f"the lookup column {hit['field']} of the matching lookup row")
     parts = []
-    for cond in cfg.get("conditions") or []:
-        if isinstance(cond, dict) and cond.get("input") and cond.get("lookup"):
+    conds = [x for x in (cfg.get("conditions") or []) if isinstance(x, dict)]
+    for n, cond in enumerate(conds):
+        op = " ".join(str(cond.get("operator", "=")).upper().split()) if str(cond.get("operator", "=")).strip()[:1].isalpha() else cond.get("operator", "=")
+        if cond.get("input") and op in ("IS NULL", "IS NOT NULL"):               # M30: tests the incoming field only
+            c.add(Dep("in", cond["input"], "lookup_condition"))
+            text = f"{cond['input']} {op}"
+        elif cond.get("input") and cond.get("lookup"):
             c.add(Dep("in", cond["input"], "lookup_condition"))
             c.add(Dep("lookup", cond["lookup"], "lookup_condition"))
-            parts.append(f"{cond['input']} {cond.get('operator', '=')} lookup.{cond['lookup']}")
+            text = f"{cond['input']} {op} lookup.{cond['lookup']}"
+        else:
+            continue
+        if n < len(conds) - 1 and str(cond.get("boolean") or "").upper() == "OR":
+            text += " OR"                                                          # the next condition is joined by OR (AND is the default)
+        parts.append(text)
     for adv in cfg.get("advanced_conditions") or []:
         if isinstance(adv, dict) and adv.get("expr"):
             _text_deps(adv["expr"], "in", "lookup_condition", c,
@@ -656,7 +666,7 @@ def node_props(ix, node):
     elif t == "lookup":
         src = cfg.get("source") or {}
         p.update(source=ix.endpoint_summary(src), override=cfg.get("override"), multiple_match=cfg.get("multiple_match", "first"), no_match=cfg.get("no_match", "null"),
-                 return_fields=[f"{r.get('field')} → {r.get('output') or r.get('field')}" for r in (cfg.get("return_fields") or []) if isinstance(r, dict)])
+                 return_fields=[f"{r.get('field')} → {r.get('output') or r.get('field')}" for r in (cfg.get("return_fields") or []) if isinstance(r, dict) and r.get("include", True) is not False])
     elif t == "router":
         p.update(mode=cfg.get("mode", "all_matches"), groups=[{"name": g.get("name"), "match": g.get("match", "all"), "conditions": [x.get("expr") for x in (g.get("conditions") or []) if isinstance(x, dict)]}
                                                                for g in (cfg.get("groups") or []) if isinstance(g, dict)])

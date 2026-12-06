@@ -45,6 +45,10 @@ def out_types(op, names, up):
         return _kept(names, first)
     if kind == "row_existence":                       # only primary fields leave
         return _kept(names, ((up or {}).get("primary") or [{}])[0])
+    if kind == "lookup":                              # M30: incoming fields keep their type; a return field has one only when it was given (see ops_lookup)
+        out = _kept([n for n in names if n in first], first)
+        out.update({n: t for n, t in (getattr(op, "return_types", {}) or {}).items() if t})
+        return _kept(names, out)
     if kind == "union":
         lists = (up or {}).get("in") or [{}]
         return _kept(names, lists[0])
