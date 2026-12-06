@@ -8,10 +8,42 @@ engine/connection_types.py plus its operators; nothing here changes.
 Legacy nodes (csv_source, pg_target ...) are not touched: mappings saved before this feature run as before.
 """
 from .connection_types import CONNECTION_TYPES
+from . import filelist
 from .connectors import files as filesconn
 from .ops import SpecError
 
 GENERIC = {"source": "source_op", "target": "target_op"}
+INDIRECT_KEYS = ("load_method", "list_file", "source_directory", "on_file_error")   # M29: settings of the Indirect (file list) load method
+
+
+def _lower_indirect(nid, cfg, conn):
+    """Indirect loading: the list file and the source directory are given relative to the connection's folder. They become paths from the
+    data root (what the CSV operator works with), and the connection's folder is passed as the boundary nothing may leave.
+    Absolute paths and '..' are refused here; the operator checks again against the real file system (symbolic links)."""
+    def clean(what, value, required):
+        text = str(value or "").strip()
+        if not text:
+            if required:
+                raise SpecError(f"[{nid}] Source: select a {what}")
+            return ""
+        problem = filelist.name_problem(filelist.normalize_name(text), wildcards=False)
+        if problem:
+            raise SpecError(f"[{nid}] Source: {what} {text!r}: {problem}")
+        return filesconn.normalize_directory(text)
+    list_rel = clean("list file", cfg.get("list_file"), True)
+    source_dir = clean("source directory", cfg.get("source_directory"), False)
+    policy = str(cfg.get("on_file_error") or "fail").strip().lower()
+    if policy not in ("fail", "skip"):
+        raise SpecError(f"[{nid}] Source: when a listed file has a problem, choose Stop the run or Skip the file")
+    cfg["load_method"] = "indirect"
+    cfg["on_file_error"] = policy
+    cfg["list_file"] = filesconn.to_data_path(conn, list_rel)
+    cfg["source_directory"] = filesconn.to_data_path(conn, source_dir).strip("/")
+    cfg["base_directory"] = filesconn.normalize_directory(conn.get("directory", ""))
+    cfg.pop("path", None)
+    cfg.setdefault("delimiter", conn.get("delimiter", ","))
+    cfg.pop("query", None)
+    cfg.pop("object", None)
 
 
 def lower_node(node, connections, nid=None):
@@ -36,17 +68,25 @@ def lower_node(node, connections, nid=None):
         raise SpecError(f"[{nid}] connection {name!r} has type {conn.get('type')!r}, which has no {what.lower()} support")
     concrete = info[GENERIC[kind]]
     if info["category"] == "file":
-        path = cfg.get("path")
-        if not path or not str(path).strip():
-            raise SpecError(f"[{nid}] {what}: select a file")
-        rel = str(path).replace("\\", "/")
-        if rel.startswith("/") or ".." in rel.split("/"):
-            raise SpecError(f"[{nid}] {path!r} is outside the connection's folder")
-        cfg["path"] = filesconn.to_data_path(conn, rel)       # the CSV operators work from the data root and refuse anything outside it
-        if kind == "source":
-            cfg.setdefault("delimiter", conn.get("delimiter", ","))
-        cfg.pop("query", None)
-        cfg.pop("object", None)
+        method = str(cfg.get("load_method") or "direct").strip().lower()
+        if kind == "source" and method == "indirect":
+            _lower_indirect(nid, cfg, conn)
+        else:
+            if kind == "source" and method != "direct":
+                raise SpecError(f"[{nid}] Source: the load method must be Direct or Indirect (file list)")
+            path = cfg.get("path")
+            if not path or not str(path).strip():
+                raise SpecError(f"[{nid}] {what}: select a file")
+            rel = str(path).replace("\\", "/")
+            if rel.startswith("/") or ".." in rel.split("/"):
+                raise SpecError(f"[{nid}] {path!r} is outside the connection's folder")
+            cfg["path"] = filesconn.to_data_path(conn, rel)       # the CSV operators work from the data root and refuse anything outside it
+            if kind == "source":
+                cfg.setdefault("delimiter", conn.get("delimiter", ","))
+            for k in INDIRECT_KEYS:                                # a Direct node runs exactly as before M29: the list-file settings are not passed on
+                cfg.pop(k, None)
+            cfg.pop("query", None)
+            cfg.pop("object", None)
     else:
         if kind == "source" and bool(cfg.get("object")) == bool(cfg.get("query")):
             raise SpecError(f"[{nid}] Source: select a table or enter a SQL query")

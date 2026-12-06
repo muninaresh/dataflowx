@@ -382,3 +382,20 @@ def file_preview(connection_id: uuid.UUID, path: str = Query(min_length=1, max_l
         raise HTTPException(422, f"the file cannot be read as text: {type(exc).__name__}")
     _audit(ctx, "connection.preview", row, {"object": path, "rows": len(rows)})
     return {"columns": header, "rows": rows}
+
+
+@router.get("/connections/{connection_id}/list-file-check")
+def list_file_check(connection_id: uuid.UUID, path: str = Query(min_length=1, max_length=400),
+                    source_directory: str = Query(default="", max_length=400),
+                    encoding: str = Query(default="utf-8-sig", max_length=20), ctx: Ctx = Depends(current_ctx)):
+    """M29: the names in a list file (Indirect loading) and whether each file can be used. Reads the list file only, never a data file."""
+    row, cfg = _use(ctx, connection_id)
+    if row["type"] != "file":
+        raise HTTPException(422, "this is not a file connection")
+    try:
+        "x".encode(encoding)                                   # an unknown encoding name is a clear 422, not a server error
+        result = filesconn.inspect_list_file(cfg, DATA_ROOT, path, source_directory, encoding)
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(422, filesconn.short_error(exc))
+    _audit(ctx, "connection.preview", row, {"object": path, "rows": result["total"]})
+    return result

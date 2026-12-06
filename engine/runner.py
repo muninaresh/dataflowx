@@ -299,7 +299,7 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         for tid in plan.targets:
             plan.ops[tid].commit()
             outcomes[tid] = {"status": "committed", "rows_written": plan.ops[tid].rows_written}
-        status = "succeeded_with_warnings" if total_rejected else "succeeded"
+        status = "succeeded_with_warnings" if total_rejected or any(getattr(op, "run_warning", False) for op in plan.ops.values()) else "succeeded"   # run_warning: an indirect Source skipped files
         error = None
     except Exception as exc:  # any failure rolls every target back
         outcomes = {}

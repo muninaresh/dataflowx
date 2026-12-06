@@ -1,0 +1,34 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_customer_indirect_load",
+  "settings": { "error_policy": "reject", "rejects_path": "target_files/customer_indirect_rejects.csv" },
+  "nodes": [
+    { "id": "src_customers", "type": "csv_source",
+      "config": { "load_method": "indirect",
+                  "list_file": "source_files/customer_batches/customer_file_list.txt",
+                  "source_directory": "source_files/customer_batches",
+                  "on_file_error": "fail",
+                  "schema": { "CUSTOMER_ID": "integer", "BALANCE": "decimal", "SIGNUP_DATE": "date" } } },
+    { "id": "flt_active", "type": "filter", "config": { "condition": "STATUS = 'ACTIVE'" } },
+    { "id": "exp_derive", "type": "expression",
+      "config": { "outputs": [
+        { "name": "NAME_UPPER", "expr": "UPPER(TRIM(CUSTOMER_NAME))", "type": "string" },
+        { "name": "TIER", "expr": "IIF(BALANCE >= 10000, 'GOLD', 'STANDARD')" } ] } },
+    { "id": "tgt_customers", "type": "csv_target",
+      "config": { "path": "target_files/customers_from_file_list.csv", "strategy": "truncate_load", "confirm_truncate": true,
+                  "fields": [
+                    { "target": "CUSTOMER_KEY", "source": "CUSTOMER_ID" },
+                    { "target": "CUSTOMER_NAME", "source": "NAME_UPPER" },
+                    { "target": "BALANCE", "source": "BALANCE" },
+                    { "target": "TIER", "source": "TIER" } ] } }
+  ],
+  "edges": [
+    { "from": "src_customers.out", "to": "flt_active.in" },
+    { "from": "flt_active.out", "to": "exp_derive.in" },
+    { "from": "exp_derive.out", "to": "tgt_customers.in" }
+  ],
+  "layout": {
+    "src_customers": { "x": 80, "y": 120 }, "flt_active": { "x": 320, "y": 120 },
+    "exp_derive": { "x": 560, "y": 120 }, "tgt_customers": { "x": 800, "y": 120 }
+  }
+}
