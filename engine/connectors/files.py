@@ -7,10 +7,10 @@ Operations mirror the database connectors where they make sense: test, list_file
 import csv
 from pathlib import Path
 
-from .. import delimiters
+from .. import delimiters, filelist
 
 DEFAULT_DIRECTORY = ""
-FILE_EXTENSIONS = (".csv", ".tsv", ".txt")
+FILE_EXTENSIONS = (".csv", ".tsv", ".txt", ".lst", ".list")      # .lst / .list: list files of an Indirect Source (M29)
 MAX_LISTING = 1000
 
 
@@ -121,6 +121,27 @@ def preview(cfg, data_root, rel, delimiter=None, limit=20):
             if len(rows) >= limit:
                 break
     return header, rows
+
+
+def inspect_list_file(cfg, data_root, list_rel, source_dir="", encoding="utf-8-sig", limit=200):
+    """What an Indirect Source would do with this list file: every listed name (in order) with whether it can be used.
+    Reads names and checks that the files exist; it does not read any data. Raises ValueError with a message for the user
+    when the list file or the source directory cannot be used. Used by the \"select list file\" window and by the Check button."""
+    list_rel = str(list_rel or "").replace("\\", "/")
+    list_path = resolve(data_root, cfg, list_rel)
+    if not list_path.is_file():
+        raise ValueError(f"list file {list_rel!r} not found")
+    base = resolve(data_root, cfg, source_dir or "")
+    if not base.is_dir():
+        raise ValueError(f"source directory {str(source_dir or '.')!r} does not exist")
+    listing = filelist.build_listing(list_path, base, root_of(data_root, cfg), encoding)     # ListFileError is a ValueError
+    rows, ok = [], 0
+    for e in listing.entries:
+        msg = e.problem or (f"listed more than once (first on line {e.duplicate_of})" if e.duplicate_of else "") or filelist.access_problem(e.path)
+        ok += 0 if msg else 1
+        if len(rows) < limit:
+            rows.append({"line": e.line, "name": e.text, "ok": not msg, "message": msg})
+    return {"total": len(listing.entries), "usable": ok, "blank_lines": listing.blank_lines, "entries": rows, "truncated": len(listing.entries) > limit}
 
 
 def short_error(exc, cfg=None):

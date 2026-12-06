@@ -665,6 +665,9 @@ const STAT_LABELS = {
   structure_errors: "Unexpected structure", values_set_to_null: "Values set to NULL (could not convert)", largest_record_rows: "Most rows from one record",
   routed_rows: "Rows routed", unlinked_outputs: "Outputs not linked (their rows are dropped)", lookup_rows: "Lookup rows loaded",
   multiple_matches: "Rows with several matches", partitions: "Partitions", windowed_rows: "Rows windowed",
+  load_method: "Load method", list_file: "List file", source_directory: "Source directory", files_listed: "Files listed", files_processed: "Files read",
+  files_skipped: "Files skipped", files_failed: "Files failed", rows_read: "Records read from all files", blank_lines_ignored: "Blank lines ignored in the list",
+  files_not_shown: "More files (see the run's full per-file list)",
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
 /** Statistics whose key means something else for one node type (Row Existence and Lookup both report "matched"). */
@@ -675,6 +678,8 @@ export function statLabel(key, nodeType) {
   if (STAT_LABELS[key]) return STAT_LABELS[key];
   const m = /^nulls_in_(.+)$/.exec(key);
   if (m) return `NULL values in ${m[1]}`;
+  const fl = /^file_(\d+)$/.exec(key);                                   // M29: one line per file of an Indirect Source
+  if (fl) return `File ${fl[1]}`;
   const rf = /^rule_failed:(.+)$/.exec(key);
   if (rf) return `Records failing rule ${rf[1]}`;
   const t = key.replace(/_/g, " ");

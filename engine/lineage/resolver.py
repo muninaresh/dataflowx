@@ -18,6 +18,15 @@ from . import sql_deps
 MAX_DEPTH = 2500
 
 
+
+def _file_ref(cfg):
+    """The file a Source reads: its path or, with Indirect loading (M29), the list file that names its data files."""
+    if not isinstance(cfg, dict):
+        return None
+    if cfg.get("path"):
+        return cfg["path"]
+    return f"{cfg['list_file']} (list of files)" if cfg.get("list_file") else None
+
 class LineageError(Exception):
     """The request cannot be answered (unknown target, not a target node ...). The message is shown to the user."""
 
@@ -74,7 +83,7 @@ class Index:
         if not isinstance(cfg, dict):
             return None
         conn = cfg.get("connection")
-        what = cfg.get("object") or cfg.get("path") or ("SQL query" if cfg.get("query") else None)
+        what = cfg.get("object") or _file_ref(cfg) or ("SQL query" if cfg.get("query") else None)
         return f"{conn or 'no connection'}: {what}" if what else (conn or None)
 
     # ---- column lists known without running anything
@@ -359,13 +368,13 @@ class Builder:
         cfg = cfg if isinstance(cfg, dict) else {}
         conn = ix.connection(cfg.get("connection"))
         query = override if isinstance(override, str) and override.strip() else cfg.get("query")
-        mode = "query" if query else "table" if cfg.get("object") else "file" if cfg.get("path") else None
+        mode = "query" if query else "table" if cfg.get("object") else "file" if _file_ref(cfg) else None
         node_type = (ix.nodes.get(owner) or {}).get("type") if kind == "source" else "lookup_source"
         gn = gnode_ or self.gnode(gid, kind, label, node_type, label="Lookup source" if kind == "lookup_source" else None, designer=owner)
-        if conn and conn.get("category") == "file" and mode is None and cfg.get("path"):
+        if conn and conn.get("category") == "file" and mode is None and _file_ref(cfg):
             mode = "file"
         if not gn["props"]:
-            gn["props"] = {"mode": mode, "connection": conn, "object": cfg.get("object"), "path": cfg.get("path"), "query": query}
+            gn["props"] = {"mode": mode, "connection": conn, "object": cfg.get("object"), "path": _file_ref(cfg), "query": query}
         if kind == "lookup_source":
             gn["props"].setdefault("lookup_node", owner)
         if port is not None:
@@ -373,9 +382,9 @@ class Builder:
         else:
             op = self.port(gn, out_id("out", col), col, "out", outport="out", kind="source")
             op["_ups"] = []
-        where = cfg.get("object") or cfg.get("path") or ("SQL override" if mode == "query" else "no table or file selected")
+        where = cfg.get("object") or _file_ref(cfg) or ("SQL override" if mode == "query" else "no table or file selected")
         op["physical"] = {"connection": (conn or {}).get("name") or cfg.get("connection"), "connection_type": (conn or {}).get("type_label"), "mode": mode, "object": cfg.get("object"),
-                          "path": cfg.get("path"), "column": col}
+                          "path": _file_ref(cfg), "column": col}
         if mode is None:
             op["notes"].append("the source has no table, file or query selected yet: the column is a source column by name only")
             self.assumptions.append(f"{label}: the source is not fully configured (no table, file or query)")

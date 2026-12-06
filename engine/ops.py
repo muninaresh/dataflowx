@@ -15,6 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import delimiters
+from . import filelist
 from . import expression as ex
 from . import target_ops
 
@@ -179,12 +180,35 @@ class Op:
         raise NotImplementedError
 
 
+class FileReadError(Exception):
+    """A data file of an indirect Source could not be read while the mapping ran (the run stops and every target is rolled back)."""
+
+
+LOAD_METHODS = ("direct", "indirect")
+FILE_ERROR_POLICIES = ("fail", "skip")
+MAX_DETAIL_LINES = 50      # per-file lines shown as run statistics; the complete per-file list is in details["files"]
+MAX_PROBLEMS_SHOWN = 25    # validation messages for one Source
+
+
 class CsvSource(Op):
+    """Reads flat files. `load_method` chooses how the file(s) are found:
+
+      direct   (default; every mapping saved before M29)   config.path names ONE data file.
+      indirect (M29)   config.list_file names a LIST FILE: a text file with one data file name per line, resolved against
+                       config.source_directory. Every listed file is read by the same parser as a direct file and the records form
+                       ONE stream, in the order of the list. See engine/filelist.py for the list-file rules.
+
+    Indirect settings: list_file, source_directory (both relative to the data root; the Source node of a mapping gives them relative to
+    the connection's folder and engine/endpoints.py makes them so), base_directory (the folder nothing may leave: the connection's folder),
+    on_file_error ('fail' = a listed file with a problem stops the run before it starts (default); 'skip' = that file is left out and reported).
+    """
     kind = "csv_source"
     max_inputs = 0
     input_ports = {}
     shape = "source"
+    run_warning = False        # True when files were skipped: the run then ends "succeeded with warnings"
 
+    # ---- common settings
     def _path(self):
         if "path" not in self.config:
             raise self.err("config.path is required")
@@ -196,39 +220,65 @@ class CsvSource(Op):
         except ValueError as exc:
             raise self.err(f"config.delimiter: {exc}")
 
+    def _method(self):
+        m = str(self.config.get("load_method") or "direct").strip().lower()
+        if m not in LOAD_METHODS:
+            raise self.err(f"config.load_method must be 'direct' or 'indirect', not {self.config.get('load_method')!r}")
+        return m
+
+    @staticmethod
+    def _header_problem(header):
+        if not header:
+            return "File has no header row"
+        if len(set(header)) != len(header):
+            return "Header contains duplicate column names"
+        return ""
+
+    def _check_schema(self, header):
+        schema = self.config.get("schema", {})
+        problems = [f"schema field {f!r} is not in the file header" for f in schema if f not in header]
+        problems += [f"schema type {t!r} for {f!r} is not one of {TYPES}" for f, t in schema.items() if t not in TYPES]
+        if problems:
+            raise SpecError([f"[{self.id}] {p}" for p in problems])
+
+    # ---- validation
     def out_fields(self, in_fields):
+        if self._method() == "indirect":
+            return list(self._prepare_indirect()["header"])
         path = self._path()
         delim = self._delimiter()
         if not path.is_file():
             raise self.err(f"File not found: {self.config['path']}")
         with open(path, newline="", encoding=self.config.get("encoding", "utf-8-sig")) as fh:
             header = next(csv.reader(fh, delimiter=delim), None)
-        if not header:
-            raise self.err("File has no header row")
-        if len(set(header)) != len(header):
-            raise self.err("Header contains duplicate column names")
-        schema = self.config.get("schema", {})
-        problems = [f"schema field {f!r} is not in the file header" for f in schema if f not in header]
-        problems += [f"schema type {t!r} for {f!r} is not one of {TYPES}" for f, t in schema.items() if t not in TYPES]
-        if problems:
-            raise SpecError([f"[{self.id}] {p}" for p in problems])
+        problem = self._header_problem(header)
+        if problem:
+            raise self.err(problem)
+        self._check_schema(header)
         self.header = header
         return list(header)
 
-    def read_batches(self, batch_size):
-        path, schema = self._path(), self.config.get("schema", {})
+    # ---- reading: the ONE parser, used for a direct file and for every file of an indirect Source
+    def _records(self, path, label="", expect=None):
+        """Parse one file. Yields (row, None) for a record and (None, (raw row, code, message)) for a rejected one.
+        `label` prefixes the position in reject messages (the file name of an indirect Source). `expect` (indirect only) is the header the
+        file must have; a file that differs, or that cannot be read as text, raises FileReadError."""
+        schema = self.config.get("schema", {})
         empty_null = self.config.get("empty_as_null", True)
         enc, delim = self.config.get("encoding", "utf-8-sig"), self._delimiter()
         with open(path, newline="", encoding=enc) as fh:
             reader = csv.DictReader(fh, delimiter=delim)
-            good, bad, count = [], [], 0
-            for raw in reader:
-                count += 1
-                where = f"line {reader.line_num}"
-                if None in raw or any(v is None for v in raw.values()):
-                    bad.append(({k: v for k, v in raw.items() if k is not None},
-                                "MALFORMED_ROW", f"{where}: wrong number of columns"))
-                else:
+            try:
+                if expect is not None:
+                    names = reader.fieldnames
+                    diff = filelist.header_difference(expect, names) if names else "the file has no header row"
+                    if diff:
+                        raise FileReadError(diff)
+                for raw in reader:
+                    where = f"{label}line {reader.line_num}"
+                    if None in raw or any(v is None for v in raw.values()):
+                        yield None, ({k: v for k, v in raw.items() if k is not None}, "MALFORMED_ROW", f"{where}: wrong number of columns")
+                        continue
                     row, failed = {}, None
                     for name, text in raw.items():
                         if empty_null and text.strip() == "":
@@ -240,15 +290,198 @@ class CsvSource(Op):
                             failed = f"{where}: {name}: {exc}"
                             break
                     if failed:
-                        bad.append((dict(raw), "TYPE_CONVERSION", failed))
+                        yield None, (dict(raw), "TYPE_CONVERSION", failed)
                     else:
-                        good.append(row)
-                if count % batch_size == 0:
+                        yield row, None
+            except (UnicodeDecodeError, csv.Error) as exc:
+                if expect is None:
+                    raise                                       # a direct file: unchanged behaviour
+                if isinstance(exc, UnicodeDecodeError):
+                    raise FileReadError(f"the file is not valid {enc} text (near line {reader.line_num + 1}); check the encoding and that this is a text file") from exc
+                raise FileReadError(f"the file cannot be parsed as delimited text (line {reader.line_num}: {exc})") from exc
+
+    def read_batches(self, batch_size):
+        records = self._indirect_records() if self._method() == "indirect" else self._records(self._path())
+        good, bad, n = [], [], 0
+        try:
+            for row, reject in records:
+                n += 1
+                if reject is None:
+                    good.append(row)
+                else:
+                    bad.append(reject)
+                if n == batch_size:
                     yield Batch(good, bad, 0, rows_in=batch_size)
-                    good, bad = [], []
-            remainder = count % batch_size
-            if good or bad or remainder:
-                yield Batch(good, bad, 0, rows_in=remainder or len(good) + len(bad))
+                    good, bad, n = [], [], 0
+            if n:
+                yield Batch(good, bad, 0, rows_in=n)
+        finally:
+            records.close()                                     # releases the open file when the consumer stops early
+
+    # ---- indirect loading
+    def _shown(self, rel):
+        """A data-root-relative path as the user knows it: relative to the connection's folder."""
+        rel, base = str(rel or "").replace("\\", "/").strip("/"), str(self.config.get("base_directory") or "").replace("\\", "/").strip("/")
+        return rel[len(base) + 1:] if base and rel.startswith(base + "/") else ("" if rel == base else rel)
+
+    def _within(self, rel, boundary, what):
+        try:
+            p = resolve_path(self.ctx["data_root"], rel)
+        except SpecError:
+            raise self.err(f"{what}: {rel!r} is outside the data folder")
+        if p != boundary and boundary not in p.parents:
+            raise self.err(f"{what}: {self._shown(rel)!r} is outside the connection's folder")
+        return p
+
+    def _prepare_indirect(self):
+        """Read the list file, check every listed file and fix the columns of the Source. Done once per operator (at validation).
+        Returns {header, files:[{entry, path, rel, status, error}], listing}. Raises SpecError naming every problem found."""
+        if getattr(self, "_plan", None):
+            return self._plan
+        c = self.config
+        policy = str(c.get("on_file_error") or "fail").strip().lower()
+        if policy not in FILE_ERROR_POLICIES:
+            raise self.err(f"config.on_file_error must be 'fail' or 'skip', not {c.get('on_file_error')!r}")
+        self._delimiter()
+        enc = c.get("encoding", "utf-8-sig")
+        list_rel = str(c.get("list_file") or "").strip()
+        if not list_rel:
+            raise self.err("config.list_file is required for indirect loading (select the list file)")
+        for what, text in (("list file", list_rel), ("source directory", str(c.get("source_directory") or ""))):
+            bad = filelist.name_problem(filelist.normalize_name(text), wildcards=False) if text.strip() else ""
+            if bad:
+                raise self.err(f"{what} {text!r}: {bad}")
+        root = Path(self.ctx["data_root"]).resolve()
+        boundary = self._within(str(c.get("base_directory") or ""), root, "connection folder") if c.get("base_directory") else root
+        list_path = self._within(list_rel, boundary, "List file")
+        src_rel = str(c.get("source_directory") or "")
+        src_dir = self._within(src_rel, boundary, "Source directory")
+        shown_list, shown_dir = self._shown(list_rel), self._shown(src_rel) or "."
+        if not src_dir.is_dir():
+            raise self.err(f"Source directory {shown_dir!r} does not exist")
+        try:
+            listing = filelist.build_listing(list_path, src_dir, boundary, enc)
+        except filelist.ListFileError as exc:
+            raise self.err(f"List file {shown_list!r}: {exc}")
+
+        issues, usable = [], []                                  # issues: (entry, message); usable: entries whose header is still to be read
+        for e in listing.entries:
+            msg = e.problem or (f"listed more than once (first on line {e.duplicate_of})" if e.duplicate_of else "") or filelist.access_problem(e.path)
+            if msg:
+                issues.append((e, msg))
+            else:
+                usable.append(e)
+        delim, reference, ref_name, headers = self._delimiter(), None, None, {}
+        for e in usable:
+            try:
+                with open(e.path, newline="", encoding=enc) as fh:
+                    header = next(csv.reader(fh, delimiter=delim), None)
+            except UnicodeDecodeError:
+                issues.append((e, f"the file is not valid {enc} text; check the encoding and that this is a text file"))
+                continue
+            except (csv.Error, OSError) as exc:
+                issues.append((e, f"the file cannot be read ({getattr(exc, 'strerror', None) or exc})"))
+                continue
+            bad = self._header_problem(header)
+            if bad:
+                issues.append((e, bad[0].lower() + bad[1:]))
+                continue
+            if reference is None:
+                reference, ref_name = header, e.rel
+            else:
+                diff = filelist.header_difference(reference, header)
+                if diff:
+                    issues.append((e, diff))
+                    continue
+            headers[e.line] = header
+        if reference is not None:
+            try:
+                self._check_schema(reference)
+            except SpecError as exc:
+                issues.extend((None, m.split("] ", 1)[-1] + f" (columns come from {ref_name})") for m in exc.messages)
+        issues.sort(key=lambda t: (t[0].line if t[0] else 10 ** 9))
+
+        def describe(e, msg):
+            return f"[{self.id}] List file {shown_list!r}" + (f", line {e.line} ({e.text!r})" if e else "") + f": {msg}"
+        if issues and (policy == "fail" or any(e is None for e, _ in issues) or reference is None):
+            shown = [describe(e, m) for e, m in issues[:MAX_PROBLEMS_SHOWN]]
+            if len(issues) > MAX_PROBLEMS_SHOWN:
+                shown.append(f"[{self.id}] … and {len(issues) - MAX_PROBLEMS_SHOWN} more problem(s) in the list")
+            if policy == "skip" and reference is None:
+                shown.append(f"[{self.id}] none of the {len(listing.entries)} listed file(s) can be used")
+            raise SpecError(shown)
+
+        skipped = {e.line: m for e, m in issues}
+        files = []
+        for e in listing.entries:
+            err = skipped.get(e.line)
+            files.append({"entry": e, "path": e.path, "rel": e.rel, "status": "skipped" if err else "ok", "error": err or ""})
+        self.warnings = [f"line {e.line} ({e.text!r}) was skipped: {m}" for e, m in issues]
+        self.run_warning = bool(issues)
+        self._plan = {"header": reference, "files": files, "listing": listing}
+        self.header = list(reference)
+        self._counts = {"processed": 0, "skipped": len(issues), "failed": 0, "rows": 0}
+        self.details = {"load_method": "indirect", "list_file": shown_list, "source_directory": shown_dir, "files_listed": len(files),
+                        "files_processed": 0, "files_skipped": len(issues), "files_failed": 0, "rows_read": 0}
+        if listing.blank_lines:
+            self.details["blank_lines_ignored"] = listing.blank_lines
+        self.details["files"] = [{"line": f["entry"].line, "name": f["entry"].text, "status": "pending" if f["status"] == "ok" else "skipped",
+                                 "rows_read": 0, "rows_rejected": 0, "error": f["error"]} for f in files]
+        self._refresh_lines()
+        return self._plan
+
+    def _refresh_lines(self):
+        """The per-file lines shown with the run statistics (the first MAX_DETAIL_LINES files; a file with a problem is always shown)."""
+        d, shown = self.details, 0
+        for k in [k for k in d if k.startswith("file_")]:
+            del d[k]
+        for i, f in enumerate(d["files"], start=1):
+            if f["status"] == "skipped" or f["status"] == "failed":
+                text = f"{f['name']}: {f['status']} - {f['error']}"
+            elif f["status"] == "pending":
+                text = f"{f['name']}: not read"
+            else:
+                text = f"{f['name']}: {f['rows_read']} row(s) read" + (f", {f['rows_rejected']} rejected" if f["rows_rejected"] else "") + ("" if f["status"] == "processed" else f" ({f['status']})")
+            if shown < MAX_DETAIL_LINES or f["status"] in ("skipped", "failed"):
+                d[f"file_{i}"] = text
+                shown += 1
+        if len(d["files"]) > shown:
+            d["files_not_shown"] = len(d["files"]) - shown
+
+    def _indirect_records(self):
+        """The records of every usable listed file, one file after the other, in list order: ONE stream. One file is open at a time."""
+        plan = self._prepare_indirect()
+        counts, files = self._counts, plan["files"]
+        for item, info in zip(files, self.details["files"]):
+            if item["status"] != "ok":
+                continue
+            info["status"] = "reading"
+            try:
+                for row, reject in self._records(item["path"], label=f"{item['entry'].text}: ", expect=plan["header"]):
+                    info["rows_read"] += 1
+                    counts["rows"] += 1
+                    if reject is not None:
+                        info["rows_rejected"] += 1
+                    yield row, reject
+            except GeneratorExit:
+                info["status"] = "interrupted"
+                self._finish_counts()
+                raise
+            except Exception as exc:                            # the file stopped being readable while the mapping ran
+                text = str(exc) if isinstance(exc, FileReadError) else f"the file cannot be read ({getattr(exc, 'strerror', None) or exc})"
+                info.update(status="failed", error=text)
+                counts["failed"] += 1
+                self._finish_counts()
+                raise FileReadError(f"[{self.id}] {item['entry'].text}: {text}") from exc
+            info["status"] = "processed"
+            counts["processed"] += 1
+            self._finish_counts()
+        self._finish_counts()
+
+    def _finish_counts(self):
+        d, c = self.details, self._counts
+        d.update(files_processed=c["processed"], files_skipped=c["skipped"], files_failed=c["failed"], rows_read=c["rows"])
+        self._refresh_lines()
 
 
 class FilterOp(Op):

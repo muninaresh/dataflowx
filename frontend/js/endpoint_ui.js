@@ -6,7 +6,7 @@ import { get } from "./api.js";
 import { openModal, closeModal } from "./modal.js";
 import { errorsByNode } from "./model.js";
 import { typeLabel, isFileType } from "./connections.js";
-import { selectConnection, applySelection, describeEndpoint, endpointProblems, roleOf, ROLE } from "./endpoint.js";
+import { selectConnection, applySelection, describeEndpoint, endpointProblems, roleOf, ROLE, isIndirect } from "./endpoint.js";
 
 const fld = (label, input, help) => h("label", { class: "field" }, h("span", { class: "flabel" }, label), input, help ? h("small", { class: "help" }, help) : null);
 const enc = encodeURIComponent;
@@ -15,13 +15,14 @@ const sizeText = (n) => (n === undefined ? "" : n < 1024 ? `${n} B` : n < 104857
 
 /**
  * The selection window. `conn` is the chosen connection row ({id, name, type, config}); `node` is the Source or Target.
- * onPick(selection) is called with { path } | { object } | { query }; the window closes when it returns { ok: true }.
+ * onPick(selection) is called with { path } | { object } | { query } (M29, file connections: { list_file } | { source_directory }); the window closes when it returns { ok: true }.
+ * mode (file connections only): "file" (a data file, the default), "list" (the list file of an Indirect Source) or "folder" (its source directory).
  * checkQuery(sql) -> Promise<{ok, messages, columns?}> validates a Source's query with the engine.
  */
-export function openObjectPicker({ node, conn, onPick, checkQuery }) {
+export function openObjectPicker({ node, conn, onPick, checkQuery, mode = "file" }) {
   const role = roleOf(node.type), info = ROLE[role];
   const c = node.config || {};
-  return isFileType(conn.type) ? filePicker({ node, conn, role, info, c, onPick }) : dbPicker({ node, conn, role, info, c, onPick, checkQuery });
+  return isFileType(conn.type) ? filePicker({ node, conn, role, info, c, onPick, mode }) : dbPicker({ node, conn, role, info, c, onPick, checkQuery });
 }
 
 function shell({ title, body, onSelect, selectLabel = "Select", extra = [] }) {
@@ -33,9 +34,11 @@ function shell({ title, body, onSelect, selectLabel = "Select", extra = [] }) {
 }
 
 // ---------- files ----------
-function filePicker({ node, conn, role, info, c, onPick }) {
-  const state = { dir: "", chosen: c.path || "", entries: [], error: "", busy: false, preview: null };
-  if (state.chosen.includes("/")) state.dir = state.chosen.slice(0, state.chosen.lastIndexOf("/"));
+function filePicker({ node, conn, role, info, c, onPick, mode = "file" }) {
+  const listMode = mode === "list", folderMode = mode === "folder";
+  const state = { dir: "", chosen: listMode ? c.list_file || "" : folderMode ? "" : c.path || "", entries: [], error: "", busy: false, preview: null };
+  if (folderMode) state.dir = String(c.source_directory || "");
+  else if (state.chosen.includes("/")) state.dir = state.chosen.slice(0, state.chosen.lastIndexOf("/"));
   const crumbs = h("div", { class: "crumbs", "data-role": "picker-path" });
   const list = h("ul", { class: "plist", "data-role": "picker-list" });
   const err = h("p", { class: "bad", "data-role": "picker-error" });
@@ -44,12 +47,19 @@ function filePicker({ node, conn, role, info, c, onPick }) {
     ? h("input", { type: "text", "data-role": "picker-filename", placeholder: "customers_out.csv", value: state.chosen ? state.chosen.split("/").pop() : "",
       on: { input: (e) => { const n = e.target.value.trim().replaceAll("\\", "/"); state.chosen = n ? (state.dir ? `${state.dir}/${n}` : n) : ""; refreshButtons(); } } })
     : null;
-  const { modal, enable } = shell({ title: `${info.label}: select a file from ${conn.name}`, selectLabel: role === "target" ? "Use this file" : "Select file",
-    onSelect: () => { const r = onPick({ path: state.chosen }); if (r.ok) modal.close(true); else toast(r.reason, "error"); },
-    body: h("div", { class: "filepicker" },
-      h("p", { class: "help" }, role === "target" ? "Pick an existing file to replace or append to, or type a new file name. The folder is part of the connection; you can browse sub-folders." : "Pick the file to read. The folder is part of the connection; you can browse sub-folders."),
+  const title = listMode ? `${info.label}: select the list file from ${conn.name}` : folderMode ? `${info.label}: select the source directory in ${conn.name}` : `${info.label}: select a file from ${conn.name}`;
+  const helpText = listMode ? "Pick the list file: a text file with one data file name per line. The names are looked up in the source directory."
+    : folderMode ? "Open the folder that holds the data files named in the list file, then choose Use this folder. The folder is part of the connection."
+      : role === "target" ? "Pick an existing file to replace or append to, or type a new file name. The folder is part of the connection; you can browse sub-folders." : "Pick the file to read. The folder is part of the connection; you can browse sub-folders.";
+  const { modal, enable } = shell({ title, selectLabel: listMode ? "Select list file" : folderMode ? "Use this folder" : role === "target" ? "Use this file" : "Select file",
+    onSelect: () => {
+      const r = onPick(listMode ? { list_file: state.chosen } : folderMode ? { source_directory: state.dir } : { path: state.chosen });
+      if (r.ok) modal.close(true); else toast(r.reason, "error");
+    },
+    body: h("div", { class: "filepicker", "data-mode": mode },
+      h("p", { class: "help" }, helpText),
       crumbs, err, list, nameInput ? fld("File name", nameInput, "A new name creates the file when the mapping runs.") : null, prev) });
-  const refreshButtons = () => enable(!!state.chosen && !state.chosen.endsWith("/"));
+  const refreshButtons = () => enable(folderMode ? true : !!state.chosen && !state.chosen.endsWith("/"));
 
   async function load(dir) {
     state.busy = true; err.textContent = "";
@@ -58,6 +68,14 @@ function filePicker({ node, conn, role, info, c, onPick }) {
       state.dir = r.path; state.entries = r.entries;
     } catch (e) { state.entries = []; err.textContent = pretty(e); }
     state.busy = false; paint();
+  }
+  async function showListCheck(path) {                                   // M29: what the list file names, and whether each file can be used
+    mount(prev, h("small", { class: "help" }, "Reading the list file…"));
+    try {
+      const q = `path=${enc(path)}&source_directory=${enc(c.source_directory || "")}&encoding=${enc(c.encoding || "utf-8-sig")}`;
+      const r = await get(`/connections/${conn.id}/list-file-check?${q}`);
+      if (state.chosen === path) mount(prev, listCheckView(r));
+    } catch (e) { if (state.chosen === path) mount(prev, h("small", { class: "bad", "data-role": "picker-list-problem" }, `This list file cannot be used: ${pretty(e)}`)); }
   }
   async function showPreview(path) {
     mount(prev, h("small", { class: "help" }, "Reading the first rows…"));
@@ -71,17 +89,34 @@ function filePicker({ node, conn, role, info, c, onPick }) {
     const up = state.dir.includes("/") ? state.dir.slice(0, state.dir.lastIndexOf("/")) : "";
     mount(crumbs, h("span", {}, `${conn.name} / ${state.dir || "(folder root)"}`), " ",
       state.dir ? h("button", { class: "btn small", type: "button", "data-action": "picker-up", on: { click: () => load(up) } }, "↑ Up") : null);
-    mount(list, state.entries.length ? state.entries.map((e) => h("li", {}, h("button", { type: "button", class: e.path === state.chosen ? "on" : "", "data-entry": e.path, "data-kind": e.kind,
+    const shown = folderMode ? state.entries.filter((e) => e.kind === "folder") : state.entries;
+    if (folderMode) mount(prev, h("p", { class: "help", "data-role": "picker-folder" }, `Selected folder: ${state.dir || "(the connection's folder)"}`));
+    mount(list, shown.length ? shown.map((e) => h("li", {}, h("button", { type: "button", class: e.path === state.chosen ? "on" : "", "data-entry": e.path, "data-kind": e.kind,
       on: { click: () => {
         if (e.kind === "folder") { state.chosen = ""; if (nameInput) nameInput.value = ""; load(e.path); return; }
-        state.chosen = e.path; if (nameInput) nameInput.value = e.name; paint(); refreshButtons(); showPreview(e.path);
+        state.chosen = e.path; if (nameInput) nameInput.value = e.name; paint(); refreshButtons(); if (listMode) showListCheck(e.path); else showPreview(e.path);
       } } }, e.kind === "folder" ? "📁" : "📄", e.name, h("span", { class: "meta" }, e.kind === "folder" ? "" : sizeText(e.size)))))
-      : [h("li", {}, h("small", { class: "help", "data-role": "picker-empty" }, state.busy ? "Loading…" : "No folders or CSV files here."))]);
+      : [h("li", {}, h("small", { class: "help", "data-role": "picker-empty" }, state.busy ? "Loading…" : folderMode ? "No sub-folders here." : "No folders or CSV files here."))]);
     refreshButtons();
   }
   paint(); load(state.dir);
-  if (state.chosen) showPreview(state.chosen);
+  if (state.chosen && !folderMode) { if (listMode) showListCheck(state.chosen); else showPreview(state.chosen); }
   return modal;
+}
+
+/**
+ * M29: the answer of GET /connections/{id}/list-file-check as a compact block: one summary line, then the listed names in order
+ * (a name that cannot be used says why). Shared by the list-file window and the Source panel's Check button.
+ */
+export function listCheckView(r) {
+  const bad = r.entries.filter((e) => !e.ok), allOk = r.usable === r.total;
+  const shown = r.entries.filter((e) => !e.ok).concat(r.entries.filter((e) => e.ok)).slice(0, 12).sort((a, b) => a.line - b.line);
+  return h("div", { class: "listcheck", "data-role": "list-check" },
+    h("p", { class: allOk ? "good" : "bad", "data-role": "list-check-summary" },
+      `${allOk ? "✓" : "✗"} ${r.total} file name(s) listed, ${r.usable} can be used${bad.length ? `, ${r.total - r.usable} cannot` : ""}${r.blank_lines ? ` · ${r.blank_lines} blank line(s) ignored` : ""}`),
+    h("ul", { class: "plist listcheck-items" }, shown.map((e) => h("li", { class: e.ok ? "" : "bad", "data-role": "list-check-entry", "data-ok": String(e.ok) },
+      `${e.ok ? "✓" : "✗"} line ${e.line}: ${e.name}${e.ok ? "" : ` — ${e.message}`}`))),
+    r.total > shown.length ? h("small", { class: "help" }, `Showing ${shown.length} of ${r.total}; names with a problem are shown first.`) : null);
 }
 
 // ---------- databases ----------
@@ -187,7 +222,8 @@ export function endpointControls(node, ctx, opts = {}) {
 
   const check = (sql) => ctx.checkNode(node, (cfg) => { delete cfg.object; delete cfg.path; cfg.query = sql; })
     .then((r) => { const mine = errorsByNode(r.errors || [])[node.id] || []; const cols = (r.fields || {})[node.id]; return { ok: mine.length === 0, messages: mine, columns: cols || undefined }; });
-  const pick = (target = conn) => openObjectPicker({ node, conn: target, checkQuery: role === "source" ? check : null,
+  const pick = (target = conn, mode) => openObjectPicker({ node, conn: target, checkQuery: role === "source" ? check : null,
+    mode: mode || (isIndirect(node) && isFileType(target.type) ? "list" : "file"),          // an Indirect Source first asks for its list file
     onPick: (sel) => { const r = applySelection(node, sel, target.type); if (r.ok) { ctx.touch(); ctx.refreshPanel(); } return r; } });
 
   const select = h("select", { "data-role": "endpoint-connection", on: { change: (e) => {
@@ -200,7 +236,7 @@ export function endpointControls(node, ctx, opts = {}) {
   select.value = c.connection || "";
 
   const rows = describeEndpoint(node, conn), problems = endpointProblems(node, conn, opts);
-  const verb = !conn ? null : isFileType(conn.type) ? (c.path ? "Change file…" : "Select file…") : (c.object || c.query ? `Change ${info.objectNoun}…` : `Select ${info.objectNoun}…`);
+  const verb = !conn ? null : isFileType(conn.type) ? (isIndirect(node) ? (c.list_file ? "Change list file…" : "Select list file…") : c.path ? "Change file…" : "Select file…") : (c.object || c.query ? `Change ${info.objectNoun}…` : `Select ${info.objectNoun}…`);
   return { c, role, info, conns, conn, select, pick, rows, problems, verb };
 }
 

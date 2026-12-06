@@ -3700,3 +3700,132 @@ test("M27 Source: a saved mapping with a file Source (older settings) opens in t
   assert.equal(roleIn(roleIn(root(), "source-delimiter-row"), "node-delimiter").value, "semicolon");
   assert.match(text(roleIn(root(), "source-columns")), /Column types/);
 });
+
+// ------------------------------------------------------------------------------------------------ M29: Direct / Indirect (file list) in the Source panel
+const switchMethod = async (value) => { const sel = roleIn(root(), "source-load-method"); sel.value = value; sel.dispatch("change"); await flush(); };
+const srcConfig = async () => (await savedSpec()).nodes.find((n) => n.type === "source").config;
+
+test("M29 Source (file): a loading method selector offers Direct and Indirect (File List); an existing Source is Direct and looks as before", async () => {
+  await openFileSource();
+  const sel = roleIn(root(), "source-load-method");
+  assert.deepEqual(findAll(sel, (e) => e.tagName === "option").map((o) => text(o)), ["Direct", "Indirect (File List)"]);
+  assert.equal(sel.value, "direct");
+  assert.equal(text(roleIn(root(), "source-object")), "customers.csv");
+  assert.equal(roleIn(root(), "source-directory"), undefined, "no Indirect fields while Direct is selected");
+  assert.equal(roleIn(root(), "source-list-file"), undefined);
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Configured");
+  const cfg = await srcConfig();
+  assert.deepEqual(Object.keys(cfg).sort(), ["connection", "delimiter", "path"], "choosing nothing adds no keys (an empty schema is not saved)");
+});
+
+test("M29 Source (file): choosing Indirect shows Source directory, List file and the error rule; the existing format, delimiter and column types stay", async () => {
+  await openFileSource();
+  await switchMethod("indirect");
+  assert.equal(roleIn(root(), "source-load-method").value, "indirect");
+  assert.equal(text(roleIn(root(), "source-directory")), "Connection folder");
+  assert.equal(text(roleIn(root(), "source-list-file")), "No list file selected");
+  assert.equal(roleIn(root(), "source-object"), undefined, "the single-file box is replaced by the list file box");
+  assert.equal(roleIn(root(), "source-file-error").value, "fail");
+  assert.equal(text(roleIn(root(), "source-format")), "CSV");
+  assert.ok(roleIn(roleIn(root(), "source-delimiter-row"), "node-delimiter"));
+  assert.match(text(roleIn(root(), "source-columns")), /Column types/);
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Needs configuration");
+  assert.match(text(roleIn(root(), "endpoint-problems")), /Select a list file/);
+  const cfg = await srcConfig();
+  assert.equal(cfg.load_method, "indirect"); assert.equal(cfg.path, undefined); assert.equal(cfg.on_file_error, "fail");
+});
+
+test("M29 Source (file): the list file window shows what the list names, and the choice is saved with the directory", async () => {
+  await openFileSource(); await switchMethod("indirect");
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "batch", path: "batch", kind: "folder" }, { name: "customer_file_list.txt", path: "customer_file_list.txt", kind: "file", size: 90 }]);
+  // 1. the source directory (folder mode lists folders only)
+  click(find(root(), (e) => e.attrs["data-action"] === "select-source-directory")); await until(() => byAttr(modalEl(), "data-entry", "batch"), "folders listed");
+  assert.equal(byAttr(modalEl(), "data-entry", "customer_file_list.txt"), undefined, "a folder window does not offer files");
+  assert.match(text(modalEl()), /select the source directory in ff_Customer_Data/);
+  overrides["GET /connections/c3/files?path=batch"] = listing([], "batch");
+  click(byAttr(modalEl(), "data-entry", "batch")); await until(() => /Selected folder: batch/.test(text(modalEl())), "folder opened");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.equal(text(roleIn(root(), "source-directory")), "batch");
+  // 2. the list file, with the check of its content
+  overrides["GET /connections/c3/files?path=batch"] = listing([{ name: "list.txt", path: "batch/list.txt", kind: "file", size: 40 }], "batch");
+  overrides["GET /connections/c3/list-file-check?path=batch%2Flist.txt&source_directory=batch&encoding=utf-8-sig"] = { total: 2, usable: 1, blank_lines: 0, truncated: false,
+    entries: [{ line: 1, name: "a.csv", ok: true, message: "" }, { line: 2, name: "gone.csv", ok: false, message: "the file does not exist" }] };
+  click(find(root(), (e) => e.attrs["data-action"] === "select-object")); await until(() => modalEl(), "list window");
+  assert.match(text(modalEl()), /select the list file from ff_Customer_Data/);
+  await until(() => byAttr(modalEl(), "data-entry", "batch"), "root listed");
+  click(byAttr(modalEl(), "data-entry", "batch"));
+  await until(() => byAttr(modalEl(), "data-entry", "batch/list.txt"), "list file listed");
+  click(byAttr(modalEl(), "data-entry", "batch/list.txt"));
+  await until(() => roleIn(modalEl(), "list-check-summary"), "list checked");
+  assert.match(text(roleIn(modalEl(), "list-check-summary")), /2 file name\(s\) listed, 1 can be used, 1 cannot/);
+  assert.match(text(modalEl()), /gone\.csv — the file does not exist/);
+  assert.equal(findAll(modalEl(), (e) => e.attrs["data-role"] === "picker-columns").length, 0, "no CSV column preview for a list file");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  assert.equal(text(roleIn(root(), "source-list-file")), "batch/list.txt");
+  assert.equal(text(roleIn(root(), "source-status")).trim(), "Configured");
+  assert.equal(text(find(root(), (e) => e.attrs["data-action"] === "select-object")), "Change list file…");
+  const cfg = await srcConfig();
+  assert.deepEqual(Object.keys(cfg).sort(), ["connection", "delimiter", "list_file", "load_method", "on_file_error", "source_directory"]);
+  assert.deepEqual([cfg.connection, cfg.load_method, cfg.list_file, cfg.source_directory, cfg.on_file_error], ["ff_Customer_Data", "indirect", "batch/list.txt", "batch", "fail"]);
+});
+
+test("M29 Source (file): Check list reads the list and shows the answer in place; an error is shown, not thrown", async () => {
+  await openFileSource(); await switchMethod("indirect");
+  assert.ok(find(root(), (e) => e.attrs["data-action"] === "check-list-file").hasAttribute("disabled"), "nothing to check yet");
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "l.txt", path: "l.txt", kind: "file", size: 5 }]);
+  overrides["GET /connections/c3/list-file-check?path=l.txt&source_directory=&encoding=utf-8-sig"] = { total: 1, usable: 1, blank_lines: 0, truncated: false, entries: [{ line: 1, name: "a.csv", ok: true, message: "" }] };
+  click(find(root(), (e) => e.attrs["data-action"] === "select-object")); await until(() => byAttr(modalEl(), "data-entry", "l.txt"), "listed");
+  click(byAttr(modalEl(), "data-entry", "l.txt")); await until(() => roleIn(modalEl(), "list-check-summary"), "checked");
+  click(byAttr(modalEl(), "data-action", "picker-select")); await flush();
+  const dirty = JSON.stringify((await srcConfig()));
+  const btn = find(root(), (e) => e.attrs["data-action"] === "check-list-file"); assert.ok(!btn.hasAttribute("disabled"));
+  click(btn); await until(() => roleIn(root(), "list-check-summary"), "answer shown");
+  assert.match(text(roleIn(root(), "list-check-summary")), /✓ 1 file name\(s\) listed, 1 can be used/);
+  assert.equal(JSON.stringify(await srcConfig()), dirty, "checking changes nothing in the mapping");
+  overrides["GET /connections/c3/list-file-check?path=l.txt&source_directory=&encoding=utf-8-sig"] = { __status: 422, body: { detail: "list file 'l.txt' not found" } };
+  click(find(root(), (e) => e.attrs["data-action"] === "check-list-file")); await until(() => roleIn(root(), "list-check-problem"), "problem shown");
+  assert.match(text(roleIn(root(), "list-check-problem")), /✗/);
+});
+
+test("M29 Source (file): the error rule is saved; switching back to Direct leaves exactly the M28 configuration", async () => {
+  await openFileSource(); await switchMethod("indirect");
+  const policy = roleIn(root(), "source-file-error"); policy.value = "skip"; policy.dispatch("change"); await flush();
+  assert.equal((await srcConfig()).on_file_error, "skip");
+  assert.match(text(roleIn(root(), "source-file-error-row")), /left out and listed in the run results/);
+  await switchMethod("direct");
+  assert.equal(roleIn(root(), "source-list-file"), undefined);
+  assert.equal(text(roleIn(root(), "source-object")), "No file selected", "the old file does not come back; choose one again");
+  assert.deepEqual(Object.keys(await srcConfig()).sort(), ["connection", "delimiter"]);
+});
+
+test("M29 Source (file): choosing another connection for an Indirect Source asks for its list file, in list mode", async () => {
+  await openStandardDesigner();
+  addNode("source");
+  overrides["GET /connections/c3/files?path="] = listing([{ name: "l.txt", path: "l.txt", kind: "file", size: 5 }]);
+  await chooseConnection("ff_Customer_Data"); await until(() => modalEl(), "window opens");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  await switchMethod("indirect");
+  const cfg = await srcConfig(); assert.equal(cfg.load_method, "indirect");
+  click(find(root(), (e) => e.attrs["data-action"] === "select-object")); await until(() => modalEl(), "list window");
+  assert.equal(modalEl().attrs["data-role"], "modal");
+  assert.ok(byAttr(modalEl(), "data-mode", "list"));
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+});
+
+test("M29 Source: a database connection shows no loading method", async () => {
+  await openStandardDesigner();
+  addNode("source");
+  overrides["GET /connections/c1/schemas"] = ["public"]; overrides["GET /connections/c1/objects?schema=public"] = [];
+  await chooseConnection("db_PostgreSQL_Prod"); await until(() => modalEl(), "table window");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  assert.equal(roleIn(root(), "source-load-method"), undefined);
+});
+
+test("M29 Target: a file Target has no loading method and still shows its own file selection", async () => {
+  await openStandardDesigner();
+  addNode("target");
+  overrides["GET /connections/c3/files?path="] = listing([]);
+  await chooseConnection("ff_Customer_Data"); await until(() => modalEl(), "window");
+  click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
+  assert.equal(roleIn(root(), "source-load-method"), undefined);
+});

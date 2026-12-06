@@ -358,3 +358,13 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 @media (max-width: 900px) { .lin-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .lin-select .card-body, .lin-panel .card-body { padding: 14px; }
 .lin-submitcol { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; align-self: end; }
+
+/* ---------- M29: Indirect (file list) loading in the Source properties and the list-file window. Classes: src-stack, src-checkout, listcheck ---------- */
+.src-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
+.src-stack > .src-choose { align-self: stretch; }
+.src-checkout { min-width: 0; align-self: stretch; }
+.listcheck { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12.5px; }
+.listcheck p { margin: 0; font-weight: 600; }
+.listcheck-items { max-height: 170px; overflow: auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.listcheck-items li { padding: 3px 9px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.listcheck-items li.bad { color: var(--danger, #b91c1c); }

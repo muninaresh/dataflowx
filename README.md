@@ -11,6 +11,10 @@ Frontend only: no backend, engine, API, spec-format or authentication change.
 - **Pages**: login (password toggle), Projects dashboard (summary from real data), Mappings and Sessions lists (search, status filter, paging), Connections (connector cards for the existing types), Run history (date, mapping and status filters), Mapping Designer header, node look, palette and canvas controls.
 - Data Preview tab: done, see Version M24. Not done yet: Lineage / Execution tabs and undo-redo in the designer (the features do not exist yet), restyling of every property form, Settings page (no such page exists).
 
+## Version M29: Direct and Indirect (file list) flat file loading
+
+A file Source now has a **Loading method**: *Direct* (one data file, as before) or *Indirect (File List)*: a list file names the data files, which are read as one source. Engine (`engine/filelist.py`, `engine/ops.py`, `engine/endpoints.py`), one new API route, Source panel, tests and sample (`samples/customer_indirect_load.json`). Existing mappings run unchanged. Details, limitations and test results: see `NOTES.md`.
+
 ## Version M28: Data Lineage
 
 New left-nav page **Data Lineage** (below Run history): column-level, end-to-end, static lineage from the saved mapping, with a graph and a detailed table view. New engine package `engine/lineage/`, endpoints in `backend/app/routes_lineage.py`. Details, API, data structures, tests and limitations: see `NOTES.md`.
