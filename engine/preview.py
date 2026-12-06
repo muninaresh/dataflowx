@@ -202,6 +202,10 @@ class _Sample:
             raise
         except Exception as exc:                     # an operator that raises: report which node and why, do not crash the request
             raise _Stop(node, f"{type(exc).__name__}: {exc}")
+        finally:
+            release = getattr(op, "cleanup", None)   # M30: a Lookup's cache (and its temporary file) is released when the node is done
+            if release:
+                release()
         for port in op.output_ports:
             self._keep(node, port, outs.get(port, []))
         st["rows_out"] = sum(len(self.rows.get((node, p), [])) for p in op.output_ports)

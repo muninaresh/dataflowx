@@ -167,7 +167,7 @@ class LookupValidation(LookupBase):
         self.assertIn("set a different output name", self.errors(return_fields=[{"field": "id", "output": "oid"}]))
 
     def test_policies_are_checked(self):
-        self.assertIn("multiple_match must be one of", self.errors(multiple_match="any"))
+        self.assertIn("multiple_match must be one of", self.errors(multiple_match="some"))   # M30: "any" became a valid policy
         self.assertIn("no_match must be one of", self.errors(no_match="drop"))
 
     def test_the_source_is_checked_with_plain_messages(self):

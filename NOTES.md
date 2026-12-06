@@ -1,5 +1,34 @@
 # DataFlowX – implementation notes
 
+## Version M30: Lookup Transformation Properties workspace
+
+**Baseline:** M29. There is no git repository in the delivered tree, so no branch or tag could be created; the version is recorded here only. A Lookup saved with M29 keys only behaves exactly as before (same engine output, details and messages).
+
+### Redesign
+Lookup properties are a 12-column card grid in the existing panel (own scroll, canvas stays visible): General & Lookup Source (5), Lookup Conditions (7), Return Fields (8), Match Behavior (4), Cache & Performance (12), then a sticky 44 px Output Fields summary with In / Lookup / Returned / Out counts. Gap and padding 12 px, radius 8 px, inputs 36 px, table rows 38 px; the grid collapses below 1180 px. Verified in Chromium at 1912x927 (no horizontal scroll, panel scrolls, summary pinned).
+
+### Behaviour (engine)
+- Operators: `=  !=/<>  >  >=  <  <=  IN  NOT IN  IS NULL  IS NOT NULL`. IN lists are comma separated; IS NULL tests the incoming field. Three-valued NULL logic.
+- Boolean on row i joins it to row i+1 (AND binds tighter than OR; last row ignored). Advanced conditions are ANDed with the simple ones. The hash index is used only for a pure AND chain; OR conditions scan.
+- Multiple match: first / last / any (stops at first) / all (multi-row output) / error (M29 reject codes kept).
+- No match: empty-defaults / ignore (row dropped) / reject / error (run stops, targets roll back).
+- Return fields: include flag, output name (duplicate validation), default, explicit type (cast).
+- Cache (`engine/lookup_cache.py`): memory, disk overflow (SQLite, tagged JSON, no pickle), persistent (fingerprinted, atomic replace), rebuild, cleanup policy (after_run / keep / expire_24h / expire_7d), no-cache mode. Directory is relative to the data root; absolute and `..` refused. Missing `cache` key = M29 behaviour.
+- Datatype incompatibility between condition sides is a warning only (`meta.condition_warnings`, file lookups).
+
+### Files
+Created: `engine/lookup_cache.py`, `frontend/js/lookup_logic.js`, `frontend/js/lookup_ui.js`, `tests/test_lookup_m30.py`, `tests/ui/m30.test.js`.
+Modified: `engine/ops_lookup.py` (rewritten), `engine/runner.py`, `engine/preview.py` (cache cleanup hook), `engine/types.py`, `engine/lineage/analyzers.py`, `frontend/js/forms.js`, `model.js`, `designer.js`, `components.js`, `frontend/css/theme.css`, `tests/test_lookup.py` (one assertion: `"any"` is now valid), `tests/ui/render.test.js`, `NOTES.md`.
+
+### Tests
+- UI: 430 pass, 0 fail (baseline 409).
+- Python: 1134 run, 1 failure, 4 skipped. The failure is the pre-existing `test_sample_paths` (stray `orders_json.csv` in `samples/source_files`), unrelated to M30. `tests/test_lookup_m30.py`: 65 tests pass.
+
+### Status
+- Fully implemented and tested: conditions, operators, booleans, match behaviour, return fields, memory/disk/persistent/no cache, layout, serialization, lineage.
+- Not run here: FastAPI backend routes, real PostgreSQL/MySQL lookups with the cache (simulated only), Docker `api_smoke_*` scripts.
+- Deferred / not implemented: separate Index Cache and Data Cache sizes (the single memory limit is used); "Add Column" in the schema table (the source model does not support it); folder browsing for the cache directory; automatic invalidation of persistent caches when DB content changes; cache memory size is an estimate; type warnings for DB lookups.
+
 ## Version M29: Direct and Indirect (file list) flat file loading
 
 **Baseline:** M28. Everything below is an addition; the Direct path of M28 was not redesigned (its parser, messages and saved configuration are byte-for-byte the same, see *Backward compatibility*).

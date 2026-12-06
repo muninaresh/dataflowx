@@ -2522,7 +2522,7 @@ const m12Analyze = (errors, fields = M12_FIELDS, meta = M12_META) => ({ valid: !
 
 test("M12 palette: Lookup, Router and Window are offered under Transformations and each gets its own form", async () => {
   await openDesigner();
-  const expect = { lookup: /Lookup source/, router: /Routing mode/, window: /Window functions/ };
+  const expect = { lookup: /Lookup Source/, router: /Routing mode/, window: /Window functions/ };
   const groupOf = (type) => text(find(find(root(), (e) => e.attrs["data-add"] === type).parentNode, (e) => e.tagName === "h4"));
   for (const [type, pattern] of Object.entries(expect)) {
     assert.equal(groupOf(type), "Transformations", type);
@@ -2768,30 +2768,31 @@ const lkpBtn = (action) => byAttr(root(), "data-action", action);
 test("M12 Lookup form: source, simple conditions with the lookup's own columns, return fields, and the policies", async () => {
   await openM12();
   selectNode("lkp_customer");
-  assert.match(text(byAttr(root(), "data-role", "lookup-columns")), /Lookup columns: CUSTOMER_ID, CUSTOMER_NAME, STATUS, BALANCE, SIGNUP_DATE/);
-  const selects = () => findAll(root(), (e) => e.tagName === "select");
-  const optionsOf = (sel) => sel.childNodes.map((o) => (o.value ?? o.attrs.value));
-  const condRow = find(root(), (e) => e.classList.contains("row") && e.children.length === 4 && e.children[1].tagName === "select" && optionsOf(e.children[1]).join() === "=,<>,<,<=,>,>=");
-  assert.ok(condRow, "a simple condition row: incoming field, operator, lookup column");
-  assert.deepEqual(optionsOf(find(condRow.children[0], (e) => e.tagName === "select")).slice(1), ORD4, "incoming side lists the incoming fields");
-  assert.deepEqual(optionsOf(find(condRow.children[2], (e) => e.tagName === "select")).slice(1), LKP_COLS, "lookup side lists the lookup source's columns");
-  assert.ok(selects().some((s) => optionsOf(s).join() === "first,last,error"));
-  assert.ok(selects().some((s) => optionsOf(s).join() === "null,reject"));
+  assert.match(text(byAttr(root(), "data-role", "lookup-columns")), /Detected Schema: 5 columns \(CUSTOMER_ID, CUSTOMER_NAME, STATUS, BALANCE/);
+  const optionsOf = (sel) => findAll(sel, (e) => e.tagName === "option").map((o) => o.attrs.value ?? o.value);
+  const condRow = byAttr(root(), "data-role", "condition-row");
+  assert.ok(condRow, "a simple condition row: incoming field, operator, lookup field, boolean, delete");
+  const sel = (row, f) => find(row, (e) => e.tagName === "select" && e.attrs["data-field"] === f);
+  assert.deepEqual(optionsOf(sel(condRow, "input")).slice(1), ORD4, "incoming side lists the incoming fields");
+  assert.deepEqual(optionsOf(sel(condRow, "lookup")).slice(1), LKP_COLS, "lookup side lists the lookup source's columns");
+  assert.deepEqual(optionsOf(sel(condRow, "operator")), ["=", "<>", ">", ">=", "<", "<=", "IN", "NOT IN", "IS NULL", "IS NOT NULL"]);
+  assert.deepEqual(optionsOf(sel(condRow, "boolean")), ["AND", "OR"]);
+  assert.deepEqual(optionsOf(byAttr(root(), "data-role", "multiple-match")), ["first", "last", "any", "all", "error"]);
+  assert.deepEqual(optionsOf(byAttr(root(), "data-role", "no-match")), ["null", "ignore", "reject", "error"]);
   assert.equal(lkpBtn("lookup-override"), undefined, "the SQL override belongs to database lookups");
 });
 
 test("M12 Lookup form: more conditions use the standard operators and are saved cleanly", async () => {
   await openM12();
   selectNode("lkp_customer");
-  const rows = () => findAll(root(), (e) => e.classList.contains("row") && e.children.length === 4 && e.children[1].tagName === "select" && e.children[1].childNodes.map((o) => (o.value ?? o.attrs.value)).join() === "=,<>,<,<=,>,>=");
-  const addBtn = find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add condition");
-  click(addBtn);
+  const rows = () => findAll(root(), (e) => e.attrs["data-role"] === "condition-row");
+  click(lkpBtn("add-condition"));
   assert.equal(rows().length, 2);
-  const r = rows()[1];
-  m12_choose(find(r.children[0], (e) => e.tagName === "select"), "AMOUNT");
-  m12_choose(r.children[1], ">=");
-  m12_choose(find(r.children[2], (e) => e.tagName === "select"), "BALANCE");
-  click(find(root(), (e) => e.tagName === "button" && e.classList.contains("add") && text(e) === "+ add condition"));   // an empty row is not saved
+  const r = rows()[1], sel = (f) => find(r, (e) => e.tagName === "select" && e.attrs["data-field"] === f);
+  m12_choose(sel("input"), "AMOUNT");
+  m12_choose(sel("operator"), ">=");
+  m12_choose(sel("lookup"), "BALANCE");
+  click(lkpBtn("add-condition"));   // an empty row is not saved
   const cfg = await m12Config("lkp_customer");
   assert.deepEqual(cfg.conditions, [{ input: "CUSTOMER_ID", operator: "=", lookup: "CUSTOMER_ID" }, { input: "AMOUNT", operator: ">=", lookup: "BALANCE" }]);
 });
@@ -2808,7 +2809,7 @@ test("M12 Lookup form: Add all lookup columns avoids names the input already has
 test("M12 Advanced Conditions opens its own window with IN_ and LKP_ names; validate and save", async () => {
   await openM12();
   selectNode("lkp_customer");
-  assert.match(text(lkpBtn("advanced-conditions")), /^Advanced Conditions…$/);
+  assert.match(text(lkpBtn("advanced-conditions")), /^Advanced Conditions$/);
   click(lkpBtn("advanced-conditions"));
   assert.match(text(modalEl()), /Advanced lookup conditions/);
   assert.match(text(modalEl()), /incoming fields start with IN_ and lookup columns with LKP_/);
@@ -2831,7 +2832,7 @@ test("M12 Advanced Conditions opens its own window with IN_ and LKP_ names; vali
   assert.ok(calls.filter((c) => c.path === "/mappings/m1/analyze").some((c) => JSON.stringify(c.body.spec.nodes.find((n) => n.id === "lkp_customer")?.config.advanced_conditions) === JSON.stringify([{ expr: "IN_AMOUNT >= LKP_BALANCE" }])), "the draft was what the engine checked");
   click(modalBtn("cond-save"));
   assert.equal(modalEl(), undefined);
-  assert.match(text(lkpBtn("advanced-conditions")), /Advanced Conditions… \(1\)/);
+  assert.match(text(lkpBtn("advanced-conditions")), /Advanced Conditions \(1\)/);
   assert.match(text(byAttr(root(), "data-role", "advanced-summary")), /IN_AMOUNT >= LKP_BALANCE/);
   assert.deepEqual((await m12Config("lkp_customer")).advanced_conditions, [{ expr: "IN_AMOUNT >= LKP_BALANCE" }]);
 });
@@ -2857,7 +2858,7 @@ const sqlText = () => inModal((e) => e.attrs["data-role"] === "sql-text");
 
 test("M12 Lookup Override: a database lookup offers it, and it opens a dedicated SQL editor window", async () => {
   await openPgLookup();
-  assert.match(text(roleIn(root(), "endpoint")), /Lookup source properties/); assert.match(text(roleIn(root(), "endpoint")), /Table\s*public\.customers/);
+  assert.match(text(byAttr(root(), "data-role", "lookup-general")), /General & Lookup Source/); assert.equal(text(byAttr(root(), "data-role", "lookup-object")), "public.customers");   // M30 layout
   assert.ok(lkpBtn("lookup-override"), "the Lookup Override option is there");
   assert.equal(lkpBtn("clear-override"), undefined);
   click(lkpBtn("lookup-override"));
@@ -3048,8 +3049,8 @@ test("Lookup source: one connection list with every type; the file or table is c
   const opts = findAll(byAttr(root(), "data-role", "endpoint-connection"), (e) => e.tagName === "option").map((o) => text(o));
   assert.deepEqual(opts, ["— select a connection —", "demo_pg (PostgreSQL)", "demo_mysql (MySQL)", "ff_Root (Flat file (CSV))"]);
   assert.equal(find(root(), (e) => e.tagName === "input" && e.attrs.placeholder === "connection name"), undefined, "no free-text connection or table fields");
-  assert.match(text(byAttr(root(), "data-role", "endpoint")), /File\s*source_files\/customers\.csv/, "the converted file is shown");
-  assert.ok(find(root(), (e) => e.classList && e.classList.contains("field") && text(e).startsWith("Column types")), "a file lookup has column types");
+  assert.equal(text(byAttr(root(), "data-role", "lookup-object")), "source_files/customers.csv", "the converted file is shown");
+  assert.ok(byAttr(root(), "data-role", "schema-body"), "a file lookup lists its columns and their types (M30)");
   assert.equal(lkpBtn("lookup-override"), undefined);
 });
 
@@ -3828,4 +3829,174 @@ test("M29 Target: a file Target has no loading method and still shows its own fi
   await chooseConnection("ff_Customer_Data"); await until(() => modalEl(), "window");
   click(byAttr(modalEl(), "data-action", "picker-cancel")); await flush();
   assert.equal(roleIn(root(), "source-load-method"), undefined);
+});
+
+// =====================================================================================================================
+// M30: the Lookup properties redesign (lookup_ui.js)
+// =====================================================================================================================
+const lk = (role) => byAttr(root(), "data-role", role);
+const lkAll = (role) => findAll(root(), (e) => e.attrs["data-role"] === role);
+const field = (row, f) => find(row, (e) => e.attrs["data-field"] === f && ["select", "input"].includes(e.tagName));
+const chipNames = () => findAll(lk("output-chips"), (e) => e.classList.contains("lkp-chip")).map((e) => e.attrs["data-field"]);
+const check = (el, v) => { el.checked = v; el.dispatch("change"); };
+const inp = (el, v) => { el.value = v; el.dispatch("input"); };
+
+test("M30 layout: five cards in the 12-column grid, in the specified order, with the sticky Output Fields summary after the grid", async () => {
+  await openM12(); selectNode("lkp_customer");
+  const grid = find(root(), (e) => e.classList.contains("lkp-grid"));
+  assert.deepEqual(grid.children.map((c) => c.attrs["data-role"]), ["lookup-general", "lookup-conditions", "lookup-returns", "lookup-match", "lookup-cache"]);
+  assert.deepEqual(grid.children.map((c) => text(find(c, (e) => e.tagName === "h4"))), ["General & Lookup Source", "Lookup Conditions", "Return Fields", "Match Behavior", "Cache & Performance"]);
+  const props = lk("lookup-properties");
+  assert.equal(props.children[props.children.length - 1].attrs["data-role"], "output-summary", "the summary follows the grid and is the last element (it is sticky in the panel)");
+  assert.equal(findAll(root(), (e) => e.attrs["data-role"] === "node-id").length, 1, "the Node ID lives in the General card only");
+  assert.ok(find(lk("lookup-general"), (e) => e.attrs["data-role"] === "node-id"));
+  assert.equal(text(lk("lookup-mode")), "Connected");
+  assert.match(text(lk("lookup-status")), /^Connected/, "status comes from what the engine could read");
+  assert.equal(findAll(root(), (e) => e.attrs["data-role"] === "leaving").length, 0, "no second 'Fields leaving this node' list");
+});
+
+test("M30 summary: the actual output fields, the counts, and immediate updates for include, rename, add and delete", async () => {
+  await openM12(); selectNode("lkp_customer");
+  assert.deepEqual(chipNames(), ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS", "CUST_NAME", "CUST_STATUS"]);
+  assert.equal(text(lk("output-count")), "(6 fields)");
+  assert.equal(text(lk("io-counts")), "In 4 · Lookup 5 · Returned 2 · Out 6");
+  assert.equal(text(lk("selected-count")), "2 fields selected");
+  const rows = () => lkAll("return-row");
+  check(field(rows()[1], "include"), false);
+  assert.deepEqual(chipNames(), ["ORDER_ID", "CUSTOMER_ID", "AMOUNT", "STATUS", "CUST_NAME"]);
+  assert.equal(text(lk("selected-count")), "1 field selected");
+  inp(field(rows()[0], "output"), "NAME_X");
+  assert.ok(chipNames().includes("NAME_X") && !chipNames().includes("CUST_NAME"), "renaming is reflected at once");
+  click(lkpBtn("add-all-lookup"));
+  assert.equal(rows().length, 5, "all five lookup columns are return fields; the excluded one is not duplicated");
+  assert.ok(chipNames().includes("lkp_CUSTOMER_ID") && chipNames().includes("BALANCE"));
+  click(find(rows()[4], (e) => e.attrs["data-action"] === "return-field-delete"));
+  assert.ok(!chipNames().includes("SIGNUP_DATE"));
+  const cfg = await m12Config("lkp_customer");
+  assert.equal(cfg.return_fields.find((f) => f.field === "STATUS").include, false);
+  assert.equal(cfg.return_fields.find((f) => f.field === "CUSTOMER_NAME").output, "NAME_X");
+});
+
+test("M30 return fields: search filters the table, duplicates are flagged, default values and datatypes are saved", async () => {
+  await openM12(); selectNode("lkp_customer");
+  inp(lk("return-search"), "status");
+  assert.deepEqual(lkAll("return-row").map((r) => r.attrs["data-field"]), ["STATUS"]);
+  inp(lk("return-search"), "zzz");
+  assert.match(text(lk("return-empty")), /No return field matches/);
+  inp(lk("return-search"), "");
+  const rows = () => lkAll("return-row");
+  inp(field(rows()[1], "output"), "CUST_NAME");
+  assert.match(text(lk("return-notes")), /Duplicate output name “CUST_NAME”/);
+  assert.ok(rows()[0].classList.contains("has-problem"));
+  inp(field(rows()[1], "output"), "CUST_STATUS");
+  inp(field(rows()[0], "default"), "unknown");
+  inp(field(rows()[1], "default"), "7");
+  m12_choose(field(rows()[1], "type"), "integer");
+  assert.equal(text(lk("return-notes")), "");
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.return_fields.map((f) => [f.field, f.default, f.type || null]), [["CUSTOMER_NAME", "unknown", null], ["STATUS", 7, "integer"]]);
+});
+
+test("M30 return fields: a lookup with thousands of columns draws a page of rows and Show more reaches the rest", async () => {
+  await openM12({ meta: { lkp_customer: { lookup_fields: Array.from({ length: 450 }, (_, i) => `C${i}`), source_type: "csv" } } }); selectNode("lkp_customer");
+  click(lkpBtn("add-all-lookup"));
+  assert.equal(lkAll("return-row").length, 200);
+  click(lkpBtn("show-more-returns"));
+  assert.equal(lkAll("return-row").length, 400);
+  assert.equal(text(lk("selected-count")), "452 fields selected");
+  inp(lk("return-search"), "c449");
+  assert.equal(lkAll("return-row").length, 1);
+});
+
+test("M30 conditions: AND / OR per row (the last row's is not used), IS NULL needs no lookup field, saved in the engine's shape", async () => {
+  await openM12(); selectNode("lkp_customer");
+  const rows = () => lkAll("condition-row");
+  click(lkpBtn("add-condition"));
+  assert.ok(field(rows()[1], "boolean").hasAttribute("disabled"), "the last row has nothing to join to");
+  assert.ok(!field(rows()[0], "boolean").hasAttribute("disabled"));
+  m12_choose(field(rows()[0], "boolean"), "OR");
+  m12_choose(field(rows()[1], "input"), "STATUS");
+  m12_choose(field(rows()[1], "operator"), "IS NULL");
+  assert.ok(field(rows()[1], "lookup").hasAttribute("disabled"), "IS NULL tests the incoming field only");
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.conditions, [{ input: "CUSTOMER_ID", operator: "=", lookup: "CUSTOMER_ID", boolean: "OR" }, { input: "STATUS", operator: "IS NULL", lookup: "" }]);
+  click(find(rows()[1], (e) => e.attrs["data-action"] === "lookup-condition-delete"));
+  assert.equal(rows().length, 1);
+  click(find(rows()[0], (e) => e.attrs["data-action"] === "lookup-condition-delete"));
+  assert.match(text(lk("conditions-empty")), /No conditions yet/);
+});
+
+test("M30 conditions: a datatype warning from the engine is shown on the right row without blocking", async () => {
+  await openM12({ meta: { lkp_customer: { lookup_fields: LKP_COLS, source_type: "csv", condition_warnings: [{ index: 0, message: "CUSTOMER_ID is integer but CUSTOMER_ID is string: they never match" }] } } }); selectNode("lkp_customer");
+  assert.ok(lkAll("condition-row")[0].classList.contains("has-problem"));
+  assert.match(text(lk("condition-notes")), /Condition 1: CUSTOMER_ID is integer but CUSTOMER_ID is string/);
+});
+
+test("M30 match behaviour: the choices are saved, explained, and new values are available", async () => {
+  await openM12(); selectNode("lkp_customer");
+  m12_choose(lk("multiple-match"), "all"); m12_choose(lk("no-match"), "error");
+  assert.match(text(lk("multiple-hint")), /number of rows can grow/);
+  assert.match(text(lk("none-hint")), /stops with an error/);
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual([cfg.multiple_match, cfg.no_match], ["all", "error"]);
+});
+
+test("M30 cache: the controls, what each one disables, and what is saved", async () => {
+  await openM12(); selectNode("lkp_customer");
+  assert.equal(lk("cache-memory").value, "", "a mapping saved before M30 has no limit");
+  assert.ok(lk("cache-directory").hasAttribute("disabled"), "the directory is only used when files are written");
+  inp(lk("cache-memory"), "256");
+  m12_choose(lk("cache-overflow"), "yes");
+  assert.ok(!lk("cache-directory").hasAttribute("disabled"));
+  inp(lk("cache-directory"), "lk/cache");
+  let cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.cache, { enabled: true, type: "memory", memory_mb: 256, disk_overflow: true, directory: "lk/cache" });
+  m12_choose(lk("cache-type"), "disk");
+  assert.ok(lk("cache-memory").hasAttribute("disabled") && lk("cache-overflow").hasAttribute("disabled"));
+  check(lk("cache-enabled"), false);
+  assert.match(text(lk("cache-off")), /read again for every batch/);
+  assert.ok(lk("cache-type").hasAttribute("disabled"));
+  cfg = await m12Config("lkp_customer");
+  assert.equal(cfg.cache.enabled, false);
+});
+
+test("M30 cache: Advanced Cache Settings are collapsed, then offer persistence, prefix, rebuild and cleanup that depend on each other", async () => {
+  await openM12(); selectNode("lkp_customer");
+  assert.equal(lk("cache-advanced"), undefined);
+  click(lkpBtn("advanced-cache"));
+  assert.ok(lk("cache-advanced"));
+  assert.ok(lk("cache-rebuild").hasAttribute("disabled") && lk("cache-cleanup").hasAttribute("disabled"), "rebuild and cleanup need a persistent cache");
+  assert.doesNotMatch(text(lk("cache-advanced")), /Index Cache Size|Data Cache Size/, "controls without an engine behind them are not offered");
+  check(lk("cache-persistent"), true);
+  assert.ok(!lk("cache-rebuild").hasAttribute("disabled"));
+  m12_choose(lk("cache-cleanup"), "expire_24h"); inp(lk("cache-prefix"), "cust");
+  check(lk("cache-rebuild"), true);
+  assert.ok(!lk("cache-directory").hasAttribute("disabled"), "a persistent cache is a file");
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.cache, { enabled: true, type: "memory", persistent: true, cleanup: "expire_24h", rebuild: true, prefix: "cust" });
+  inp(lk("cache-prefix"), "a/b");
+  assert.match(text(lk("cache-notes")), /prefix may only contain/);
+});
+
+test("M30 reopen: a saved M30 configuration is shown as it was saved", async () => {
+  await setup("#/mapping/m1");
+  const spec = JSON.parse(JSON.stringify(m12Spec));
+  const node = spec.nodes.find((n) => n.id === "lkp_customer");
+  Object.assign(node.config, { multiple_match: "any", no_match: "ignore", cache: { enabled: true, type: "memory", memory_mb: 64, disk_overflow: true, directory: "x/y", persistent: true, prefix: "pp", cleanup: "expire_7d" },
+    conditions: [{ input: "CUSTOMER_ID", operator: "IN", lookup: "CUSTOMER_ID", boolean: "OR" }, { input: "STATUS", operator: "IS NOT NULL" }], return_fields: [{ field: "CUSTOMER_NAME", output: "CUST_NAME", type: "string" }, { field: "STATUS", include: false }] });
+  overrides["GET /mappings/m1"] = { id: "m1", project_id: "p1", folder_id: null, workspace_id: "w1", name: "M12 sample", revision: 1, spec, versions: [] };
+  overrides["POST /mappings/m1/analyze"] = { valid: true, errors: [], fields: M12_FIELDS, meta: M12_META };
+  dom.win.location.hash = "#/explore"; await flush();
+  dom.win.location.hash = "#/mapping/m1"; await until(() => nodes().length === 7, "drawn"); await analyzed(); await settle();
+  selectNode("lkp_customer");
+  assert.equal(lk("multiple-match").value, "any"); assert.equal(lk("no-match").value, "ignore");
+  assert.equal(field(lkAll("condition-row")[0], "operator").value, "IN"); assert.equal(field(lkAll("condition-row")[0], "boolean").value, "OR");
+  assert.equal(field(lkAll("condition-row")[1], "operator").value, "IS NOT NULL");
+  assert.equal(field(lkAll("return-row")[1], "include").checked, false); assert.equal(field(lkAll("return-row")[0], "type").value, "string");
+  assert.equal(String(lk("cache-memory").value), "64"); assert.equal(lk("cache-directory").value, "x/y");
+  click(lkpBtn("advanced-cache"));
+  assert.equal(lk("cache-prefix").value, "pp"); assert.equal(lk("cache-cleanup").value, "expire_7d");
+  const cfg = await m12Config("lkp_customer");
+  assert.deepEqual(cfg.cache, spec.nodes.find((n) => n.id === "lkp_customer").config.cache);
+  assert.deepEqual(cfg.conditions[1], { input: "STATUS", operator: "IS NOT NULL", lookup: "" });
 });

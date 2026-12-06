@@ -315,6 +315,13 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
                 it.close()
             except Exception:
                 pass
+        for op in plan.ops.values():                    # M30: caches (a Lookup's temporary cache file) are released however the run ended
+            release = getattr(op, "cleanup", None)
+            if release:
+                try:
+                    release()
+                except Exception:
+                    pass
         if reject_fh:
             reject_fh.close()
 

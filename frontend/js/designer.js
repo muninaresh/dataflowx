@@ -34,7 +34,7 @@ export async function designerPage(root, routeParams) {
   try { functions = await get("/functions"); } catch { /* the function list is a convenience */ }
 
   const st = { model: M.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", validation: null, run: null, versions: data.versions || [], busy: false, drag: null,
-    live: { fields: {}, errors: [], meta: {} }, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
+    live: { fields: {}, errors: [], meta: {} }, lkpCols: {}, lkpTried: {}, hooks: [], targetCols: {}, colsTried: {}, srcCols: {}, srcColsTried: {}, refreshLeaving: null };
   st.model.connTypes = connTypes;      // lets a standard Source / Target be treated as the operator of its connection's type (not part of the saved spec)
   let analyzeTimer = null, analyzeSeq = 0, disposed = false;
   const pv = { entries: new Map(), ports: new Map(), sample: DEFAULT_SAMPLE };   // Data Preview: one answer per node (kept while you look at other nodes), the sub-tab chosen on each side, rows read per source
@@ -283,6 +283,16 @@ export async function designerPage(root, routeParams) {
       st.srcCols[key] = Object.fromEntries(cols.map((x) => [x.name, columnEngineType(connTypes[c.connection], x)]).filter(([, t]) => t));
     } catch { /* the datatype is a convenience: without it the port shows "unknown" */ }
   }
+  // M30: the database column rows (name, type, nullable) of a Lookup's table, loaded once per table; a file's columns come from the engine and the schema setting.
+  const lookupKey = (node) => { const sc = node.config.source || {}; return `${sc.connection || ""}|${sc.object || ""}|${node.config.override ? "q" : ""}`; };
+  async function loadLookupColumns(node, force = false) {
+    const sc = node.config.source || {}, id = connIds[sc.connection], key = lookupKey(node);
+    if (!id || sc.type || node.config.override || !/^[^.]+\.[^.]+$/.test(sc.object || "") || connTypes[sc.connection] === "file" || (st.lkpTried[key] && !force)) return;
+    st.lkpTried[key] = true;
+    const [schema, table] = sc.object.split(".");
+    try { st.lkpCols[key] = await get(`/connections/${id}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`); } catch { /* the type column stays empty */ }
+    if (!disposed) st.hooks.forEach((fn) => fn());
+  }
   function ensureSourceTypes(node) {
     const todo = upstreamPgSources(st.model, node.id).filter((n) => !st.srcColsTried[sourceKey(n.config)]);
     if (todo.length) Promise.all(todo.map(loadSourceColumns)).then(() => { if (!disposed) st.hooks.forEach((fn) => fn()); });
@@ -452,11 +462,21 @@ export async function designerPage(root, routeParams) {
     if (!node) return h("p", {}, "That node no longer exists.");
     const info = M.typeInfo(node.type);
     const fields = st.live.fields;
+    const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
+    idInput.addEventListener("change", (e) => {
+      const r = M.renameNode(st.model, node.id, e.target.value.trim());
+      if (!r.ok) { toast(r.reason, "error"); e.target.value = node.id; return; }
+      st.sel = { kind: "node", id: e.target.value.trim() }; touch(); renderPanel();
+    });
     const ctx = {
       touch, refreshPanel: renderPanel, connections: connNames, connectionsByType, connectionList: () => conns, functions,
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
+      lookupMeta: () => (st.live.meta || {})[node.id] || null,
+      lookupColumns: () => st.lkpCols[lookupKey(node)] || null,
+      refreshLookupSchema: async () => { await loadLookupColumns(node, true); await runAnalyze(); },
+      idInput: node.type === "lookup" ? idInput : null,
       model: st.model, checkNode, lookupFields: () => ((st.live.meta || {})[node.id] || {}).lookup_fields || null,
       analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n, port = "in") => incomingTypes(st.model, n.id, st.live.fields, st.srcCols, port), checkJoinCondition, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
@@ -471,23 +491,18 @@ export async function designerPage(root, routeParams) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
     }
     if (node.type === "expression" || node.type === "row_existence" || node.type === "joiner") ensureSourceTypes(node);
+    if (node.type === "lookup") loadLookupColumns(node);
     const mine = node.type === "joiner" ? null : (M.errorsByNode(blockingAndValidation()))[node.id];   // the Joiner lists the engine's live messages itself
-    const idInput = h("input", { type: "text", value: node.id, "data-role": "node-id" });
-    idInput.addEventListener("change", (e) => {
-      const r = M.renameNode(st.model, node.id, e.target.value.trim());
-      if (!r.ok) { toast(r.reason, "error"); e.target.value = node.id; return; }
-      st.sel = { kind: "node", id: e.target.value.trim() }; touch(); renderPanel();
-    });
     const editing = node.type === "expression" && editorState(node).view === "expression";   // the Expression tab gets a compact header and more height
     return h("div", { class: `pnode${editing ? " editing" : ""}` },
       h("div", { class: "phead" },
         h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
-        h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),
+        node.type === "lookup" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
         h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
       nodeForm(node, ctx),
-      leavingSection(node, fields));
+      node.type === "lookup" ? null : leavingSection(node, fields));      // the Lookup's sticky Output Fields summary replaces the list
   }
 
   // ---------- actions ----------
