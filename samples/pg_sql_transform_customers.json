@@ -1,0 +1,32 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_pg_sql_transform_customers",
+  "parameters": [
+    { "name": "p_min_salary", "type": "integer", "default": "50000" }
+  ],
+  "nodes": [
+    { "id": "SOURCE_CUSTOMERS", "type": "pg_source",
+      "config": { "connection": "demo_pg", "object": "public.sql_customers" } },
+    { "id": "SQL_TRANSFORMATION", "type": "sql_transform",
+      "config": {
+        "description": "Database-side SQL on the demo PostgreSQL connection: the incoming rows are staged in a session-private temporary table named INPUT and the database does the work (exact decimals).",
+        "execution_mode": "database",
+        "connection": "demo_pg",
+        "input_mode": "staged",
+        "sql": "SELECT\n    customer_id,\n    UPPER(first_name) AS first_name,\n    UPPER(last_name) AS last_name,\n    city,\n    salary,\n    salary * 1.10 AS revised_salary,\n    CASE\n        WHEN salary >= 70000 THEN 'HIGH'\n        WHEN salary >= 55000 THEN 'MEDIUM'\n        ELSE 'LOW'\n    END AS salary_category\nFROM INPUT\nWHERE salary >= :min_salary;",
+        "parameters": [ { "name": "min_salary", "type": "integer", "mapping_parameter": "p_min_salary" } ] } },
+    { "id": "TARGET_CUSTOMERS", "type": "pg_target",
+      "config": { "connection": "demo_pg", "object": "public.sql_customers_out", "strategy": "truncate_load", "confirm_truncate": true,
+                  "fields": [
+                    { "target": "customer_id", "source": "customer_id" }, { "target": "first_name", "source": "first_name" },
+                    { "target": "last_name", "source": "last_name" }, { "target": "city", "source": "city" }, { "target": "salary", "source": "salary" },
+                    { "target": "revised_salary", "source": "revised_salary" }, { "target": "salary_category", "source": "salary_category" } ] } }
+  ],
+  "edges": [
+    { "from": "SOURCE_CUSTOMERS.out", "to": "SQL_TRANSFORMATION.in" },
+    { "from": "SQL_TRANSFORMATION.out", "to": "TARGET_CUSTOMERS.in" }
+  ],
+  "layout": {
+    "SOURCE_CUSTOMERS": { "x": 80, "y": 120 }, "SQL_TRANSFORMATION": { "x": 360, "y": 120 }, "TARGET_CUSTOMERS": { "x": 680, "y": 120 }
+  }
+}

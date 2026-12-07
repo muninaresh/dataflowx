@@ -11,6 +11,7 @@ import { validationBody } from "./validation_form.js";
 import { endpointSection } from "./endpoint_ui.js";
 import { sourceProperties } from "./source_ui.js";
 import { lookupProperties } from "./lookup_ui.js";
+import { sqlProperties } from "./sql_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
@@ -585,7 +586,14 @@ const STAT_LABELS = {
   hashed_fields: "Fields hashed", first_key: "First key", last_key: "Last key", sorted_rows: "Rows sorted", groups: "Groups", grouped_rows: "Rows grouped",
 };
 /** Statistics whose key means something else for one node type (Row Existence and Lookup both report "matched"). */
-const STAT_LABELS_BY_TYPE = { lookup: { matched: "Rows matched", unmatched: "Rows not matched" } };
+const STAT_LABELS_BY_TYPE = {
+  lookup: { matched: "Rows matched", unmatched: "Rows not matched" },
+  sql_transform: {   // M31: what the SQL Transformation reports about a run
+    execution_mode: "SQL execution mode", dialect: "SQL dialect", connection: "SQL connection", statement: "SQL statement", input_handling: "Incoming rows",
+    input_table: "Input table name", input_rows: "Incoming rows read", rows_returned: "Rows returned by the SQL", duration_ms: "SQL run time (ms)",
+    staging_ms: "Staging time (ms)", timeout_seconds: "Query timeout (s)", parameters_bound: "Parameters bound", truncated: "Result cut at the preview limit",
+  },
+};
 export function statLabel(key, nodeType) {
   const own = nodeType && STAT_LABELS_BY_TYPE[nodeType];
   if (own && own[key]) return own[key];
@@ -1324,6 +1332,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "window": body = windowForm(ctx, node); break;
     case "router": body = routerForm(ctx, node); break;
     case "lookup": body = lookupForm(ctx, node); break;
+    case "sql_transform": body = [sqlProperties(node, ctx)]; break;      // M31
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;

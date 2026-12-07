@@ -1,0 +1,31 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_sql_transform_customers",
+  "parameters": [
+    { "name": "p_min_salary", "type": "integer", "default": "50000" }
+  ],
+  "nodes": [
+    { "id": "SOURCE_CUSTOMERS", "type": "csv_source",
+      "config": { "path": "source_files/sql_customers.csv",
+                  "schema": { "CUSTOMER_ID": "integer", "SALARY": "decimal" } } },
+    { "id": "SQL_TRANSFORMATION", "type": "sql_transform",
+      "config": {
+        "description": "Upper-cases the names, adds a 10% revised salary and a salary band. Runs in the DataFlowX-managed SQL engine over the incoming rows (the table INPUT).",
+        "execution_mode": "managed",
+        "sql": "SELECT\n    CUSTOMER_ID,\n    UPPER(FIRST_NAME) AS FIRST_NAME,\n    UPPER(LAST_NAME) AS LAST_NAME,\n    CITY,\n    SALARY,\n    ROUND(SALARY * 1.10, 2) AS REVISED_SALARY,\n    CASE\n        WHEN SALARY >= 70000 THEN 'HIGH'\n        WHEN SALARY >= 55000 THEN 'MEDIUM'\n        ELSE 'LOW'\n    END AS SALARY_CATEGORY\nFROM INPUT\nWHERE SALARY >= :min_salary;",
+        "parameters": [ { "name": "min_salary", "type": "integer", "mapping_parameter": "p_min_salary" } ],
+        "output_columns": [
+          { "name": "CUSTOMER_ID", "type": "integer" }, { "name": "FIRST_NAME", "type": "string" }, { "name": "LAST_NAME", "type": "string" },
+          { "name": "CITY", "type": "string" }, { "name": "SALARY", "type": "decimal" }, { "name": "REVISED_SALARY", "type": "decimal" },
+          { "name": "SALARY_CATEGORY", "type": "string" } ] } },
+    { "id": "TARGET_CUSTOMERS", "type": "csv_target",
+      "config": { "path": "target_files/sql_customers_out.csv", "strategy": "truncate_load", "confirm_truncate": true } }
+  ],
+  "edges": [
+    { "from": "SOURCE_CUSTOMERS.out", "to": "SQL_TRANSFORMATION.in" },
+    { "from": "SQL_TRANSFORMATION.out", "to": "TARGET_CUSTOMERS.in" }
+  ],
+  "layout": {
+    "SOURCE_CUSTOMERS": { "x": 80, "y": 120 }, "SQL_TRANSFORMATION": { "x": 360, "y": 120 }, "TARGET_CUSTOMERS": { "x": 680, "y": 120 }
+  }
+}
