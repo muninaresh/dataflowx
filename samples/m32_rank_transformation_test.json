@@ -1,0 +1,493 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m32_rank_transformation_test",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m32_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_employees",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m32_employees.csv",
+        "schema": {
+          "EMP_ID": "integer",
+          "SALARY": "decimal",
+          "EXPERIENCE": "integer",
+          "JOIN_DATE": "date"
+        }
+      }
+    },
+    {
+      "id": "rk_t1_rank_by_salary",
+      "type": "rank",
+      "config": {
+        "partition_by": [],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "SALARY_RANK",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t1_rank_by_salary",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t1_rank.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t2_dense_rank_by_salary",
+      "type": "rank",
+      "config": {
+        "partition_by": [],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "dense_rank",
+        "output": "SALARY_DENSE_RANK",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t2_dense_rank_by_salary",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t2_dense_rank.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t3_row_number",
+      "type": "rank",
+      "config": {
+        "partition_by": [],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "row_number",
+        "output": "SALARY_ROW_NUMBER",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t3_row_number",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t3_row_number.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t4_department_rank",
+      "type": "rank",
+      "config": {
+        "partition_by": [
+          "DEPARTMENT"
+        ],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "DEPT_RANK",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t4_department_rank",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t4_department_rank.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t5_multiple_columns",
+      "type": "rank",
+      "config": {
+        "partition_by": [
+          "DEPARTMENT"
+        ],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          },
+          {
+            "field": "EXPERIENCE",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "DEPT_RANK_MULTI",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t5_multiple_columns",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t5_multiple_columns.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t6_top3_per_department",
+      "type": "rank",
+      "config": {
+        "partition_by": [
+          "DEPARTMENT"
+        ],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "TOP3_RANK",
+        "type": "integer",
+        "selection": "top",
+        "n": 3
+      }
+    },
+    {
+      "id": "tgt_t6_top3_per_department",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t6_top3.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t7_bottom3_per_department",
+      "type": "rank",
+      "config": {
+        "partition_by": [
+          "DEPARTMENT"
+        ],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "asc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "BOTTOM3_RANK",
+        "type": "integer",
+        "selection": "bottom",
+        "n": 3
+      }
+    },
+    {
+      "id": "tgt_t7_bottom3_per_department",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t7_bottom3.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t8_nulls_last",
+      "type": "rank",
+      "config": {
+        "partition_by": [],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "rank",
+        "output": "RANK_NULLS_LAST",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t8_nulls_last",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t8_nulls_last.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t8_nulls_first",
+      "type": "rank",
+      "config": {
+        "partition_by": [],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "first"
+          }
+        ],
+        "function": "rank",
+        "output": "RANK_NULLS_FIRST",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "tgt_t8_nulls_first",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t8_nulls_first.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "rk_t9_rank_for_filter",
+      "type": "rank",
+      "config": {
+        "partition_by": [
+          "DEPARTMENT"
+        ],
+        "order_by": [
+          {
+            "field": "SALARY",
+            "order": "desc",
+            "nulls": "last"
+          }
+        ],
+        "function": "row_number",
+        "output": "DEPT_POSITION",
+        "type": "integer",
+        "selection": "all"
+      }
+    },
+    {
+      "id": "flt_t9_best_per_department",
+      "type": "filter",
+      "config": {
+        "condition": "DEPT_POSITION = 1"
+      }
+    },
+    {
+      "id": "tgt_t9_best_per_department",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m32_t9_best_per_department.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_employees.out",
+      "to": "rk_t1_rank_by_salary.in"
+    },
+    {
+      "from": "rk_t1_rank_by_salary.out",
+      "to": "tgt_t1_rank_by_salary.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t2_dense_rank_by_salary.in"
+    },
+    {
+      "from": "rk_t2_dense_rank_by_salary.out",
+      "to": "tgt_t2_dense_rank_by_salary.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t3_row_number.in"
+    },
+    {
+      "from": "rk_t3_row_number.out",
+      "to": "tgt_t3_row_number.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t4_department_rank.in"
+    },
+    {
+      "from": "rk_t4_department_rank.out",
+      "to": "tgt_t4_department_rank.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t5_multiple_columns.in"
+    },
+    {
+      "from": "rk_t5_multiple_columns.out",
+      "to": "tgt_t5_multiple_columns.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t6_top3_per_department.in"
+    },
+    {
+      "from": "rk_t6_top3_per_department.out",
+      "to": "tgt_t6_top3_per_department.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t7_bottom3_per_department.in"
+    },
+    {
+      "from": "rk_t7_bottom3_per_department.out",
+      "to": "tgt_t7_bottom3_per_department.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t8_nulls_last.in"
+    },
+    {
+      "from": "rk_t8_nulls_last.out",
+      "to": "tgt_t8_nulls_last.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t8_nulls_first.in"
+    },
+    {
+      "from": "rk_t8_nulls_first.out",
+      "to": "tgt_t8_nulls_first.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "rk_t9_rank_for_filter.in"
+    },
+    {
+      "from": "rk_t9_rank_for_filter.out",
+      "to": "flt_t9_best_per_department.in"
+    },
+    {
+      "from": "flt_t9_best_per_department.out",
+      "to": "tgt_t9_best_per_department.in"
+    }
+  ],
+  "layout": {
+    "src_employees": {
+      "x": 60,
+      "y": 560
+    },
+    "rk_t1_rank_by_salary": {
+      "x": 330,
+      "y": 20
+    },
+    "tgt_t1_rank_by_salary": {
+      "x": 640,
+      "y": 20
+    },
+    "rk_t2_dense_rank_by_salary": {
+      "x": 330,
+      "y": 120
+    },
+    "tgt_t2_dense_rank_by_salary": {
+      "x": 640,
+      "y": 120
+    },
+    "rk_t3_row_number": {
+      "x": 330,
+      "y": 220
+    },
+    "tgt_t3_row_number": {
+      "x": 640,
+      "y": 220
+    },
+    "rk_t4_department_rank": {
+      "x": 330,
+      "y": 320
+    },
+    "tgt_t4_department_rank": {
+      "x": 640,
+      "y": 320
+    },
+    "rk_t5_multiple_columns": {
+      "x": 330,
+      "y": 420
+    },
+    "tgt_t5_multiple_columns": {
+      "x": 640,
+      "y": 420
+    },
+    "rk_t6_top3_per_department": {
+      "x": 330,
+      "y": 520
+    },
+    "tgt_t6_top3_per_department": {
+      "x": 640,
+      "y": 520
+    },
+    "rk_t7_bottom3_per_department": {
+      "x": 330,
+      "y": 620
+    },
+    "tgt_t7_bottom3_per_department": {
+      "x": 640,
+      "y": 620
+    },
+    "rk_t8_nulls_last": {
+      "x": 330,
+      "y": 720
+    },
+    "tgt_t8_nulls_last": {
+      "x": 640,
+      "y": 720
+    },
+    "rk_t8_nulls_first": {
+      "x": 330,
+      "y": 820
+    },
+    "tgt_t8_nulls_first": {
+      "x": 640,
+      "y": 820
+    },
+    "rk_t9_rank_for_filter": {
+      "x": 330,
+      "y": 920
+    },
+    "flt_t9_best_per_department": {
+      "x": 640,
+      "y": 920
+    },
+    "tgt_t9_best_per_department": {
+      "x": 950,
+      "y": 920
+    }
+  }
+}

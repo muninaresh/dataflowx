@@ -3,6 +3,7 @@
 
 import { isGeneric, concreteTypeFor, endpointSummary } from "./endpoint.js";
 import { cleanSqlConfig } from "./sql_logic.js";
+import { cleanRank, rankDefaults, rankSummary } from "./rank_logic.js";
 
 export const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const COLUMN_TYPES = ["string", "integer", "decimal", "float", "boolean", "date", "timestamp"];
@@ -122,6 +123,8 @@ export const NODE_TYPES = {
     outPorts: (config) => routerPorts(config), defaults: () => ({ mode: "all_matches", groups: [] }) },
   window: { label: "Window", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "win",
     defaults: () => ({ partition_by: [], order_by: [], functions: [{ name: "", function: "row_number" }] }) },
+  rank: { label: "Rank", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "rank",
+    defaults: () => rankDefaults() },                                          // M32
   sql_transform: { label: "SQL Transformation", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "sqlt",
     defaults: () => ({ execution_mode: "database", connection: "", sql: "", parameters: [] }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
@@ -303,6 +306,7 @@ export function cleanConfig(type, config) {
     } else delete c.output_columns;
   }
   if (type === "window") cleanWindow(c);
+  if (type === "rank") cleanRank(c);                                          // M32
   if (type === "router") cleanRouter(c);
   if (type === "lookup") cleanLookup(c);
   if (type === "sql_transform") return cleanSqlConfig(c);                     // M31: its own settings are cleaned in sql_logic.js
@@ -635,6 +639,7 @@ export function summary(node) {
       return cut(`${c.source} → ${n} column${n === 1 ? "" : "s"}${a ? ` · ${a} array${a === 1 ? "" : "s"}` : ""}`);
     }
     case "window": { const n = (c.functions || []).filter((f) => f && f.name).length; const p = (c.partition_by || []).filter(Boolean); return n ? `${n} function${n === 1 ? "" : "s"}${p.length ? ` by ${cut(p.join(", "), 14)}` : ""}` : "add functions"; }
+    case "rank": return rankSummary(c);                                     // M32
     case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }
     case "lookup": {
       const s = c.source || {}, isDbSrc = s.type ? s.type !== "csv" : !s.path, where = isDbSrc ? (c.override ? "SQL override" : s.object) : s.path;

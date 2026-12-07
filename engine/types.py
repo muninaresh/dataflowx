@@ -8,6 +8,7 @@ from the map and is never reported as a mismatch.
   PostgreSQL table  the column types reported by the database
   Filter, Sorter, Remove Null Rows, Deduplicate, Data Validation, Row Existence (primary input)   unchanged; Union: the first input
   Hash Key, Surrogate Key                   unchanged, plus the new field
+  Rank (M32)                                unchanged, plus the rank field with its chosen datatype
   Joiner            as chosen in its output columns
   Aggregator        group-by keeps its type; count is integer; average is decimal (float for float); sum / min / max keep the field's type
   Expression        pass-through keeps the incoming type; a calculated output has its declared type
@@ -54,6 +55,11 @@ def out_types(op, names, up):
     if kind == "union":
         lists = (up or {}).get("in") or [{}]
         return _kept(names, lists[0])
+    if kind == "rank":                                # M32: incoming fields keep their type; the rank field has the chosen one
+        out = _kept(names, first)
+        if c.get("output"):
+            out[c["output"]] = c.get("type") if c.get("type") in ("integer", "decimal", "float", "string") else "integer"
+        return _kept(names, out)
     if kind in ("hash_key", "surrogate_key"):
         out = _kept(names, first)
         if c.get("output"):

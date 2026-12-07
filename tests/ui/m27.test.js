@@ -52,7 +52,7 @@ test("M27 order: every group is listed A-Z by name, computed from NODE_TYPES", (
     assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })), g);
     assert.ok(labels.length > 0, g);
   }
-  assert.deepEqual(M.paletteTypes("Transformations").map(([t]) => t), ["aggregator", "data_validation", "deduplicate", "expression", "filter", "flatten", "hash_key", "joiner", "lookup", "pivot", "remove_null_rows", "router", "row_existence", "sorter", "sql_transform", "surrogate_key", "union", "unpivot", "window"]);
+  assert.deepEqual(M.paletteTypes("Transformations").map(([t]) => t), ["aggregator", "data_validation", "deduplicate", "expression", "filter", "flatten", "hash_key", "joiner", "lookup", "pivot", "rank", "remove_null_rows", "router", "row_existence", "sorter", "sql_transform", "surrogate_key", "union", "unpivot", "window"]);
 });
 
 test("M27 order: nothing but the order changes - same types, names, groups; legacy nodes stay hidden", () => {

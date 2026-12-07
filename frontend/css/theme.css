@@ -492,3 +492,23 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .sqe-problems { list-style: none; margin: 0; padding: 0 10px; font-size: 12px; color: var(--danger); } .sqe-problems:not(:empty) { padding: 6px 10px; border-top: 1px solid var(--border); }
 .sqe.sqe-max { position: fixed; inset: 16px; z-index: 200; box-shadow: 0 20px 60px rgba(15, 23, 42, .35); }
 .sqe.sqe-max .sqe-body { flex: 1; height: auto; resize: none; }
+
+/* ---------- M32: Rank properties (rank_ui.js). All classes start with rk-; the cards reuse the lkp- card look ---------- */
+.rk { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 760px) { .rk-two { grid-template-columns: minmax(0, 1fr); } }
+.rk-list { border: 1px solid var(--border); border-radius: var(--radius-sm); min-height: 72px; max-height: 176px; overflow-y: auto; background: var(--surface); }
+.rk-item { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 6px 0 8px; border-bottom: 1px solid var(--border); }
+.rk-item:last-child { border-bottom: 0; } .rk-item:hover { background: var(--surface-2); }
+.rk-item.bad { box-shadow: inset 3px 0 0 var(--warning); }
+.rk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
+.rk-index { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-right: 6px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; }
+.rk-gone { color: var(--warning); font-size: 11.5px; white-space: nowrap; }
+.rk-table .lkp-thead, .rk-tr { grid-template-columns: 30fr 14fr 22fr 20fr 84px; }
+.rk-tr .lkp-td select { width: 100%; min-width: 0; }
+.rk-acts { gap: 0; justify-content: flex-end; }
+.rk-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.rk-row3 { display: grid; grid-template-columns: 1fr 96px 2fr; gap: 12px; align-items: start; }
+@media (max-width: 760px) { .rk-row2, .rk-row3 { grid-template-columns: minmax(0, 1fr); } }
+.rk-semantics { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12.5px; line-height: 18px; }
+.rk-stats:empty { display: none; }
