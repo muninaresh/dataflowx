@@ -476,7 +476,7 @@ export async function designerPage(root, routeParams) {
       lookupMeta: () => (st.live.meta || {})[node.id] || null,
       lookupColumns: () => st.lkpCols[lookupKey(node)] || null,
       refreshLookupSchema: async () => { await loadLookupColumns(node, true); await runAnalyze(); },
-      idInput: node.type === "lookup" ? idInput : null,
+      idInput: node.type === "lookup" || node.type === "sql_transform" ? idInput : null,
       model: st.model, checkNode, lookupFields: () => ((st.live.meta || {})[node.id] || {}).lookup_fields || null,
       analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n, port = "in") => incomingTypes(st.model, n.id, st.live.fields, st.srcCols, port), checkJoinCondition, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
@@ -485,6 +485,7 @@ export async function designerPage(root, routeParams) {
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
       outLinks: (port) => st.model.edges.filter((e) => e.from === node.id && M.fromPortOf(e) === port).length,   // links leaving this node's output port
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
+      testSql: (n) => post(`/mappings/${mappingId}/preview`, { spec: M.toSpec(st.model), node_id: n.id, rows: SHOWN_ROWS, sample_rows: pv.sample }),   // M31: Test SQL = the Data Preview of this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
     if (M.isDbTarget(M.concreteType(st.model, node)) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
@@ -497,12 +498,12 @@ export async function designerPage(root, routeParams) {
     return h("div", { class: `pnode${editing ? " editing" : ""}` },
       h("div", { class: "phead" },
         h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
-        node.type === "lookup" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
+        node.type === "lookup" || node.type === "sql_transform" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
         h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
       nodeForm(node, ctx),
-      node.type === "lookup" ? null : leavingSection(node, fields));      // the Lookup's sticky Output Fields summary replaces the list
+      node.type === "lookup" || node.type === "sql_transform" ? null : leavingSection(node, fields));      // the Lookup's sticky Output Fields summary replaces the list
   }
 
   // ---------- actions ----------

@@ -23,7 +23,7 @@ TYPE_LABELS = {
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "flatten": "Flatten / Explode", "lookup": "Lookup",
-    "router": "Router", "window": "Window", "union": "Union",
+    "router": "Router", "window": "Window", "union": "Union", "sql_transform": "SQL Transformation",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
 TARGET_TYPES = ("target", "csv_target", "pg_target", "mysql_target")
@@ -625,6 +625,63 @@ def lookup_(ix, node, out_port, col):
     c.props.update(conditions=parts, multiple_match=cfg.get("multiple_match", "first"), no_match=cfg.get("no_match", "null"))
     return c
 
+# ----------------------------------------------------------------------------------------------------------- SQL Transformation (M31)
+@analyzer("sql_transform")
+def sql_transform_(ix, node, out_port, col):
+    """An output column of the user's SQL. References to the input table (config.input_table, default INPUT) are the incoming columns; the
+    clauses that only decide which rows leave (WHERE, JOIN ... ON, GROUP BY, HAVING) are context dependencies. Columns of OTHER tables belong to
+    the database, not to the mapping graph: they are listed and the column is reported as partial. A statement the parser cannot read gives
+    an unresolved column; nothing is invented."""
+    from . import sql_deps
+    cfg = node.get("config") or {}
+    sql = cfg.get("sql")
+    table = str(cfg.get("input_table") or "INPUT")
+    if not isinstance(sql, str) or not sql.strip():
+        return Contribution("unresolved", unresolved="the SQL Transformation has no SQL, so its output columns cannot be explained")
+    lin = sql_deps.column_lineage(sql.strip().rstrip(";"), col)
+    if not lin.get("ok"):
+        return Contribution("unresolved", unresolved=f"the SQL could not be parsed ({lin.get('error')}): the column cannot be traced")
+    names = ix.fields(node["id"], "in")
+    c = Contribution(lin.get("kind") if lin.get("kind") not in (None, "unknown") else "derived", expression=lin.get("expression"),
+                     props={"sql_expression": lin.get("select_text"), "tables": [t.get("name") for t in lin.get("tables") or []],
+                            "input_table": table, "execution_mode": cfg.get("execution_mode") or "database"})
+    outside = []
+
+    def take(pc, role):
+        if str(pc["table"]).lower() == table.lower():
+            hit = _ci_find(names, pc["column"])
+            if names is not None and hit is None:
+                c.notes.append(f"the SQL reads {table}.{pc['column']}, which the incoming rows do not have")
+                return
+            c.add(Dep("in", hit or pc["column"], role))
+            if pc.get("assumed") and names is None:
+                c.assumed = c.assumed or f"the incoming columns are not known, so {pc['column']} is assumed to come from {table}"
+        else:
+            outside.append(f"{pc['table']}.{pc['column']}")
+
+    for pc in lin["columns"]:
+        take(pc, VALUE)
+    for clause in lin["context"]:
+        role = {"join": "join", "where": "condition", "group_by": "group", "having": "condition"}.get(clause["clause"], "condition")
+        for pc in clause["columns"]:
+            take(pc, role)
+    for prm in cfg.get("parameters") or []:        # a parameter bound to a MAPPING parameter is a dependency of the columns whose expression uses it
+        if isinstance(prm, dict) and prm.get("mapping_parameter") and re.search(r":" + re.escape(str(prm.get("name"))) + r"\b", lin.get("expression") or ""):
+            c.add(Dep("$", prm["mapping_parameter"], VALUE))
+    if outside:
+        c.props["database_columns"] = sorted(set(outside))
+        c.assumed = f"{', '.join(sorted(set(outside))[:4])} are read from database table(s) by the SQL: lineage does not follow them into the database, so this column is not fully traced"
+    if lin.get("unresolved"):
+        c.notes.extend(lin["unresolved"])
+        if not lin["columns"] and lin.get("kind") != "constant":
+            return Contribution("unresolved", unresolved=lin["unresolved"][0])
+        c.assumed = c.assumed or "; ".join(lin["unresolved"][:2])
+    if not c.deps and not outside:
+        c.origin = "constant" if lin.get("kind") == "constant" else "generated"
+    c.description = f"SQL output column {col} of the SQL Transformation"
+    return c
+
+
 
 # ----------------------------------------------------------------------------------------------------------- everything else
 def generic(ix, node, out_port, col):
@@ -667,6 +724,9 @@ def node_props(ix, node):
         src = cfg.get("source") or {}
         p.update(source=ix.endpoint_summary(src), override=cfg.get("override"), multiple_match=cfg.get("multiple_match", "first"), no_match=cfg.get("no_match", "null"),
                  return_fields=[f"{r.get('field')} → {r.get('output') or r.get('field')}" for r in (cfg.get("return_fields") or []) if isinstance(r, dict) and r.get("include", True) is not False])
+    elif t == "sql_transform":
+        p.update(execution_mode=cfg.get("execution_mode") or "database", connection=cfg.get("connection"), input_table=cfg.get("input_table") or "INPUT",
+                 input_mode=cfg.get("input_mode") or "auto", sql=cfg.get("sql"), parameters=[x.get("name") for x in (cfg.get("parameters") or []) if isinstance(x, dict)])
     elif t == "router":
         p.update(mode=cfg.get("mode", "all_matches"), groups=[{"name": g.get("name"), "match": g.get("match", "all"), "conditions": [x.get("expr") for x in (g.get("conditions") or []) if isinstance(x, dict)]}
                                                                for g in (cfg.get("groups") or []) if isinstance(g, dict)])

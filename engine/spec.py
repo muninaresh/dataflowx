@@ -15,11 +15,12 @@ from .mysql_ops import MYSQL_OPS
 from .ops_dedup import DEDUP_OPS
 from .ops_reshape import RESHAPE_OPS
 from .ops_router import ROUTER_OPS
+from .ops_sql import SQL_OPS
 from .ops_window import WINDOW_OPS
 from .pg_ops import PG_OPS
 
 ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS,
-           **WINDOW_OPS, **ROUTER_OPS, **LOOKUP_OPS, **UNRESOLVED_OPS}
+           **WINDOW_OPS, **ROUTER_OPS, **LOOKUP_OPS, **SQL_OPS, **UNRESOLVED_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -133,7 +134,7 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         errors.append("settings.max_buffered_rows must be a whole number of at least 1")
         limit = DEFAULT_LIMIT_ROWS
-    ctx = {"data_root": data_root, "params": params, "connections": connections, "limit_rows": limit}
+    ctx = {"data_root": data_root, "params": params, "connections": connections, "limit_rows": limit, "preview": bool(partial)}   # M31: "preview" lets the SQL Transformation cap its result
 
     ops = {}
     for n in nodes:

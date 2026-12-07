@@ -1,5 +1,60 @@
 # DataFlowX – implementation notes
 
+## Version M31: SQL Transformation
+
+New transformation `sql_transform` ("SQL Transformation"): the user's own read-only `SELECT` inside a mapping, executed by the existing engine (blocking operator), with
+preview, validation, lineage and run statistics like every other node. Full description: `docs/SQL_TRANSFORMATION.md`.
+
+### Architecture
+- `engine/sql_exec.py` (new): the one execution layer. Dialects (`sqlite`, `postgres`, `mysql`), statement checks (one read-only statement, forbidden words, locking clauses), `:name` parameter
+  detection and binding (`?` / `%s`, values never in the text), staging of the incoming rows into a session-private table, read-only sessions, query timeout, error classification
+  (`SqlValidationError` vs `SqlExecutionError` with category connection / permission / object / syntax / timeout / execution; passwords redacted).
+- `engine/ops_sql.py` (new): `SqlTransformOp` (shape `blocking`: collects all incoming rows, runs the SQL once, streams the result). Output schema is asked of the engine/database with a `LIMIT 0` describe.
+- Modes: **database** (PostgreSQL / MySQL connection, the database does the work) and **managed** (in-process SQLite over the incoming rows, no new dependency). Database mode is the default.
+  `input_mode auto|staged|none`: the incoming rows are staged as a TEMPORARY table (`INPUT`) only when the SQL names it; otherwise a warning says the rows are NOT available to the SQL. Nothing is assumed.
+- Connections: resolved through the existing resolver (workspace scoped, secrets resolved server side); only PostgreSQL/MySQL connection types are accepted; no new credential handling.
+- Parameters: `parameters: [{name, type, value | mapping_parameter}]`, typed by the existing `cast_value`; mapping parameters and RUN_START / RUN_DATE can be referenced.
+- Preview / Test SQL: the existing Data Preview (`POST /mappings/{id}/preview`) of the node; `ctx["preview"]` (new key in `build_plan`) makes the node cap its result at `preview_limit` (default 100, flagged `truncated`).
+- Lineage: new `sql_transform` analyzer built on the existing `lineage/sql_deps.py`: input-table columns map to upstream columns (WHERE / JOIN / GROUP BY as context), mapping parameters are dependencies,
+  columns of other database tables and unparsable SQL are reported as not fully traced / unresolved, never invented.
+- Datatypes (`engine/types.py`): only what the database reports or the saved output columns say.
+
+### SQL editor (frontend)
+No library was added (the frontend has no build step): `frontend/js/sql_code_editor.js` is a textarea over a highlight layer built from text nodes (never HTML): syntax/keyword highlighting, line numbers,
+auto-indent, Tab = 2 spaces (Esc then Tab leaves), comments, formatting, find and replace (Ctrl+F), early syntax problems in the gutter, Ctrl+Enter = Test SQL, maximize (Esc restores).
+Pure logic in `frontend/js/sql_logic.js`; the six-section panel (General, Connection, SQL, Parameters, Output Columns, Execution Information) in `frontend/js/sql_ui.js`, using the Lookup panel's card look.
+
+### Security
+Read-only statements only (text check + read-only session; SQLite also by authorizer), bound parameters, query timeout (preview capped at 30 s), preview row limit, staging table names validated, no passwords in
+messages / details / run results (tested), connections only through the workspace resolver.
+
+### Files
+New: `engine/sql_exec.py`, `engine/ops_sql.py`, `frontend/js/sql_logic.js`, `sql_code_editor.js`, `sql_ui.js`, `tests/test_sql_transform_m31.py`, `tests/test_sql_transform_samples_m31.py`, `tests/ui/m31.test.js`,
+`samples/sql_transform_customers.json`, `samples/pg_sql_transform_customers.json`, `samples/source_files/sql_customers.csv`, `db/demo/sql_transform_demo.sql`, `docs/SQL_TRANSFORMATION.md`.
+Modified (additive): `engine/spec.py` (registry + `preview` ctx key), `engine/types.py`, `engine/lineage/analyzers.py`, `frontend/js/model.js`, `forms.js`, `designer.js`, `components.js`, `node_icons.js`, `templates.js`, `frontend/css/theme.css`.
+Existing tests edited (2 assertions that hard-code the number/list of transformations): `tests/ui/m27.test.js` (alphabetical list now includes `sql_transform`), `tests/ui/render.test.js` (palette count 20 -> 21).
+APIs: none added or changed. `/analyze` and `/preview` answers now carry SQL fields (`meta`, `details`). No database or metadata migration.
+
+### Tests run
+- `python3 -m unittest discover -s tests -t .`: 1253 run (M30: 1134; +110 `test_sql_transform_m31`, +9 `test_sql_transform_samples_m31`), 4 skipped. Failures: `test_sample_paths...outside_the_two_folders` (pre-existing, identical to M30) and `test_lookup_m30...expired_cache` which is timing-flaky and also fails intermittently on the untouched M30 code (2 of 4 runs).
+- `node --test tests/ui`: 473 pass (M30: 430; +43 `m31.test.js`, including two that go through `nodeForm`, the designer's entry point). `M10 Validate: a failing expression...` is flaky on untouched M30 too.
+- The managed test mapping is executed through the runner and through `python -m engine.cli run`, output compared with the expected rows.
+
+### Fix after first delivery
+Clicking the node did nothing (the Source panel stayed): `forms.js` returned the panel as a single element where `nodeForm` spreads a list. Fixed (`body = [sqlProperties(node, ctx)]`); the panel also opens with a smaller share (0.6) so the canvas stays reachable. Found and verified in real Chromium; regression tests call `nodeForm` directly (they fail on the old code).
+
+### Known limitations
+- **Not run against a live PostgreSQL or MySQL server** (none available here). Those sessions are tested with fake drivers (statements, arguments, read-only setup, cleanup, error classes), not a real database. The PostgreSQL sample mapping and seed script were not executed.
+- The backend HTTP layer was not run (FastAPI/Postgres not installed); it was not changed. The designer was driven in headless Chromium against a mocked API (select Source / Target / SQL node, edit, format, find/replace, maximize, Test SQL, mode switch, parameters, Test connection: no page errors). Not checked: other browsers, small screens, real server answers.
+- Read-only: statements that modify data are refused, so there are no "affected rows". Only PostgreSQL, MySQL and the managed SQLite engine exist (no SQL Server / Oracle / Snowflake connectors in DataFlowX). SQL is never translated between dialects.
+- The staged TEMPORARY table needs the privilege to create one; MySQL staging uses `DECIMAL(38,10)` for decimals. Unknown upstream types are staged as text.
+- Managed engine: decimals are floating point; tables of other databases are not visible. Lineage does not follow columns into database tables read by the SQL.
+- No user-facing cancel button exists in the runner; on failure/timeout the session is closed (and the database statement timeout applies). The palette is click-to-add (as for every transformation); there is no drag-and-drop to preserve or add.
+- No git repository was in the supplied archive, so no commit or tag was created.
+
+### Future
+Further connectors (SQL Server, Oracle, Snowflake), output-column type inference for the managed engine, lineage into referenced database tables, write statements with affected-row counts, cancellation.
+
 ## Version M30: Lookup Transformation Properties workspace
 
 **Baseline:** M29. There is no git repository in the delivered tree, so no branch or tag could be created; the version is recorded here only. A Lookup saved with M29 keys only behaves exactly as before (same engine output, details and messages).

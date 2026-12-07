@@ -2,6 +2,7 @@
 // truth that the Python engine runs; the canvas only edits it. Layout is stored separately from logic.
 
 import { isGeneric, concreteTypeFor, endpointSummary } from "./endpoint.js";
+import { cleanSqlConfig } from "./sql_logic.js";
 
 export const ID_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const COLUMN_TYPES = ["string", "integer", "decimal", "float", "boolean", "date", "timestamp"];
@@ -121,6 +122,8 @@ export const NODE_TYPES = {
     outPorts: (config) => routerPorts(config), defaults: () => ({ mode: "all_matches", groups: [] }) },
   window: { label: "Window", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "win",
     defaults: () => ({ partition_by: [], order_by: [], functions: [{ name: "", function: "row_number" }] }) },
+  sql_transform: { label: "SQL Transformation", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "sqlt",
+    defaults: () => ({ execution_mode: "database", connection: "", sql: "", parameters: [] }) },
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -302,6 +305,7 @@ export function cleanConfig(type, config) {
   if (type === "window") cleanWindow(c);
   if (type === "router") cleanRouter(c);
   if (type === "lookup") cleanLookup(c);
+  if (type === "sql_transform") return cleanSqlConfig(c);                     // M31: its own settings are cleaned in sql_logic.js
   if (Array.isArray(c.keys) && type === "sorter") c.keys = c.keys.filter((k) => k && k.field).map((k) => ({ field: k.field, order: k.order || "asc", nulls: k.nulls || "last" }));
   if (Array.isArray(c.ports)) {
     c.ports = c.ports.filter((p) => p && p.name).map((p) => {

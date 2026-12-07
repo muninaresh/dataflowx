@@ -49,6 +49,8 @@ def out_types(op, names, up):
         out = _kept([n for n in names if n in first], first)
         out.update({n: t for n, t in (getattr(op, "return_types", {}) or {}).items() if t})
         return _kept(names, out)
+    if kind == "sql_transform":                       # M31: only what the database / the saved output columns say; never guessed
+        return _kept(names, getattr(op, "types", {}) or {})
     if kind == "union":
         lists = (up or {}).get("in") or [{}]
         return _kept(names, lists[0])
