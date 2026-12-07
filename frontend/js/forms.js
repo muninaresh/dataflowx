@@ -12,6 +12,7 @@ import { endpointSection } from "./endpoint_ui.js";
 import { sourceProperties } from "./source_ui.js";
 import { lookupProperties } from "./lookup_ui.js";
 import { sqlProperties } from "./sql_ui.js";
+import { rankProperties } from "./rank_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
@@ -579,7 +580,7 @@ const STAT_LABELS = {
   empty_arrays: "Empty arrays", null_arrays: "Null or missing arrays", null_elements: "Null array elements", malformed_records: "Malformed JSON records",
   structure_errors: "Unexpected structure", values_set_to_null: "Values set to NULL (could not convert)", largest_record_rows: "Most rows from one record",
   routed_rows: "Rows routed", unlinked_outputs: "Outputs not linked (their rows are dropped)", lookup_rows: "Lookup rows loaded",
-  multiple_matches: "Rows with several matches", partitions: "Partitions", windowed_rows: "Rows windowed",
+  multiple_matches: "Rows with several matches", partitions: "Partitions", windowed_rows: "Rows windowed", ranked_rows: "Rows ranked", rows_excluded: "Rows removed by Top / Bottom N",
   load_method: "Load method", list_file: "List file", source_directory: "Source directory", files_listed: "Files listed", files_processed: "Files read",
   files_skipped: "Files skipped", files_failed: "Files failed", rows_read: "Records read from all files", blank_lines_ignored: "Blank lines ignored in the list",
   files_not_shown: "More files (see the run's full per-file list)",
@@ -1333,6 +1334,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "router": body = routerForm(ctx, node); break;
     case "lookup": body = lookupForm(ctx, node); break;
     case "sql_transform": body = [sqlProperties(node, ctx)]; break;      // M31
+    case "rank": body = [rankProperties(node, ctx)]; break;              // M32
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;

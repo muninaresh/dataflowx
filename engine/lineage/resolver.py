@@ -151,6 +151,9 @@ class Index:
         if t == "lookup":
             base = self.fields(nid)
             return None if base is None else base + [r.get("output") or r.get("field") for r in (c.get("return_fields") or []) if isinstance(r, dict) and (r.get("output") or r.get("field"))]
+        if t == "rank":
+            base = self.fields(nid)
+            return None if base is None else base + [c.get("output") or "RANK"]
         if t == "window":
             base = self.fields(nid)
             return None if base is None else base + [f["name"] for f in (c.get("functions") or []) if isinstance(f, dict) and f.get("name")]

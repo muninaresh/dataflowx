@@ -1,5 +1,84 @@
 # DataFlowX – implementation notes
 
+## Version M32: Rank Transformation
+
+New transformation `rank` ("Rank"): ranks the rows of each partition and can keep only the Top N or Bottom N of them. Blocking operator, like the Sorter and the Window.
+
+### Features
+- Ranking functions: **Rank** (1, 2, 2, 4), **Dense Rank** (1, 2, 2, 3), **Row Number** (1, 2, 3, 4; equal values keep their arrival order, so results are repeatable).
+- **Partition by** (zero or more columns; ranking restarts at 1 in each; none = one partition for all rows). An empty partition value is a partition of its own.
+- **Several ranking columns** in priority order, each with its own direction (asc/desc) and null position (first/last). Two rows tie when ALL ranking columns are equal; an empty value equals another empty value.
+- **Rank output**: column name (default `RANK`) and datatype `integer` (default), `decimal`, `float` or `string`. Every incoming column passes through; the rank column is added last.
+- **Selection**: All records, Top N, Bottom N, with tie handling `keep` (default) or `exact`.
+- Datatypes: any type the engine reads (integer incl. values beyond 64 bits, decimal, float, string, date, timestamp, boolean); comparison is the Sorter's, so strings order as the Sorter orders them.
+
+### Top N / Bottom N: exact semantics (also shown in the panel)
+- **Top N keeps the highest rows, Bottom N the lowest**, judged by the FIRST ranking column (the end of the order where its largest / smallest values are). Descending + Top and Ascending + Bottom therefore keep the rows ranked 1..N.
+  The opposite pairings (Ascending + Top, Descending + Bottom) keep the other end of the order; their rank numbers are still those of the configured order (e.g. 4, 5 of 5) and the panel says so.
+  *This is an interpretation: the brief's Test 6 (DESC + Top) and Test 7 (ASC + Bottom = "lowest-paid") only agree with each other under this reading.*
+- Counting starts at the kept end, per partition, with the SELECTED function: `rank` keeps every row whose rank is <= N, so **a tie that crosses the boundary keeps all its rows** (Top 3 can return 4 or more rows);
+  `dense_rank` keeps N distinct values; `row_number` keeps exactly N rows. `ties = exact` never returns more than N rows: of rows tied at the boundary the ones that **arrived first** stay (at either end).
+- Empty values sit where Nulls first / Nulls last puts them, so they count as the lowest values at the start of the order and the highest at its end (ascending + nulls last: empty = highest).
+- N larger than a partition keeps the partition whole. N is ignored (and not saved) when the selection is All records.
+
+### Null handling
+Nulls first / Nulls last per ranking column, independent of direction (same helper as the Sorter and Window). Covered for ascending and descending, in a second ranking column, in partition columns, all-empty columns and with Top N.
+
+### UI
+- `frontend/js/rank_ui.js` + `rank_logic.js`: five cards in the Lookup / SQL Transformation card style: **General** (name, description, function), **Partition by** (available columns, selected columns, add / remove / reorder; a column removed upstream is flagged),
+  **Ranking columns** (table: Column, Datatype (read-only, from the incoming metadata), Sort direction, Null position; add, remove, priority up/down), **Rank output** (name, datatype), **Top N / Bottom N** (selection, N, tie handling, and the exact meaning in words).
+  Quick checks plus the engine's own messages are listed under the cards; the last run's statistics are shown when there is one.
+- Palette entry between Pivot and Remove Null Rows (alphabetical), podium icon, canvas summary (e.g. `Rank by SALARY ↓ per DEPARTMENT · top 3`), starter template "Sample: M32_Rank_Transformation_Test".
+- Designer: Rank shows its name in the General card (like Lookup / SQL Transformation) instead of the header "Node id" box. Nothing else in the designer changed.
+- Saved config: `partition_by, order_by[{field,order,nulls}], function, output, type, selection, n (Top/Bottom only), ties (only "exact"), description`. A mapping without Rank is untouched.
+
+### Metadata and ports
+Same port architecture (one input `in`, one output `out`). Output fields = incoming + rank column. Datatypes propagate in both `engine/types.py` and `frontend/js/types.js` (incoming types kept, rank column typed). Validation (existing framework, messages prefixed with the node id):
+missing / duplicate partition or ranking column, a column deleted or renamed upstream, no ranking column, bad direction / null position / function, invalid or duplicate output name (also case-insensitive, via the existing "column name conflict" check),
+output datatype that cannot hold a rank (boolean, date, timestamp), bad selection, N missing / zero / negative / fractional / boolean, bad tie mode, wrong shapes, no input connected. All are reported together. Lineage: `rank` analyzer (the rank column is `RANK() OVER (PARTITION BY ... ORDER BY ...)`, depending on the partition and ranking columns).
+
+### Execution engine
+`engine/ops_rank.py`: `RankOp` **subclasses `WindowOp`**: grouping into partitions (`consume`), the three ranking functions (`_compute`) and the stable null-aware multi-key sort (`ops_multi._sort_rows`) are the Window's / Sorter's code, not a copy; `ops_window.py` is unchanged.
+Rank adds the selection (`_kept`), the output cast and its own `finish`, `out_fields` and `balanced`. Each partition is sorted once, partitions are handled one at a time and released as they are emitted. Like the Sorter and Window it holds all rows in memory and stops with
+the clear `settings.max_buffered_rows` message. Statistics: `partitions`, `ranked_rows`, `rows_excluded`. Runs in the normal runner and in Data Preview (blocking shape). No new dependency. Registered in `engine/spec.py`.
+
+### Test mapping: `M32_Rank_Transformation_Test`
+`samples/m32_rank_transformation_test.json` (mapping id `m_m32_rank_transformation_test`; offered as the starter template "Sample: M32_Rank_Transformation_Test", name the new mapping as you like), input `samples/source_files/m32_employees.csv`
+(20 employees: EMP_ID, EMP_NAME, DEPARTMENT, SALARY, EXPERIENCE, JOIN_DATE; duplicate salaries, 4 departments, two empty salaries, one empty experience, ties inside and across departments).
+Source -> 10 Rank nodes -> 10 targets (`target_files/m32_t*.csv`): T1 Rank by salary, T2 Dense Rank, T3 Row Number, T4 department rank, T5 department + SALARY desc, EXPERIENCE desc, T6 Top 3 per department, T7 Bottom 3 per department (ASC),
+T8 nulls last / nulls first, T9 Rank -> Filter (`DEPT_POSITION = 1`) -> target (downstream use). Run it: `python -m engine.cli run samples/m32_rank_transformation_test.json --data-root <folder with source_files/m32_employees.csv>`.
+Results (verified by `tests/test_rank_m32.py::ShippedMapping`, run through the real runner and the CLI):
+- T1 (no partition, SALARY desc): Carol 1, Dan 2, Eve 2, Mary/Frank/Grace 4, John 7, David/Peter/Linda 8, Susan/Tom 11, Raj/Ivy 13, Jack/Kate 15, Alice/Bob 17, Nina/Hank (empty) 19.
+- T2: the same rows get 1..10 with no gaps. T3: 1..20, equal salaries in file order.
+- T4: IT John 1, David/Peter/Linda 2, Raj 5, Nina 6; HR Mary 1, Susan/Tom 2, Alice/Bob 4; FINANCE Carol 1, Dan/Eve 2, Frank/Grace 4, Hank 6; SALES Ivy 1, Jack/Kate 2.
+- T5: IT John 1, Peter 2, David/Linda 3 (tied in both columns); Dan/Eve still tied.
+- T6: 13 rows (IT keeps 4: three rows tie at rank 2; HR 3, FINANCE 3, SALES 3). T7: 15 rows: IT Raj, David, Peter, Linda; HR Alice, Bob, Susan, Tom; FINANCE Frank, Grace, Dan, Eve; SALES Jack, Kate, Ivy (ties at the boundary kept).
+- T8: nulls last Nina/Hank 19, Carol 1; nulls first Nina/Hank 1, Carol 3, Alice 19. T9: Carol, Ivy, John, Mary.
+
+### Automated tests
+- `tests/test_rank_m32.py` (104): the three functions, partitions (incl. the brief's example), several columns and mixed directions, Top/Bottom N with every tie mode and both pairings, nulls, all datatypes and output datatypes, empty / single / large inputs, row limit,
+  every validation message, metadata and datatype propagation, a column removed or renamed upstream, downstream Filter / Expression / Sorter / Aggregator / second Rank / two branches, lineage, equality with the Window and the Sorter,
+  **120 random inputs checked against an independent reference implementation**, and the shipped mapping executed (engine and CLI).
+- `tests/ui/m32.test.js` (14): palette, defaults, saving / reopening, summary, selection wording, quick checks, every card of the panel (partition, ranking table, output, Top / Bottom N), problem list, template.
+- Existing tests edited (two assertions that hard-code the number / list of transformations, as in M31): `tests/ui/m27.test.js` (list now includes `rank`), `tests/ui/render.test.js` (palette count 21 -> 22). `tests/test_sample_paths.py`: the new sample added to the list of samples checked.
+
+### Test execution results
+- `python3 -m unittest discover -s tests -t .`: 1357 run (M31: 1253; +104), 4 skipped, 1 failure: `test_sample_paths...outside_the_two_folders`, pre-existing and identical to M30 / M31 (`samples/orders_json.csv`).
+- `node --test tests/ui/*.test.js`: 487 pass, 0 fail (M31: 473; +14).
+- `test_window`, `test_router`, `test_m12_integration`: 66 pass (Window is unchanged).
+
+### Files
+New: `engine/ops_rank.py`, `frontend/js/rank_logic.js`, `rank_ui.js`, `tests/test_rank_m32.py`, `tests/ui/m32.test.js`, `samples/m32_rank_transformation_test.json`, `samples/source_files/m32_employees.csv`.
+Modified (additive): `engine/spec.py`, `engine/types.py`, `engine/lineage/analyzers.py`, `explain.py`, `resolver.py`, `frontend/js/model.js`, `forms.js`, `designer.js`, `types.js`, `components.js`, `node_icons.js`, `templates.js`, `frontend/css/theme.css`, `README.md`.
+APIs: none added or changed. No metadata migration.
+
+### Limitations / not done
+- Not run: the Docker-backed `api_smoke_*.py` scripts. The panel was exercised with the DOM stand-in only, **not in a real browser**; no visual check was made.
+- Holds all rows in memory (like Sorter / Window); there is no distributed or spill-to-disk path in this engine to integrate with.
+- Top N / Bottom N judge "highest / lowest" by the first ranking column (see above); other columns only break ties for the rank numbers.
+- No Git repository was included in the upload, so no commit or tag was made. Suggested tag by convention: `M32`.
+- The test mapping must be created from the template (or the JSON loaded) in the app; nothing is seeded into a database.
+
 ## Version M31: SQL Transformation
 
 New transformation `sql_transform` ("SQL Transformation"): the user's own read-only `SELECT` inside a mapping, executed by the existing engine (blocking operator), with

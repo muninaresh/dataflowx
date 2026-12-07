@@ -23,7 +23,7 @@ TYPE_LABELS = {
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "flatten": "Flatten / Explode", "lookup": "Lookup",
-    "router": "Router", "window": "Window", "union": "Union", "sql_transform": "SQL Transformation",
+    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
 TARGET_TYPES = ("target", "csv_target", "pg_target", "mysql_target")
@@ -432,6 +432,26 @@ def window_(ix, node, out_port, col):
     return c
 
 
+@analyzer("rank")
+def rank_(ix, node, out_port, col):
+    """M32: the rank field is a window calculation (RANK / DENSE_RANK / ROW_NUMBER OVER ...); every other field passes through."""
+    cfg = node.get("config") or {}
+    if col != (cfg.get("output") or "RANK"):
+        return _passthrough(col, description="passed through unchanged")
+    fn = str(cfg.get("function") or "rank").upper()
+    part = [x for x in (cfg.get("partition_by") or []) if isinstance(x, str)]
+    order = [k for k in (cfg.get("order_by") or []) if isinstance(k, dict) and k.get("field")]
+    over = " ".join(x for x in (f"PARTITION BY {', '.join(part)}" if part else "", f"ORDER BY {', '.join(k['field'] + ' ' + str(k.get('order', 'asc')).upper() for k in order)}" if order else "") if x)
+    c = Contribution("window", expression=f"{fn}() OVER ({over})", props={"function": fn, "partition_by": part, "order_by": [k["field"] for k in order]})
+    for p in part:
+        c.add(Dep("in", p, "partition"))
+    for k in order:
+        c.add(Dep("in", k["field"], "order"))
+    if not c.deps:
+        c.origin = "generated"
+    return c
+
+
 @analyzer("pivot")
 def pivot_(ix, node, out_port, col):
     cfg = node.get("config") or {}
@@ -734,6 +754,9 @@ def node_props(ix, node):
         p["sort_keys"] = [f"{k.get('field')} {str(k.get('order', 'asc')).upper()} (nulls {k.get('nulls', 'last')})" for k in (cfg.get("keys") or []) if isinstance(k, dict)]
     elif t == "union":
         p["inputs"] = len(ix.links(node["id"], "in"))
+    elif t == "rank":
+        p.update(partition_by=cfg.get("partition_by") or [], order_by=[k.get("field") for k in (cfg.get("order_by") or []) if isinstance(k, dict)],
+                 function=cfg.get("function") or "rank", output=cfg.get("output") or "RANK", selection=cfg.get("selection") or "all")
     elif t == "window":
         p.update(partition_by=cfg.get("partition_by") or [], order_by=[k.get("field") for k in (cfg.get("order_by") or []) if isinstance(k, dict)],
                  functions=[f"{f.get('name')} = {str(f.get('function', '')).upper()}({f.get('field') or ''})" for f in (cfg.get("functions") or []) if isinstance(f, dict)])

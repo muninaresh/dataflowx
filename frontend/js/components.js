@@ -72,6 +72,8 @@ const ICONS = {
   bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
   chevronUp: "M6 15l6-6 6 6",
   shieldCheck: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
+  rank: "M3 21h18M5 21v-7h4v7M10 21V6h4v15M15 21v-10h4v10M12 2.5v.01",   // M32: a podium
+  x: "M6 6l12 12M18 6L6 18",
 };
 
 /** True when `name` is a drawn icon (icon() and iconPath() fall back to a generic glyph for unknown names). */

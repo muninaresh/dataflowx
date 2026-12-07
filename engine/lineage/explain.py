@@ -140,7 +140,7 @@ def _sentence(n, p, value_ups, ctx_ups, label, nodes, ports, tname, is_target, i
         return f"{lab} passes {col} through to group {pr.get('group')}" + (f" (rows where {_q(pr['group_condition'])})" if pr.get("group_condition") else "") + "; the conditions decide routing, not the value."
     if t == "union":
         return f"{lab} combines {col} from {pr.get('inputs') or len(value_ups)} inputs: {src_text}."
-    if t == "window":
+    if t in ("window", "rank"):
         return f"{lab} calculates {_q(expr)} as {col}." if kind == "window" else f"{lab} passes {col} through unchanged."
     if kind in ("direct",) and not expr:
         return f"{lab} passes {col} through unchanged" + (f" ({p['description']})" if p.get("description") and "unchanged" not in p["description"] else "") + "."

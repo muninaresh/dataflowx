@@ -16,7 +16,7 @@ from engine.runner import run_spec
 from tests.sample_files import SAMPLES, SAMPLE_SOURCES, stage_sources
 
 CSV_SAMPLES = ["customer_load", "customer_keys", "customer_validation", "customer_dedup_exists",
-               "orders_report", "orders_pivot", "orders_flatten", "m12_lookup_window_router"]
+               "orders_report", "orders_pivot", "orders_flatten", "m12_lookup_window_router", "m32_rank_transformation_test"]
 DB_SAMPLES = ["mysql_customer_load", "mysql_to_csv", "mysql_data_driven", "pg_customer_load", "pg_data_driven"]
 
 

@@ -6,6 +6,7 @@
 //   Union           the types of the first input
 //   Joiner          left fields keep their type; right fields keep theirs, also when renamed with the prefix or in the chosen output columns
 //   Aggregator      group-by fields keep their type; count is integer; sum, smallest and largest keep the field's type; average is decimal (float for float)
+//   Rank (M32)      every incoming field keeps its type, plus the rank field with the datatype chosen in the node
 //   Remove Null Rows  passes every field through unchanged (on both outputs)
 //   Deduplicate     keeps the types of the fields that leave it (all of them, or output_columns), on both outputs
 //   Row Existence   the primary input's types for the fields that leave it; reference fields never leave
@@ -100,6 +101,10 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       case "data_validation":
         Object.assign(out, up());
         if (validOutputHasColumns(c)) for (const col of validationColumns(c)) out[col.name] = col.type;
+        break;
+      case "rank":                                              // M32: the incoming types, plus the rank column with its chosen datatype
+        Object.assign(out, up());
+        if (c.output) out[c.output] = ["integer", "decimal", "float", "string"].includes(c.type) ? c.type : "integer";
         break;
       case "hash_key": case "surrogate_key":
         Object.assign(out, up());
