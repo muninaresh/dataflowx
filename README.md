@@ -716,3 +716,5 @@ Generated output in `samples/target_files/` is ignored by git.
 Expect PASS lines 1 to 10b and ALL FOUNDATION CHECKS DONE.
 
 M32 Rank transformation: see the "Version M32" section of `NOTES.md`. Sample mapping `samples/m32_rank_transformation_test.json` (also a starter template); tests `tests/test_rank_m32.py`, `tests/ui/m32.test.js`.
+
+M33 Web Service transformation (REST calls inside a mapping): see the "Version M33" section of `NOTES.md` and `docs/WEB_SERVICE_TRANSFORMATION.md`. Sample mapping `samples/m33_webservice_transformation_test.json` (also a starter template; run the local mock with `python3 -m tests.mock_ws_server --port 8089`); tests `tests/test_webservice_m33*.py`, `tests/ui/m33.test.js`, and against a running stack `tests/api_smoke_m33.py` and `tests/browser_m33.py`.

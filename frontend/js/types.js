@@ -106,6 +106,15 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         Object.assign(out, up());
         if (c.output) out[c.output] = ["integer", "decimal", "float", "string"].includes(c.type) ? c.type : "integer";
         break;
+      case "web_service": {                                     // M33: incoming types stay; response columns have the datatype chosen for them ("auto" is not known)
+        const kept = Array.isArray(c.keep_fields) ? c.keep_fields : Object.keys(up());
+        const incoming = up();
+        for (const n of kept) if (incoming[n]) out[n] = incoming[n];
+        for (const col of (c.response && c.response.columns) || []) if (col && col.name && col.include !== false && col.type && col.type !== "auto") out[col.name] = col.type;
+        if (c.status_field) out[c.status_field] = "integer";
+        if (c.error_field) out[c.error_field] = "string";
+        break;
+      }
       case "hash_key": case "surrogate_key":
         Object.assign(out, up());
         if (c.output) out[c.output] = c.type === "string" || c.type === "integer" ? c.type : (node.type === "hash_key" ? "string" : "integer");

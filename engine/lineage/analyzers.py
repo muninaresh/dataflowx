@@ -23,7 +23,7 @@ TYPE_LABELS = {
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "flatten": "Flatten / Explode", "lookup": "Lookup",
-    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation",
+    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
 TARGET_TYPES = ("target", "csv_target", "pg_target", "mysql_target")
@@ -703,6 +703,35 @@ def sql_transform_(ix, node, out_port, col):
 
 
 
+# ----------------------------------------------------------------------------------------------------------- Web Service (M33)
+@analyzer("web_service")
+def web_service_(ix, node, out_port, col):
+    """M33: an incoming field kept by the node passes through. A value read from the service's answer is derived from the request, so it depends
+    on every incoming field (and mapping parameter) that builds the request (address, headers, query, body). Nothing about the service is invented."""
+    from ..ops_webservice import request_inputs
+    cfg = node.get("config") or {}
+    resp = cfg.get("response") if isinstance(cfg.get("response"), dict) else {}
+    names = ix.fields(node["id"], "in")
+    for column in resp.get("columns") or []:
+        if isinstance(column, dict) and column.get("name") == col and column.get("include", True) is not False:
+            fields, params = request_inputs(cfg)
+            c = Contribution("derived", expression=f"{cfg.get('method', 'GET')} service answer → {column.get('path') or '$'}",
+                             props={"method": cfg.get("method", "GET"), "json_path": column.get("path"), "records": resp.get("records") or "", "type": column.get("type", "auto")},
+                             description=f"read from the service's JSON answer at {column.get('path') or '$'}; the request is built from {', '.join(sorted(fields)) or 'constants'}")
+            for f in sorted(fields):
+                hit = _ci_find(names, f) if names is not None else f
+                c.add(Dep("in", hit or f, VALUE))
+            for p in sorted(params):
+                c.add(Dep("$", p, VALUE))
+            if not fields and not params:
+                c.origin = "generated"
+            return c
+    if col in (cfg.get("status_field"), cfg.get("error_field")):
+        return Contribution("derived", expression="HTTP status of the service call" if col == cfg.get("status_field") else "error text of a failed call",
+                            origin="generated", description="reported by the Web Service call")
+    return _passthrough(col, description="passed through unchanged")
+
+
 # ----------------------------------------------------------------------------------------------------------- everything else
 def generic(ix, node, out_port, col):
     """A transformation type this version has no analyzer for (a custom or future one). Nothing is invented: when the column exists on the
@@ -747,6 +776,11 @@ def node_props(ix, node):
     elif t == "sql_transform":
         p.update(execution_mode=cfg.get("execution_mode") or "database", connection=cfg.get("connection"), input_table=cfg.get("input_table") or "INPUT",
                  input_mode=cfg.get("input_mode") or "auto", sql=cfg.get("sql"), parameters=[x.get("name") for x in (cfg.get("parameters") or []) if isinstance(x, dict)])
+    elif t == "web_service":
+        resp = cfg.get("response") if isinstance(cfg.get("response"), dict) else {}
+        auth = cfg.get("auth") if isinstance(cfg.get("auth"), dict) else {}
+        p.update(method=cfg.get("method", "GET"), url=cfg.get("url"), auth=auth.get("type", "none"), records=resp.get("records") or None, on_error=cfg.get("on_error", "reject"),
+                 response_columns=[f"{x.get('name')} ← {x.get('path') or '$'}" for x in (resp.get("columns") or []) if isinstance(x, dict) and x.get("include", True) is not False])
     elif t == "router":
         p.update(mode=cfg.get("mode", "all_matches"), groups=[{"name": g.get("name"), "match": g.get("match", "all"), "conditions": [x.get("expr") for x in (g.get("conditions") or []) if isinstance(x, dict)]}
                                                                for g in (cfg.get("groups") or []) if isinstance(g, dict)])

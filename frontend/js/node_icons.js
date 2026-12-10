@@ -11,7 +11,7 @@ export const NODE_LOOK = {
   aggregator: ["#0EA5E9", "sigma"], data_validation: ["#DC6B19", "shieldCheck"], deduplicate: ["#0D9488", "copy"], expression: ["#F59E0B", "fx"],
   filter: ["#7C3AED", "filter"], flatten: ["#D946EF", "braces"], hash_key: ["#6366F1", "hash"], joiner: ["#16A34A", "join"], lookup: ["#F97316", "book"],
   pivot: ["#A855F7", "pivot"], rank: ["#E11D48", "rank"], remove_null_rows: ["#0D9488", "emptySet"], router: ["#EC4899", "split"], row_existence: ["#0D9488", "searchCheck"],
-  sorter: ["#64748B", "sort"], sql_transform: ["#B45309", "sqlTerminal"], surrogate_key: ["#6366F1", "key"], union: ["#14B8A6", "union"], unpivot: ["#A855F7", "unpivot"], window: ["#8B5CF6", "appWindow"],
+  sorter: ["#64748B", "sort"], sql_transform: ["#B45309", "sqlTerminal"], surrogate_key: ["#6366F1", "key"], union: ["#14B8A6", "union"], unpivot: ["#A855F7", "unpivot"], web_service: ["#0E7490", "webService"], window: ["#8B5CF6", "appWindow"],
   // Older nodes that still open in saved mappings look like the standard Source / Target they convert to.
   csv_source: ["#0891B2", "database"], pg_source: ["#0891B2", "database"], mysql_source: ["#0891B2", "database"],
   csv_target: ["#2563EB", "target"], pg_target: ["#2563EB", "target"], mysql_target: ["#2563EB", "target"],

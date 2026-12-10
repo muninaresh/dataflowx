@@ -36,6 +36,9 @@ services:
       #   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
       # Empty = passwords cannot be stored (password references such as env:DFX_SECRET_NAME still work).
       DATAFLOWX_SECRET_KEY: ${DATAFLOWX_SECRET_KEY:-}
+      # M33 Web Service transformation: which private / local addresses a mapping may call. Empty = none (cloud metadata and link-local addresses are always refused).
+      #   DFX_WS_ALLOWED_HOSTS: comma-separated host names, addresses or networks, e.g. "api.internal.example,10.20.0.0/16";  DFX_WS_ALLOW_PRIVATE=1 allows all private ranges.
+      DFX_WS_ALLOWED_HOSTS: ${DFX_WS_ALLOWED_HOSTS:-}
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
       DFX_SECRET_DEMO_MYSQL: demo_password_mysql            # development only: demo MySQL user's password (secret_ref env:DFX_SECRET_DEMO_MYSQL)
       DFX_SECRET_DEMO_MYSQL_RO: readonly_password_mysql     # development only: read-only demo user, for permission tests

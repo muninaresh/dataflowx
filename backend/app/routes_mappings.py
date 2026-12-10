@@ -25,6 +25,7 @@ from engine.ops import SpecError
 from engine.preview import DEFAULT_ROWS, DEFAULT_SAMPLE_ROWS, MAX_ROWS, MAX_SAMPLE_ROWS, preview_node
 from engine.runner import run_spec
 from engine.spec import build_plan, save_blockers
+from engine.ws_test import run_test as run_web_service_test
 
 from .deps import Ctx, audit, current_ctx, current_session, require, tenant_tx
 from .routes_assets import _project_or_404
@@ -76,6 +77,15 @@ class FlattenInferIn(BaseModel):
 
 
 MAX_SAMPLE_BYTES = 2 * 1024 * 1024
+
+
+class WebServiceTestIn(BaseModel):
+    config: dict                                                # the Web Service node's settings as the designer holds them (unsaved)
+    sample: dict = Field(default_factory=dict)                  # {incoming field: test value}: stands for one incoming row
+    field_types: dict = Field(default_factory=dict)             # {incoming field: datatype}, to type the test values
+    params: dict = Field(default_factory=dict)                  # mapping parameter values
+    declared_params: list[str] = Field(default_factory=list, max_length=200)
+    confirm_unsafe: bool = False                                # must be true to send POST / PUT / PATCH / DELETE
 
 
 class PublishIn(BaseModel):
@@ -317,6 +327,25 @@ def flatten_infer(body: FlattenInferIn, ctx: Ctx = Depends(current_ctx)):
         return designer_view(body.samples, body.root, body.delimiter, body.prefix, body.explode, body.max_depth)
     except JsonPathError as exc:
         raise HTTPException(422, str(exc))
+
+
+@router.post("/transformations/web_service/test")
+def web_service_test(body: WebServiceTestIn, ctx: Ctx = Depends(current_ctx)):
+    """Test API of the Web Service transformation: sends ONE real request built from the unsaved settings and a sample row, and describes the answer
+    (status, preview, the fields found in it). Nothing is saved or changed in the mapping. Needs asset.write, because it makes the server send a request;
+    a request that may change data (anything but GET) is only sent when confirm_unsafe is true. The address policy of a run applies (no metadata
+    services; private addresses only when the administrator allows them). Every test is audited (method and host, never values or credentials)."""
+    require(ctx, "asset.write")
+    if len(json.dumps(body.config, default=str)) > MAX_SAMPLE_BYTES:
+        raise HTTPException(422, "the configuration is too large")
+    result = run_web_service_test(body.config, body.sample, body.params, body.field_types, body.confirm_unsafe, declared_params=body.declared_params)
+    from urllib.parse import urlsplit
+    host = (urlsplit(str((result.get("request") or {}).get("url") or "")).hostname or "")
+    with tenant_tx(ctx) as conn:
+        audit(conn, ctx.org_id, ctx.user_id, "webservice.test", "transformation", None,
+              {"method": body.config.get("method"), "host": host, "ok": bool(result.get("ok")), "status": (result.get("response") or {}).get("status"),
+               "sent": result.get("request") is not None})
+    return result
 
 
 @router.post("/mappings/{mapping_id}/publish", status_code=201)

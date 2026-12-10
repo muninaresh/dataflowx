@@ -1,5 +1,89 @@
 # DataFlowX – implementation notes
 
+## Version M33: Web Service Transformation
+
+A transformation that calls a REST service for every incoming row and adds values from the JSON answer to the row: node type `web_service`, one input port (`in`), one output port (`out`). It is a normal
+streaming node of the existing runner (shape `unary`): palette, canvas, links, save / load, validation, Data Preview, run, rejected rows, `error_policy`, run statistics, lineage and datatype propagation all work
+like for the other transformations; there is no second execution framework. Full description: `docs/WEB_SERVICE_TRANSFORMATION.md`.
+
+### 1–2. What it does (new capabilities)
+- **Request**: address template with `{{ expression }}` placeholders (fields, `$PARAMETERS`, functions; values from fields are percent-encoded; fields are refused in the host part), any number of headers and query parameters (enabled / skip-when-empty), JSON body from a **field-mapping table** (`customer.id ← CUSTOMER_ID`, typed, skip-when-empty, "Map all incoming fields") or a **JSON template** (a bare placeholder keeps its type), form bodies. `Content-Type` / `Accept` are set automatically.
+- **Response**: JSON parsed by the existing `jsonx` framework. JSON-path columns with datatypes, `required` and `default`; a **records path** gives one output row per array element (incoming fields repeated); `$.x` reads from the whole answer; `no_records` (null row / drop / reject); `accept_status` (e.g. 404 as data); conversion errors reject or become NULL; optional HTTP-status and error-text output fields; choice of passed-through incoming fields.
+- **Failure behaviour** `on_error`: `reject` (default), `continue` (row kept, answer fields NULL), `fail` (run stops, targets roll back).
+- **Reliability**: keep-alive connection reuse, per-attempt timeout, response size ceiling (read in pieces, gzip bomb safe), bounded `concurrency` (1–10, output order preserved), `requests_per_second`, optional single-flight reuse of identical GET requests, cleanup of connections and threads however the run ends.
+
+### 3. Supported HTTP methods
+GET, POST, PUT, PATCH, DELETE. A body only for POST / PUT / PATCH (anything else is refused by validation and hidden in the designer).
+
+### 4. Authentication
+None, Basic, Bearer, API key (header or query), **OAuth 2.0 client credentials** (token fetched on demand, cached until shortly before expiry, refreshed once after a 401, same guarded client). Credentials are **only** `env:DFX_SECRET_*` references (the existing secret mechanism). Plain text is refused three times: the designer never copies it into the mapping, validation names the problem, and the **server refuses to save or create** a mapping that contains one (HTTP 422, value never repeated). Credential boxes are masked with a show / hide toggle. Secret values are scrubbed from messages, rejects, statistics, previews and Test API output; URLs are shown without credentials. The Authorization row is shown as "Runtime-managed" in the headers table.
+
+### 5. Request configuration – see 1–2. Parameterised endpoint: the sample uses `{{$WS_BASE_URL}}/verify`.
+
+### 6. Response parsing and schema discovery
+**Test API** (button in the panel, `POST /api/v1/transformations/web_service/test`, permission `asset.write`, audited as `webservice.test` with method and host only) sends ONE real request built from the *unsaved* settings and typed test values for the incoming fields. It shows the status badge with an explanation, timing and size, the response (laid out for reading), the request exactly as sent (credentials hidden) and **discovered fields** (path, type, nullable, example, with the repeating group suggested as "Records"). Fields are ticked and added with **"Add selected fields to Response"**; nothing in the mapping changes before that button, names are made unique against the incoming fields, and changing an existing Records path asks first. Anything but GET needs a confirmation (the browser asks; the API needs `confirm_unsafe`).
+
+### 7. Error and retry handling
+Every status is a reject with a stable code and category (`WS_HTTP_<status>`, `WS_AUTH` for 401 / 403, `WS_TIMEOUT`, `WS_CONNECTION`, `WS_TOO_LARGE`, `WS_BAD_RESPONSE`, `WS_MISSING_FIELD`, `WS_CONVERSION`, `WS_NO_RECORDS`, `WS_BLOCKED`, `WS_REDIRECT`, `WS_REQUEST`). Retries 0–10, fixed or exponential delay capped by `max_delay_seconds`, configurable status list, `Retry-After` (seconds or date) honoured, network retries switchable. **Retry safety**: GET / PUT / DELETE are repeated; **POST / PATCH are not**, unless "Retry non-idempotent requests" is ticked or an idempotency-key header is configured (one key per row, same on every attempt); a request that never left the server is always safe to repeat. A secret that is not set stops the run instead of rejecting every row. Statistics count every attempt.
+
+### 8. UI changes
+New `frontend/js/ws_ui.js` + `ws_logic.js`; cards in the order of the brief: General, Service configuration, Authentication, Headers, Query parameters, Request body, Test API and response discovery, Response, Error handling, Advanced, then the list of problems and last-run statistics. Same card / table / field classes as the Lookup, SQL and Rank panels; all new CSS classes start with `ws-` (appended to `theme.css`). Typing never rebuilds the field you are typing in. Globe icon, palette entry A–Z between Unpivot and Window. **Palette entries can now also be dragged onto the canvas** (the node lands where it is dropped); click-to-add is unchanged. Unsaved changes use the designer's existing guard (status line, leave-page confirmation).
+
+### 9. Execution engine integration
+`engine/ops_webservice.py` (operator, registered in `spec.py`), `ws_http.py`, `ws_template.py`, `ws_test.py`; `types.py` (datatype propagation), `lineage/analyzers.py` (answer columns are *derived* from the incoming fields / parameters that build the request; passthrough fields stay direct), `backend/app/util.py` (credential check on every save). Stdlib only. **Safety built in**: address policy against server-side request forgery (link-local / cloud-metadata addresses always refused; loopback and private ranges refused unless the administrator sets `DFX_WS_ALLOWED_HOSTS` or `DFX_WS_ALLOW_PRIVATE=1`; the name is resolved once, all answers checked, the connection goes to the checked address; redirects off by default and re-checked per hop), TLS always verified with no switch to disable it, **Data Preview** sends at most 25 GET requests and never POST / PUT / PATCH / DELETE unless ticked, validation never sends a request. `docker-compose.yml` passes `DFX_WS_ALLOWED_HOSTS` through (empty by default).
+
+### 10. Test mapping
+`M33_WebService_Transformation_Test` – `samples/m33_webservice_transformation_test.json` (also *Create mapping → Sample* in the app), source `samples/source_files/m33_customers.csv` (C1001 John India, C1002 David USA, C1003 Smith UK). Three branches: **(1)** Source → Web Service (POST `/verify`, JSON payload mapped from the three fields, `X-API-Version` header, 2 retries with an idempotency key) → Expression (`CUSTOMER_DISPLAY_NAME = CUSTOMER_NAME || ' (' || VERIFICATION_STATUS || ')'`) → Target with exactly `CUSTOMER_ID, CUSTOMER_NAME, COUNTRY, VERIFICATION_STATUS, CUSTOMER_DISPLAY_NAME`; **(2)** GET `/customers/{{CUSTOMER_ID}}` with a nested answer, 404 treated as data with a default; **(3)** GET `/customers?country=…` with an array answer (several output rows per input row). It was **saved through the real persistence API into PostgreSQL**, read back identical, validated, analysed, previewed, opened in the designer and run (from the API and from the Run button). Service: the deterministic local mock `tests/mock_ws_server.py` (`python3 -m tests.mock_ws_server --port 8089`): success, errors 400 / 401 / 404 / 429 / 500 etc., timeouts, flaky-then-OK, nulls, sparse, 204, HTML, malformed JSON, gzip, large, unicode, redirects, Basic / Bearer / API-key / OAuth2 endpoints, request log.
+
+### 11. Automated tests added
+- `tests/test_webservice_m33.py` (52) – request construction, templates, headers / query substitution, dynamic payloads, authentication and secret handling, response processing, nested extraction, datatypes.
+- `tests/test_webservice_m33_more.py` (55) – every HTTP status, timeouts, retries and retry safety, address policy and DNS pinning, **real HTTPS with a throw-away certificate**, concurrency / ordering / rate limit / reuse, Data Preview safety.
+- `tests/test_webservice_m33_e2e.py` (35) – ports and propagation, lineage, serialization, the shipped mapping end to end (engine and CLI), Test API engine, backend route (FastAPI test client).
+- `tests/ui/m33.test.js` (65) – pure rules, model / palette / save-reopen, the whole panel with a fake Test API (loading, success, every error, confirmation, discovery apply).
+- `tests/api_smoke_m33.py` (33 checks) and `tests/browser_m33.py` (83 checks, real Chromium via Playwright) – both against the running stack; see "How to run".
+- Existing tests changed because the palette gained one entry: `tests/ui/m27.test.js` (explicit A–Z list), `tests/ui/render.test.js` (22 → 23 entries), `tests/test_sample_paths.py` (allowed sample name).
+
+### 12. Test execution results (all executed in this session)
+| Suite | Result |
+|---|---|
+| `python3 -m unittest discover -s tests -t .` | **1499 run, 1 failure, 4 skipped.** Baseline M32 was 1357 / 1 / 4; +142 M33 tests all pass. The one failure is the known `test_sample_paths…test_no_sample_file_is_left_outside_the_two_folders` (`samples/orders_json.csv`), identical to M32. |
+| `node --test tests/ui/*.test.js` | **552 pass, 0 fail** (M32: 487; +65). |
+| `tests/api_smoke_m33.py` against the live stack | **33 / 33** (save + read back, validate, analyse, Test API incl. refusals, preview, run, target files, failure runs). |
+| `tests/browser_m33.py` (headless Chromium, live stack, mock service) | **83 / 83**: palette, drag and drop, click-add, mouse-drawn connections, all ten panel sections, every dropdown / table / editor, plaintext-credential refusal, real Test API incl. loading state and 400 / 401 / 404 / 429 / 500 / timeout / blocked / unreachable, discovery → Response → downstream Expression ports, save, **reload persistence**, unsaved-changes guard, opening and running the sample mapping, Data Preview, Results tab, and a **regression pass over all 23 palette entries**. No console errors except the pre-existing CSP ones below; no 5xx. |
+| Earlier milestones' live smoke scripts (`api_smoke_*`) | dedup_exists, delete, designer, explore, flatten, mappings, preview, sessions, transforms, validation: all pass. `m12` (3 checks), `reshape` (1), `pg` and `mysql` fail the **same way on the untouched M32 code** in this sandbox (no demo PostgreSQL host / MySQL server; m12 / reshape fail on the baseline too), so they are not regressions. |
+Bugs the live and browser tests found in M33's own code (all fixed, each now has a regression test): a typed credential was lost after switching the authentication type; the Authorization "Runtime-managed" row did not appear until a redraw; Test API sent only the typed test values (blank fields were "unknown"); statistics counted only the final attempt; a variable-shadowing slip that disabled the GET reuse cache; an OAuth deadlock; a plain-text credential could be saved through the API.
+
+### 13. Dependencies introduced
+**None** (Python standard library only: `http.client`, `ssl`, `socket`, `zlib`, `concurrent.futures`). Tests use `cryptography` (already a backend dependency) for the throw-away TLS certificate, `fastapi`'s test client for the route tests (skipped when not installed) and Playwright for `browser_m33.py` (a developer tool, not in `requirements.txt`).
+
+### 14. Known limitations
+- **No reusable authentication profile / connection type.** Reuse = the same `env:DFX_SECRET_*` reference in several nodes. A "REST connection" type needs a DB migration and backend / Connections UI work that could not be verified here.
+- JSON only (no XML / SOAP, no multipart or file upload); one records array per node (nested arrays stay as JSON text, use Flatten / Explode downstream); no pagination, no per-request response caching beyond identical GETs.
+- OAuth 2.0: client-credentials only (no authorization code, refresh-token, JWT-bearer or mTLS); no proxy support; custom CAs only through `SSL_CERT_FILE` / the system store.
+- Retry delays have no jitter; concurrency and rate limit are per node, not global.
+- Data Preview truncates to 25 rows for web service nodes and does not send non-GET requests by default (by design; a run is unaffected).
+- Docker: the mock service is not on the backend container's loopback (see the doc for `host.docker.internal`). The Docker image build itself was not run here; the stack was run as PostgreSQL 16 + uvicorn.
+- **Pre-existing, not caused by M33:** the page's CSP (`style-src 'self'`) blocks the inline `--nc` colour style set by the shared `nodeIcon()` helper: one console error per palette entry / node icon (22 on opening a mapping in M32, 23 now because the palette has one more entry). Left untouched because changing the shared helper would change how every existing icon looks. `samples/orders_json.csv` still trips the sample-path test.
+- Not tested: a very large (hundreds of MB) answer end to end, long-running soak tests, behaviour behind a real corporate proxy, real third-party APIs (the suite deliberately never touches the internet).
+
+### 15. Future enhancement opportunities
+REST connection type (saved URL + auth, reusable and permission-controlled); pagination (offset / cursor / link header) and "loop until"; OAuth authorization-code / JWT; XML / SOAP; response caching with TTL and a persistent cache like the Lookup's; jitter and a circuit breaker; a global concurrency budget per run; request / response sample capture in run history for support; OpenAPI import to fill the address, parameters and response schema.
+
+### How to run
+```
+docker compose up -d --build                       # or: PostgreSQL + `uvicorn backend.app.main:app`
+python3 -m tests.mock_ws_server --port 8089        # the deterministic service
+# backend started with:  DFX_WS_ALLOWED_HOSTS=127.0.0.1  DFX_SECRET_WS_TOKEN=mock-token-123   (DATAFLOWX_DATA_ROOT must hold the samples)
+DATA_ROOT=samples python3 tests/api_smoke_m33.py
+DATA_ROOT=samples python3 tests/browser_m33.py     # needs: pip install playwright + a Chromium
+python3 -m unittest tests.test_webservice_m33 tests.test_webservice_m33_more tests.test_webservice_m33_e2e
+node --test tests/ui/m33.test.js
+```
+
+### Files
+**New** – `engine/`: `ops_webservice.py`, `ws_http.py`, `ws_template.py`, `ws_test.py`. `frontend/js/`: `ws_ui.js`, `ws_logic.js`. `samples/`: `m33_webservice_transformation_test.json`, `source_files/m33_customers.csv`. `docs/WEB_SERVICE_TRANSFORMATION.md`. `tests/`: `mock_ws_server.py`, `test_webservice_m33.py`, `test_webservice_m33_more.py`, `test_webservice_m33_e2e.py`, `api_smoke_m33.py`, `browser_m33.py`, `ui/m33.test.js`.
+**Modified** – `engine/`: `spec.py` (registration), `types.py`, `lineage/analyzers.py`. `backend/app/`: `routes_mappings.py` (Test API route), `util.py` (credential check on save). `frontend/js/`: `model.js`, `forms.js`, `designer.js` (context hook, id field, palette drag and drop), `types.js`, `components.js` (icon), `node_icons.js`, `templates.js` (sample). `frontend/css/theme.css` (`ws-` rules appended). `docker-compose.yml` (one env pass-through). Tests: `test_sample_paths.py`, `ui/m27.test.js`, `ui/render.test.js` (see 11).
+
 ## Version M32: Rank Transformation
 
 New transformation `rank` ("Rank"): ranks the rows of each partition and can keep only the Top N or Bottom N of them. Blocking operator, like the Sorter and the Window.

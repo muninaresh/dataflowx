@@ -8,6 +8,7 @@ from the map and is never reported as a mismatch.
   PostgreSQL table  the column types reported by the database
   Filter, Sorter, Remove Null Rows, Deduplicate, Data Validation, Row Existence (primary input)   unchanged; Union: the first input
   Hash Key, Surrogate Key                   unchanged, plus the new field
+  Web Service (M33)                         incoming fields keep their type; response columns have their chosen type
   Rank (M32)                                unchanged, plus the rank field with its chosen datatype
   Joiner            as chosen in its output columns
   Aggregator        group-by keeps its type; count is integer; average is decimal (float for float); sum / min / max keep the field's type
@@ -52,6 +53,16 @@ def out_types(op, names, up):
         return _kept(names, out)
     if kind == "sql_transform":                       # M31: only what the database / the saved output columns say; never guessed
         return _kept(names, getattr(op, "types", {}) or {})
+    if kind == "web_service":                         # M33: kept incoming fields keep their type; answer columns have the type chosen for them ("auto" is not known)
+        out = _kept([n for n in names if n in first], first)
+        for col in c.get("response", {}).get("columns") or []:
+            if isinstance(col, dict) and col.get("name") and col.get("include", True) is not False and col.get("type") in ("string", "integer", "decimal", "float", "boolean", "date", "timestamp"):
+                out[col["name"]] = col["type"]
+        if c.get("status_field"):
+            out[c["status_field"]] = "integer"
+        if c.get("error_field"):
+            out[c["error_field"]] = "string"
+        return _kept(names, out)
     if kind == "union":
         lists = (up or {}).get("in") or [{}]
         return _kept(names, lists[0])
