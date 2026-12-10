@@ -1,0 +1,291 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m33_webservice_transformation_test",
+  "parameters": [
+    {
+      "name": "WS_BASE_URL",
+      "type": "string",
+      "default": "http://127.0.0.1:8089"
+    }
+  ],
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m33_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m33_customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "string",
+          "CUSTOMER_NAME": "string",
+          "COUNTRY": "string"
+        }
+      }
+    },
+    {
+      "id": "ws_verify_post",
+      "type": "web_service",
+      "config": {
+        "config_version": 1,
+        "description": "POST each customer to the verification service; the answer's nested customer object is read with JSON paths.",
+        "method": "POST",
+        "url": "{{$WS_BASE_URL}}/verify",
+        "timeout_seconds": 10,
+        "headers": [
+          {
+            "name": "X-API-Version",
+            "value": "v1"
+          }
+        ],
+        "body": {
+          "format": "json",
+          "mode": "mapping",
+          "fields": [
+            {
+              "path": "customer_id",
+              "kind": "field",
+              "field": "CUSTOMER_ID"
+            },
+            {
+              "path": "customer_name",
+              "kind": "field",
+              "field": "CUSTOMER_NAME"
+            },
+            {
+              "path": "country",
+              "kind": "field",
+              "field": "COUNTRY"
+            }
+          ]
+        },
+        "response": {
+          "columns": [
+            {
+              "name": "WS_RESPONSE_STATUS",
+              "path": "status",
+              "type": "string"
+            },
+            {
+              "name": "VERIFICATION_STATUS",
+              "path": "customer.verification_status",
+              "type": "string",
+              "required": true
+            }
+          ]
+        },
+        "retry": {
+          "max_retries": 2,
+          "delay_seconds": 0.2,
+          "backoff": "exponential",
+          "idempotency_key": "Idempotency-Key"
+        },
+        "status_field": "WS_HTTP_STATUS"
+      }
+    },
+    {
+      "id": "expr_display_name",
+      "type": "expression",
+      "config": {
+        "ports": [
+          {
+            "name": "CUSTOMER_ID",
+            "input": true,
+            "output": true
+          },
+          {
+            "name": "CUSTOMER_NAME",
+            "input": true,
+            "output": true
+          },
+          {
+            "name": "COUNTRY",
+            "input": true,
+            "output": true
+          },
+          {
+            "name": "VERIFICATION_STATUS",
+            "input": true,
+            "output": true
+          },
+          {
+            "name": "CUSTOMER_DISPLAY_NAME",
+            "output": true,
+            "type": "string",
+            "expr": "CUSTOMER_NAME || ' (' || VERIFICATION_STATUS || ')'"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_t1_verified",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m33_t1_customers_verified.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "ws_lookup_get",
+      "type": "web_service",
+      "config": {
+        "config_version": 1,
+        "description": "GET one customer by id; a customer the service does not know (404) is data, not an error.",
+        "method": "GET",
+        "url": "{{$WS_BASE_URL}}/customers/{{CUSTOMER_ID}}",
+        "timeout_seconds": 10,
+        "response": {
+          "columns": [
+            {
+              "name": "SVC_NAME",
+              "path": "customer.customer_name",
+              "type": "string"
+            },
+            {
+              "name": "SVC_VERIFICATION",
+              "path": "customer.verification_status",
+              "type": "string",
+              "default": "UNKNOWN"
+            }
+          ],
+          "accept_status": [
+            404
+          ]
+        },
+        "retry": {
+          "max_retries": 2,
+          "delay_seconds": 0.2,
+          "backoff": "exponential"
+        },
+        "cache_identical_requests": true
+      }
+    },
+    {
+      "id": "tgt_t2_lookup",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m33_t2_customer_lookup.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "ws_list_get",
+      "type": "web_service",
+      "config": {
+        "config_version": 1,
+        "description": "GET the customers of a country: the answer holds an array, so one input row can give several output rows.",
+        "method": "GET",
+        "url": "{{$WS_BASE_URL}}/customers",
+        "query": [
+          {
+            "name": "country",
+            "value": "{{COUNTRY}}"
+          }
+        ],
+        "timeout_seconds": 10,
+        "response": {
+          "records": "data.items",
+          "columns": [
+            {
+              "name": "LISTED_ID",
+              "path": "customer_id",
+              "type": "string"
+            },
+            {
+              "name": "LISTED_NAME",
+              "path": "customer_name",
+              "type": "string"
+            },
+            {
+              "name": "LISTED_TOTAL",
+              "path": "$.total",
+              "type": "integer"
+            }
+          ]
+        },
+        "retry": {
+          "max_retries": 1,
+          "delay_seconds": 0.2,
+          "backoff": "exponential"
+        }
+      }
+    },
+    {
+      "id": "tgt_t3_listed",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m33_t3_customers_by_country.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_customers.out",
+      "to": "ws_verify_post.in"
+    },
+    {
+      "from": "ws_verify_post.out",
+      "to": "expr_display_name.in"
+    },
+    {
+      "from": "expr_display_name.out",
+      "to": "tgt_t1_verified.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "ws_lookup_get.in"
+    },
+    {
+      "from": "ws_lookup_get.out",
+      "to": "tgt_t2_lookup.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "ws_list_get.in"
+    },
+    {
+      "from": "ws_list_get.out",
+      "to": "tgt_t3_listed.in"
+    }
+  ],
+  "layout": {
+    "src_customers": {
+      "x": 60,
+      "y": 200
+    },
+    "ws_verify_post": {
+      "x": 330,
+      "y": 20
+    },
+    "expr_display_name": {
+      "x": 620,
+      "y": 20
+    },
+    "tgt_t1_verified": {
+      "x": 910,
+      "y": 20
+    },
+    "ws_lookup_get": {
+      "x": 330,
+      "y": 200
+    },
+    "tgt_t2_lookup": {
+      "x": 620,
+      "y": 200
+    },
+    "ws_list_get": {
+      "x": 330,
+      "y": 380
+    },
+    "tgt_t3_listed": {
+      "x": 620,
+      "y": 380
+    }
+  }
+}

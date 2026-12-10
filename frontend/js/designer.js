@@ -13,6 +13,7 @@ import { icon, iconPath, statusBadge, breadcrumbs } from "./components.js";
 import { lookOf, nodeIcon } from "./node_icons.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 import { dataPreviewTab, noNodeSelected, DEFAULT_SAMPLE, SHOWN_ROWS } from "./preview.js";
+const DRAG_TYPE = "application/x-dataflowx-node";   // M33: what a dragged palette entry carries
 
 const W = 190, H = 62;
 
@@ -371,7 +372,8 @@ export async function designerPage(root, routeParams) {
   for (const group of ["Sources", "Transformations", "Targets"]) {
     const box = h("div", { class: "palgroup" }, h("h4", {}, group));
     for (const [type, info] of M.paletteTypes(group)) {                      // A-Z by name; computed, so new transformations sort themselves
-      box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, on: { click: () => addFromPalette(type) } },
+      box.appendChild(h("button", { class: "pal", type: "button", "data-add": type, draggable: "true", on: { click: () => addFromPalette(type),
+        dragstart: (ev) => { if (ev.dataTransfer) { ev.dataTransfer.setData(DRAG_TYPE, type); ev.dataTransfer.setData("text/plain", type); ev.dataTransfer.effectAllowed = "copy"; } } } },
         nodeIcon(type, { info, size: 16 }), h("span", { class: "pal-label" }, info.label)));
     }
     palette.appendChild(box);
@@ -383,6 +385,18 @@ export async function designerPage(root, routeParams) {
     const n = M.addNode(st.model, type, Math.round(c.x - W / 2 + jitter), Math.round(c.y - H / 2 + jitter));
     st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
   }
+  // M33: a palette entry can also be dragged onto the canvas; the node lands where it is dropped (clicking an entry still adds it in the middle).
+  const dragType = (ev) => { const dt = ev.dataTransfer; if (!dt) return null; const v = dt.getData ? dt.getData(DRAG_TYPE) : ""; return v && M.NODE_TYPES[v] ? v : null; };
+  const hasPaletteDrag = (ev) => !!(ev.dataTransfer && ev.dataTransfer.types && Array.from(ev.dataTransfer.types).includes(DRAG_TYPE));
+  svg.addEventListener("dragover", (ev) => { if (hasPaletteDrag(ev)) { ev.preventDefault(); if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy"; } });
+  svg.addEventListener("drop", (ev) => {
+    const type = dragType(ev);
+    if (!type) return;
+    ev.preventDefault();
+    const p = toCanvas(ev.clientX, ev.clientY);
+    const n = M.addNode(st.model, type, Math.round(p.x - W / 2), Math.round(p.y - H / 2));
+    st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
+  });
 
   // ---------- properties panel (below the canvas) ----------
   function renderPanel() {
@@ -476,7 +490,7 @@ export async function designerPage(root, routeParams) {
       lookupMeta: () => (st.live.meta || {})[node.id] || null,
       lookupColumns: () => st.lkpCols[lookupKey(node)] || null,
       refreshLookupSchema: async () => { await loadLookupColumns(node, true); await runAnalyze(); },
-      idInput: node.type === "lookup" || node.type === "sql_transform" || node.type === "rank" ? idInput : null,
+      idInput: node.type === "lookup" || node.type === "sql_transform" || node.type === "rank" || node.type === "web_service" ? idInput : null,
       model: st.model, checkNode, lookupFields: () => ((st.live.meta || {})[node.id] || {}).lookup_fields || null,
       analyzeNow: runAnalyze, editorState, checkExpression, incomingTypes: (n, port = "in") => incomingTypes(st.model, n.id, st.live.fields, st.srcCols, port), checkJoinCondition, ensurePanelShare: (r) => { if (st.ratio < r) setRatio(r); },   // not saved: your own divider position is kept for next time
       portTypes: (port) => portTypes(st.model, node.id, port, st.live.fields, st.srcCols),                  // datatypes arriving at one named input
@@ -485,6 +499,7 @@ export async function designerPage(root, routeParams) {
       parameters: () => (Array.isArray(st.model.base.parameters) ? st.model.base.parameters.filter((p) => p && p.name) : []),
       outLinks: (port) => st.model.edges.filter((e) => e.from === node.id && M.fromPortOf(e) === port).length,   // links leaving this node's output port
       lastStats: (n) => (st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[n.id]) || null,   // what the last run reported for this node
+      webServiceTest: (body) => post("/transformations/web_service/test", body),   // M33: Test API (one real request; nothing is saved)
       testSql: (n) => post(`/mappings/${mappingId}/preview`, { spec: M.toSpec(st.model), node_id: n.id, rows: SHOWN_ROWS, sample_rows: pv.sample }),   // M31: Test SQL = the Data Preview of this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
     };
@@ -498,7 +513,7 @@ export async function designerPage(root, routeParams) {
     return h("div", { class: `pnode${editing ? " editing" : ""}` },
       h("div", { class: "phead" },
         h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
-        node.type === "lookup" || node.type === "sql_transform" || node.type === "rank" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
+        node.type === "lookup" || node.type === "sql_transform" || node.type === "rank" || node.type === "web_service" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
         h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,

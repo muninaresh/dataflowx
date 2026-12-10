@@ -825,7 +825,7 @@ test("M9 layout: explorer on the left, canvas on top, divider, properties panel 
   assert.ok(!inside(palette, workspace), "nothing to add is on top of the canvas");
   const groups = allByClass(palette, "palgroup").map((g) => text(find(g, (e) => e.tagName === "h4")));
   assert.deepEqual(groups, ["Sources", "Transformations", "Targets"]);
-  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 22, "the standard Source, every transformation and the standard Target are in the left pane (the legacy CSV / PostgreSQL / MySQL nodes are not offered)");
+  assert.equal(findAll(palette, (e) => e.attrs["data-add"]).length, 23, "the standard Source, every transformation and the standard Target are in the left pane (the legacy CSV / PostgreSQL / MySQL nodes are not offered)");
   assert.ok(!inside(explorer, workspace) && !inside(panel, sidebar), "no properties panel on the right or in the sidebar");
   assert.equal(splitter.attrs.role, "separator"); assert.equal(splitter.attrs["aria-orientation"], "horizontal");
   assert.equal(allByClass(root(), "panel").length, 1);

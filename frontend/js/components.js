@@ -74,6 +74,7 @@ const ICONS = {
   shieldCheck: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
   rank: "M3 21h18M5 21v-7h4v7M10 21V6h4v15M15 21v-10h4v10M12 2.5v.01",   // M32: a podium
   x: "M6 6l12 12M18 6L6 18",
+  webService: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z",   // M33: a globe
 };
 
 /** True when `name` is a drawn icon (icon() and iconPath() fall back to a generic glyph for unknown names). */

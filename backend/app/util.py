@@ -34,4 +34,5 @@ def check_spec_structure(spec) -> str | None:
         return "spec needs 'nodes' and 'edges' lists"
     if len(json.dumps(spec, default=str)) > MAX_SPEC_BYTES:
         return f"spec is larger than {MAX_SPEC_BYTES // 1024} KB"
-    return None
+    from engine.ops_webservice import credential_problems       # M33: a credential in plain text is never stored, not even in a draft
+    return credential_problems(spec)

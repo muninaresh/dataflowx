@@ -13,6 +13,7 @@ import { sourceProperties } from "./source_ui.js";
 import { lookupProperties } from "./lookup_ui.js";
 import { sqlProperties } from "./sql_ui.js";
 import { rankProperties } from "./rank_ui.js";
+import { webServiceProperties } from "./ws_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
 import { operationSection, isActive as operationActive, modeOf } from "./target_ops_ui.js";
@@ -589,6 +590,14 @@ const STAT_LABELS = {
 /** Statistics whose key means something else for one node type (Row Existence and Lookup both report "matched"). */
 const STAT_LABELS_BY_TYPE = {
   lookup: { matched: "Rows matched", unmatched: "Rows not matched" },
+  web_service: {   // M33: what the Web Service reports about a run
+    rows_ok: "Input rows answered", requests_sent: "HTTP requests sent", retries: "Retries", cache_hits: "Answers reused (identical GET)", rows_called: "Rows that called the service",
+    http_2xx: "Answers 2xx (success)", http_3xx: "Answers 3xx (redirect)", http_4xx: "Answers 4xx (client error)", http_5xx: "Answers 5xx (server error)",
+    network_errors: "Connection failures and timeouts", rows_without_records: "Answers without a record", missing_values: "Values missing in answers", values_set_to_null: "Values set to NULL (could not convert)",
+    bytes_received: "Bytes received", total_ms: "Time spent waiting (ms)", slowest_ms: "Slowest request (ms)", avg_ms: "Average request (ms)", rows_continued: "Failed rows kept (on error: continue)",
+    not_called_in_preview: "Rows not sent in Data Preview", connections_opened: "Connections opened", connections_reused: "Connections reused", token_requests: "OAuth token requests",
+    retry_waited_s: "Time waited between retries (s)", status_codes: "HTTP status codes",
+  },
   sql_transform: {   // M31: what the SQL Transformation reports about a run
     execution_mode: "SQL execution mode", dialect: "SQL dialect", connection: "SQL connection", statement: "SQL statement", input_handling: "Incoming rows",
     input_table: "Input table name", input_rows: "Incoming rows read", rows_returned: "Rows returned by the SQL", duration_ms: "SQL run time (ms)",
@@ -1335,6 +1344,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "lookup": body = lookupForm(ctx, node); break;
     case "sql_transform": body = [sqlProperties(node, ctx)]; break;      // M31
     case "rank": body = [rankProperties(node, ctx)]; break;              // M32
+    case "web_service": body = [webServiceProperties(node, ctx)]; break; // M33
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
       break;
