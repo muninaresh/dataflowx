@@ -136,6 +136,8 @@ def _sentence(n, p, value_ups, ctx_ups, label, nodes, ports, tname, is_target, i
         return f"{lab} passes {col} through unchanged."
     if t == "filter":
         return f"{lab} passes {col} through unchanged; only rows where {_q(pr.get('condition'))} is true continue (this affects which rows arrive, not the value)."
+    if t == "transaction_control":
+        return f"{lab} passes {col} through unchanged; {_q(pr.get('expression'))} only decides where the target commits or rolls back its transaction."
     if t == "router":
         return f"{lab} passes {col} through to group {pr.get('group')}" + (f" (rows where {_q(pr['group_condition'])})" if pr.get("group_condition") else "") + "; the conditions decide routing, not the value."
     if t == "union":

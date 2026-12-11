@@ -513,6 +513,23 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .rk-semantics { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12.5px; line-height: 18px; }
 .rk-stats:empty { display: none; }
 
+/* ---- M34: Transaction Control panel (classes start with tc-; same card look as the Rank / Lookup panels) ---- */
+.tc { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tc-expression { width: 100%; box-sizing: border-box; min-height: 84px; resize: vertical; overflow-wrap: anywhere; font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace); }
+.tc-statusline { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.tc-status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); }
+.tc-status.ok { color: #166534; background: #dcfce7; border-color: #86efac; }
+.tc-status.bad { color: #991b1b; background: #fee2e2; border-color: #fca5a5; }
+.tc-messages { margin: 0; }
+.tc-tr { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(0, 2fr) 76px; gap: 8px; align-items: center; }
+.tc-ftr { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 76px; gap: 8px; align-items: center; }
+.tc-desc { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+.tc-constants .lkp-td, .tc-fields .lkp-td { min-width: 0; overflow-wrap: anywhere; }
+.tc-fieldlist { max-height: 220px; overflow-y: auto; }
+.tc-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.tc-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted, inherit); }
+.tc-functions { margin-top: 4px; }
+
 /* ---------- M33: Web Service transformation panel (ws_ui.js). All classes start with ws- (the cards reuse lkp-*) ---------- */
 .ws { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ws input[type=text], .ws input[type=password], .ws select { height: 34px; padding: 0 10px; width: 100%; min-width: 0; font-size: 13px; }
@@ -554,3 +571,4 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .ws-keepitem input { width: 15px !important; height: 15px !important; }
 .ws-tr input[type=checkbox] { width: 16px; height: 16px; }
 .ws-table-wrap, .ws-map-wrap, .ws-disc-wrap, .ws-body, .ws-resp, .ws-err, .ws-adv, .ws-test { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+

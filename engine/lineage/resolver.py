@@ -180,7 +180,7 @@ class Index:
             return base + meta if port == "invalid" or c.get("invalid_rows") == "flag" or c.get("valid_metadata") else base
         if t == "row_existence":
             return self.fields(nid, "primary") if not c.get("output_columns") else list(c["output_columns"])
-        if t in ("filter", "sorter", "router", "remove_null_rows", "deduplicate"):
+        if t in ("filter", "sorter", "router", "remove_null_rows", "deduplicate", "transaction_control"):
             return self.fields(nid)
         return None
 

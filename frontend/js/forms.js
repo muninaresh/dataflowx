@@ -13,6 +13,7 @@ import { sourceProperties } from "./source_ui.js";
 import { lookupProperties } from "./lookup_ui.js";
 import { sqlProperties } from "./sql_ui.js";
 import { rankProperties } from "./rank_ui.js";
+import { transactionControlProperties } from "./txn_ui.js";
 import { webServiceProperties } from "./ws_ui.js";
 import { delimiterInput } from "./delimiters.js";
 import { convertLegacy, convertLookupSource } from "./endpoint.js";
@@ -1344,6 +1345,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "lookup": body = lookupForm(ctx, node); break;
     case "sql_transform": body = [sqlProperties(node, ctx)]; break;      // M31
     case "rank": body = [rankProperties(node, ctx)]; break;              // M32
+    case "transaction_control": body = [transactionControlProperties(node, ctx)]; break;   // M34
     case "web_service": body = [webServiceProperties(node, ctx)]; break; // M33
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];
