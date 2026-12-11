@@ -102,6 +102,9 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         Object.assign(out, up());
         if (validOutputHasColumns(c)) for (const col of validationColumns(c)) out[col.name] = col.type;
         break;
+      case "transaction_control":                               // M34: nothing is added, nothing is removed
+        Object.assign(out, up());
+        break;
       case "rank":                                              // M32: the incoming types, plus the rank column with its chosen datatype
         Object.assign(out, up());
         if (c.output) out[c.output] = ["integer", "decimal", "float", "string"].includes(c.type) ? c.type : "integer";

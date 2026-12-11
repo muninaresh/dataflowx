@@ -5,11 +5,12 @@ error classification; everything else (statement building, savepoints, per-row U
 on top of the connector-independent semantics of target_ops.OperationRuntime.
 """
 from .target_ops import OperationRuntime, key_advice
+from .txn import TxnTargetMixin
 
 UNIT = "dfx_unit"
 
 
-class SqlOperations(OperationRuntime):
+class SqlOperations(TxnTargetMixin, OperationRuntime):   # M34: TxnTargetMixin adds process_tc() (Transaction Control)
     # ---- dialect hooks
     def q(self, name):
         raise NotImplementedError

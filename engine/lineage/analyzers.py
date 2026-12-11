@@ -23,7 +23,7 @@ TYPE_LABELS = {
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "flatten": "Flatten / Explode", "lookup": "Lookup",
-    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service",
+    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
 TARGET_TYPES = ("target", "csv_target", "pg_target", "mysql_target")
@@ -228,6 +228,14 @@ def filter_(ix, node, out_port, col):
     c = _passthrough(col, description="passed through unchanged; the filter only decides which rows continue")
     c.props.update(condition=cond, effect="row eligibility")
     _cond_deps(c, cond, "in", "condition")
+    return c
+
+
+@analyzer("transaction_control")
+def transaction_control_(ix, node, out_port, col):
+    """M34: every field passes through unchanged; the expression only decides where transactions are committed or rolled back."""
+    c = _passthrough(col, description="passed through unchanged; Transaction Control only decides when the target commits or rolls back")
+    c.props.update(expression=(node.get("config") or {}).get("expression"), effect="transaction boundaries")
     return c
 
 
@@ -756,6 +764,8 @@ def node_props(ix, node):
     p = {}
     if t == "filter":
         p.update(condition=cfg.get("condition"), effect="Keeps only the rows for which the condition is true; it does not change any column's value")
+    elif t == "transaction_control":
+        p.update(expression=cfg.get("expression"), effect="Decides when the target database transaction is committed or rolled back; it does not change any column's value or any row")
     elif t == "expression":
         plist = cfg.get("ports") if isinstance(cfg.get("ports"), list) else None
         if plist is not None:

@@ -1412,6 +1412,486 @@ export const TEMPLATES = {
     }
   }
 } },
+  transaction_control_sample: { label: "Sample: M34_TC_TRANSACTION_CONTROL_TEST (Transaction Control: commit / rollback before and after, continue, conditional; needs db/demo/m34_tc_setup.sql and demo_pg)", spec: {
+  "spec_version": "1.0",
+  "mapping_id": "m_m34_tc_transaction_control_test",
+  "name": "M34_TC_TRANSACTION_CONTROL_TEST",
+  "parameters": [],
+  "settings": {
+    "error_policy": "fail"
+  },
+  "nodes": [
+    {
+      "id": "src_transactions",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m34_tc_transactions.csv",
+        "schema": {
+          "ID": "integer",
+          "AMOUNT": "decimal"
+        }
+      }
+    },
+    {
+      "id": "expr_t1_commit_before",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t1_commit_before",
+      "type": "transaction_control",
+      "config": {
+        "expression": "IIF(ID = 8, TC_ROLLBACK_AFTER, IIF(ID = 5, TC_COMMIT_BEFORE, TC_CONTINUE_TRANSACTION))",
+        "description": "Scenario t1_commit_before"
+      }
+    },
+    {
+      "id": "tgt_t1_commit_before",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t1_commit_before",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "expr_t2_commit_after",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t2_commit_after",
+      "type": "transaction_control",
+      "config": {
+        "expression": "IIF(ID = 8, TC_ROLLBACK_AFTER, IIF(ID = 5, TC_COMMIT_AFTER, TC_CONTINUE_TRANSACTION))",
+        "description": "Scenario t2_commit_after"
+      }
+    },
+    {
+      "id": "tgt_t2_commit_after",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t2_commit_after",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "expr_t3_rollback_before",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t3_rollback_before",
+      "type": "transaction_control",
+      "config": {
+        "expression": "IIF(ID = 5, TC_ROLLBACK_BEFORE, TC_CONTINUE_TRANSACTION)",
+        "description": "Scenario t3_rollback_before"
+      }
+    },
+    {
+      "id": "tgt_t3_rollback_before",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t3_rollback_before",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "expr_t4_rollback_after",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t4_rollback_after",
+      "type": "transaction_control",
+      "config": {
+        "expression": "IIF(ID = 5, TC_ROLLBACK_AFTER, TC_CONTINUE_TRANSACTION)",
+        "description": "Scenario t4_rollback_after"
+      }
+    },
+    {
+      "id": "tgt_t4_rollback_after",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t4_rollback_after",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "expr_t5_continue",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t5_continue",
+      "type": "transaction_control",
+      "config": {
+        "expression": "TC_CONTINUE_TRANSACTION",
+        "description": "Scenario t5_continue"
+      }
+    },
+    {
+      "id": "tgt_t5_continue",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t5_continue",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "expr_t6_conditional",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "AMOUNT_BAND",
+            "expr": "IIF(AMOUNT >= 3000, 'HIGH', 'LOW')"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tc_t6_conditional",
+      "type": "transaction_control",
+      "config": {
+        "expression": "IIF(VALIDATION_STATUS = 'ERROR', TC_ROLLBACK_AFTER, IIF(ID = 4, TC_COMMIT_AFTER, TC_CONTINUE_TRANSACTION))",
+        "description": "Scenario t6_conditional"
+      }
+    },
+    {
+      "id": "tgt_t6_conditional",
+      "type": "pg_target",
+      "config": {
+        "connection": "demo_pg",
+        "object": "public.m34_t6_conditional",
+        "strategy": "append",
+        "fields": [
+          {
+            "target": "id",
+            "source": "ID"
+          },
+          {
+            "target": "department",
+            "source": "DEPARTMENT"
+          },
+          {
+            "target": "status",
+            "source": "STATUS"
+          },
+          {
+            "target": "amount",
+            "source": "AMOUNT"
+          },
+          {
+            "target": "validation_status",
+            "source": "VALIDATION_STATUS"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t1_commit_before.in"
+    },
+    {
+      "from": "expr_t1_commit_before.out",
+      "to": "tc_t1_commit_before.in"
+    },
+    {
+      "from": "tc_t1_commit_before.out",
+      "to": "tgt_t1_commit_before.in"
+    },
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t2_commit_after.in"
+    },
+    {
+      "from": "expr_t2_commit_after.out",
+      "to": "tc_t2_commit_after.in"
+    },
+    {
+      "from": "tc_t2_commit_after.out",
+      "to": "tgt_t2_commit_after.in"
+    },
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t3_rollback_before.in"
+    },
+    {
+      "from": "expr_t3_rollback_before.out",
+      "to": "tc_t3_rollback_before.in"
+    },
+    {
+      "from": "tc_t3_rollback_before.out",
+      "to": "tgt_t3_rollback_before.in"
+    },
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t4_rollback_after.in"
+    },
+    {
+      "from": "expr_t4_rollback_after.out",
+      "to": "tc_t4_rollback_after.in"
+    },
+    {
+      "from": "tc_t4_rollback_after.out",
+      "to": "tgt_t4_rollback_after.in"
+    },
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t5_continue.in"
+    },
+    {
+      "from": "expr_t5_continue.out",
+      "to": "tc_t5_continue.in"
+    },
+    {
+      "from": "tc_t5_continue.out",
+      "to": "tgt_t5_continue.in"
+    },
+    {
+      "from": "src_transactions.out",
+      "to": "expr_t6_conditional.in"
+    },
+    {
+      "from": "expr_t6_conditional.out",
+      "to": "tc_t6_conditional.in"
+    },
+    {
+      "from": "tc_t6_conditional.out",
+      "to": "tgt_t6_conditional.in"
+    }
+  ],
+  "layout": {
+    "src_transactions": {
+      "x": 60,
+      "y": 300
+    },
+    "expr_t1_commit_before": {
+      "x": 330,
+      "y": 0
+    },
+    "tc_t1_commit_before": {
+      "x": 600,
+      "y": 0
+    },
+    "tgt_t1_commit_before": {
+      "x": 870,
+      "y": 0
+    },
+    "expr_t2_commit_after": {
+      "x": 330,
+      "y": 130
+    },
+    "tc_t2_commit_after": {
+      "x": 600,
+      "y": 130
+    },
+    "tgt_t2_commit_after": {
+      "x": 870,
+      "y": 130
+    },
+    "expr_t3_rollback_before": {
+      "x": 330,
+      "y": 260
+    },
+    "tc_t3_rollback_before": {
+      "x": 600,
+      "y": 260
+    },
+    "tgt_t3_rollback_before": {
+      "x": 870,
+      "y": 260
+    },
+    "expr_t4_rollback_after": {
+      "x": 330,
+      "y": 390
+    },
+    "tc_t4_rollback_after": {
+      "x": 600,
+      "y": 390
+    },
+    "tgt_t4_rollback_after": {
+      "x": 870,
+      "y": 390
+    },
+    "expr_t5_continue": {
+      "x": 330,
+      "y": 520
+    },
+    "tc_t5_continue": {
+      "x": 600,
+      "y": 520
+    },
+    "tgt_t5_continue": {
+      "x": 870,
+      "y": 520
+    },
+    "expr_t6_conditional": {
+      "x": 330,
+      "y": 650
+    },
+    "tc_t6_conditional": {
+      "x": 600,
+      "y": 650
+    },
+    "tgt_t6_conditional": {
+      "x": 870,
+      "y": 650
+    }
+  }
+} },
   rank_sample: { label: "Sample: M32_Rank_Transformation_Test (Rank, Dense Rank, Row Number, partitions, Top / Bottom N, nulls; needs the sample files)", spec: {
   "spec_version": "1.0",
   "mapping_id": "m_m32_rank_transformation_test",

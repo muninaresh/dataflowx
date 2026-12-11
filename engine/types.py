@@ -43,7 +43,7 @@ def out_types(op, names, up):
         return {n: schema.get(n, "string") for n in names}
     if kind == "pg_source":
         return _kept(names, getattr(op, "types", {}) or {})
-    if kind in ("filter", "sorter", "remove_null_rows", "deduplicate", "data_validation"):
+    if kind in ("filter", "sorter", "remove_null_rows", "deduplicate", "data_validation", "transaction_control"):   # M34: Transaction Control adds and removes nothing
         return _kept(names, first)
     if kind == "row_existence":                       # only primary fields leave
         return _kept(names, ((up or {}).get("primary") or [{}])[0])

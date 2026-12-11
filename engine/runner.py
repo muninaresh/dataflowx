@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 
 from .ops import SpecError, resolve_path
 from .spec import build_plan
+from .txn import note_final
 
 
 class RunFailed(Exception):
@@ -195,7 +196,8 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
 
     def stream_target(nid, op, inp):
         for rows in inp:
-            account(nid, len(rows), op.process(rows))
+            # M34: rows that come through a Transaction Control node carry transaction actions; the target applies them in row order
+            account(nid, len(rows), op.process_tc(rows) if hasattr(rows, "tc") else op.process(rows))
             yield None  # one step per batch, so targets can be driven round-robin
 
     def stream_split(nid, op, inp):
@@ -298,16 +300,28 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         outcomes = {}
         for tid in plan.targets:
             plan.ops[tid].commit()
+            note_final(plan.ops[tid], "commit")
             outcomes[tid] = {"status": "committed", "rows_written": plan.ops[tid].rows_written}
+            if getattr(plan.ops[tid], "tc_rolled_back_rows", 0):
+                outcomes[tid]["rows_rolled_back"] = plan.ops[tid].tc_rolled_back_rows      # M34: rows a Transaction Control action rolled back
         status = "succeeded_with_warnings" if total_rejected or any(getattr(op, "run_warning", False) for op in plan.ops.values()) else "succeeded"   # run_warning: an indirect Source skipped files
         error = None
     except Exception as exc:  # any failure rolls every target back
         outcomes = {}
         for tid in started_targets:
-            plan.ops[tid].rollback()
-            early = getattr(plan.ops[tid], "early_committed_rows", 0)   # rows a commit interval had already made permanent
+            rollback_error = None
+            try:
+                plan.ops[tid].rollback()
+            except Exception as rb_exc:                                   # M34: a failing rollback (lost connection) must not hide the original error or stop the other targets
+                rollback_error = f"{type(rb_exc).__name__}: {rb_exc}"
+            note_final(plan.ops[tid], "rollback", rollback_error)
+            early = getattr(plan.ops[tid], "early_committed_rows", 0)   # rows a commit interval or a Transaction Control commit had already made permanent
             outcomes[tid] = ({"status": "partially_committed", "rows_written": early, "rows_committed": early} if early
                              else {"status": "rolled_back", "rows_written": 0})
+            if getattr(plan.ops[tid], "tc_rolled_back_rows", 0):
+                outcomes[tid]["rows_rolled_back"] = plan.ops[tid].tc_rolled_back_rows
+            if rollback_error:
+                outcomes[tid]["rollback_error"] = rollback_error
         status, error = "failed", f"{type(exc).__name__}: {exc}"
     finally:
         for it in all_iters:                            # release files and database connections of unfinished streams
@@ -330,9 +344,13 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         details = getattr(op, "details", None)
         if details:
             st["details"] = dict(details)
+        tc_details = getattr(op, "tc_details", None)               # M34: a target under Transaction Control reports its commits / rollbacks
+        if tc_details:
+            st["details"] = {**st.get("details", {}), **{f"tc_{k}": v for k, v in tc_details.items() if k in ("commits", "rollbacks", "rows_committed_by_tc", "rows_rolled_back_by_tc")}}
         st["balanced"] = bool(op.balanced(st))
     warnings = [{"node": nid, "message": m} for nid, op in plan.ops.items() for m in getattr(op, "warnings", [])]
     result.update(status=status, error=error, nodes=stats, warnings=warnings, node_order=list(plan.order), targets=outcomes,
+                  transaction_log=[e for op in plan.ops.values() if getattr(op, "kind", "") == "transaction_control" for e in op.log.events],   # M34
                   rejected_total=total_rejected, rejects_sample=sample,
                   balanced=all(s["balanced"] for s in stats.values()),
                   finished_at=_now(), duration_ms=int((time.time() - t0) * 1000))

@@ -1,5 +1,111 @@
 # DataFlowX – implementation notes
 
+## Version M34: Transaction Control Transformation
+
+A new transformation, **Transaction Control**, decides row by row where the database target commits or rolls back its transaction. It works through the whole run (designer, save/reload, validation, planning, execution, results), not only in the UI. Existing behaviour is unchanged when the node is not used.
+
+### How it works
+- **The node** (`engine/ops_txn.py`, type `transaction_control`, one input `in`, one output `out`) evaluates its expression for every row with the existing expression engine (`engine/expression.py`). Rows pass through **unchanged and in order**: no field is added or removed, datatypes are those of the input (`engine/types.py`, lineage and analysis treat it as a pass-through).
+- **The result is a marker, not a database call.** The node tags each batch (`TCRows`, an ordinary list of the same rows that also carries the actions: row index, action, record number). The **database target** that receives it (`TxnTargetMixin.process_tc`, `engine/txn.py`, mixed into `SqlOperations`, so PostgreSQL and MySQL targets) applies the actions **in row order, on its own connection**. So BEFORE / AFTER are exact, and the result does not depend on batch size (checked at 1000, 3 and 1 rows per batch).
+- If evaluation fails at record N, the rows before N are **still delivered to the target with their actions first** and only then the run fails (`process_chunks`). Without this the outcome would have depended on the batch size (a bug found while testing; fixed).
+
+### Constants (single table: `engine/txn.py` `TC_CONSTANTS`; the browser's copy in `txn_logic.js` is checked against it by a test)
+| Constant | Value | Behaviour |
+|---|---|---|
+| `TC_CONTINUE_TRANSACTION` | 0 | nothing happens; the row joins the open transaction |
+| `TC_COMMIT_BEFORE` | 1 | commit what was written so far, **then** write the row (it starts the next transaction) |
+| `TC_COMMIT_AFTER` | 2 | write the row, **then** commit (the row is in the committed transaction) |
+| `TC_ROLLBACK_BEFORE` | 3 | roll back what was written so far, **then** write the row (it starts the next transaction) |
+| `TC_ROLLBACK_AFTER` | 4 | write the row, **then** roll back (the row is rolled back with the transaction) |
+
+Rows still open when the data ends are committed by the run's final commit (as in PowerCenter). `ABORT('message')` can be used as a result (it stops the run); `IIF` and `DECODE` choose between constants. Constants are substituted by their numeric code before the standard evaluator runs; nothing in `expression.py` was changed.
+
+### Validation (at design time, before any run; reported through `/analyze` and `/validate`)
+Empty expression; syntax errors; unknown fields; undeclared `$parameters`; unsupported `TC_*` names; constants used anywhere except as the result (not inside a condition or calculation); results that are not a transaction-control constant (a field, number, text, calculation, function); `DECODE` without a default; an incoming field named like a constant. **Graph rules** (`graph_errors`, called from `engine/spec.py`): the node must feed a **PostgreSQL or MySQL target directly** (a transformation in between could add, drop or reorder rows and move the boundaries; file targets commit only when the whole run succeeds), and such a target must not use `operation.commit_interval` or `truncate_load` (the expression decides when to commit; a truncate must stay undoable until the run succeeds).
+A runtime evaluation problem (an error in the expression for a row, or a result that is not a constant) is **not** a rejected row: a lost boundary would silently change what is committed, so the run stops, the open transaction is rolled back and the message names the record number.
+
+### Database transaction handling and scope
+- Each target uses its own connection (autocommit off, as before). `commit` / `rollback` are issued on **that** connection only; the target's `early_committed_rows` / `rows_written` are kept consistent so the run result stays honest (`committed`, `rolled_back`, `partially_committed`, plus `rows_rolled_back`).
+- **On failure only the open transaction is rolled back; transactions committed earlier by Transaction Control are permanent** and the target is reported `partially_committed` (same wording the commit interval already used). This is the point of the feature and differs from the all-or-nothing default without it.
+- **Several targets after one node** each commit on their own connection, one after the other. There is **no atomic commit across connections or databases**: if the commit succeeds on the first and fails on the second, the first stays committed and the run fails.
+- **Several Transaction Control nodes** are independent (each controls only the target(s) it feeds). One target has one input, so it has one controller. A mapping can mix branches with and without Transaction Control; targets without it behave exactly as before.
+- **Parallel execution:** targets are driven round-robin in one thread by the existing runner; no change was needed. There is no concurrency inside a target.
+- `engine/runner.py`: (1) a batch that carries actions is written with `process_tc`; (2) **a failing rollback (for example a lost connection) can no longer hide the original error or stop the other targets' rollback** (before, it could escape `run_spec`); the result gets `rollback_error`; (3) the run result gets `transaction_log`; (4) the target's stats get `tc_commits` / `tc_rollbacks` / `tc_rows_*`.
+- **Execution log** (`result.transaction_log`, also the Python logger `dataflowx.txn`; at most 1,000 events per node, the rest counted in `log_events_dropped`): transaction started, commit, rollback, commit failed, rollback failed, expression failed, run-level commit / rollback; each with timestamp, node, target, record number, action, rows in the transaction, status, short error. **No row values and no credentials** are logged (database messages go through each connector's existing safe-message function). Counters per node: rows evaluated, continued, each action, commits, rollbacks, failures. "Continue" is counted, not logged per row.
+
+### Using it for "previous row" and "record count" rules
+The expression engine has no previous-row or counter function and none was invented. Both are done with the existing **Window** transformation placed **before** Transaction Control, which supplies them as ordinary fields: `LAG(DEPARTMENT)` as `PREV_DEPARTMENT` → `IIF(NOT ISNULL(PREV_DEPARTMENT) AND DEPARTMENT != PREV_DEPARTMENT, TC_COMMIT_BEFORE, TC_CONTINUE_TRANSACTION)`; `ROW_NUMBER` as `RN` → `IIF(MOD(RN, 3) = 0, TC_COMMIT_AFTER, TC_CONTINUE_TRANSACTION)`. Both run end to end (tests below).
+
+### Metadata, saving, UI
+- **Registry / persistence:** `spec.py` (`TXN_OPS`), `model.js` (`NODE_TYPES.transaction_control`, cleaning, summary), `types.js`, lineage (`analyzers.py`, `explain.py`, `resolver.py`). The mapping JSON is `{"type": "transaction_control", "config": {"expression": "...", "description": "..."}}`; nothing is stored only in the browser. Older mappings are unaffected.
+- **Palette:** Transformations, alphabetical between Surrogate Key and Union, own icon (`txn`). Ports: one in, one out, like Filter.
+- **Panel** (`txn_ui.js`, `txn_logic.js`, `.tc-*` CSS placed before the M33 block because an existing test treats everything after that marker as M33's): *General* (name, type read-only "Transaction Control", description) · *Transaction control configuration* (expression box with the existing insert-at-cursor, a status badge, messages, three clickable examples, the five constants with Insert, incoming fields with datatypes and Insert, the standard function and operator lists) · *How it works* · last-run counters. Messages combine quick local checks with the engine's own (`/analyze`). The expression is a plain monospace text box: the existing Filter / Expression editors do not highlight syntax either.
+- **Test mapping:** `samples/m34_tc_transaction_control_test.json` (**M34_TC_TRANSACTION_CONTROL_TEST**), template "Sample: M34_TC_TRANSACTION_CONTROL_TEST" in the template list, data `samples/source_files/m34_tc_transactions.csv` (the 8 rows of the specification), tables `db/demo/m34_tc_setup.sql` (connection name `demo_pg`, database `dfx_demo`, like the other PostgreSQL samples). Six branches, each Source → Expression → Transaction Control → PostgreSQL target:
+  | Branch | Expression | Rows in the target after the run |
+  |---|---|---|
+  | t1 commit before | `ROLLBACK_AFTER` at ID 8, `COMMIT_BEFORE` at ID 5 | 1–4 |
+  | t2 commit after | `ROLLBACK_AFTER` at ID 8, `COMMIT_AFTER` at ID 5 | 1–5 |
+  | t3 rollback before | `ROLLBACK_BEFORE` at ID 5 | 5–8 |
+  | t4 rollback after | `ROLLBACK_AFTER` at ID 5 | 6–8 |
+  | t5 continue | `TC_CONTINUE_TRANSACTION` | 1–8 |
+  | t6 conditional | `ERROR` → `ROLLBACK_AFTER`, ID 4 → `COMMIT_AFTER`, else continue | 1–4, 6–8 |
+  The end result of a successful run is the same for commit-before and commit-after, so those two branches end with a rollback to make the difference visible. The pure "commit then fail" contrast is in the automated tests.
+
+### Tests (actual results; commands run from the project root)
+| Command | Result |
+|---|---|
+| `python3 -m unittest tests.test_txn_m34` (PostgreSQL 16 and MariaDB 10.11 reachable) | **43 run, 0 failures** |
+| same, no database reachable | 43 run, 0 failures, **15 skipped** (the real-database classes skip themselves) |
+| `python3 -m unittest discover -s tests -t .` | **1542 run, 1 failure, 8 skipped** (M33 baseline: 1499 run, 1 failure, 8 skipped). The failure is the **pre-existing** `test_sample_paths.test_no_sample_file_is_left_outside_the_two_folders` (`samples/orders_json.csv`); it fails identically on the untouched M33 zip. |
+| `cd tests/ui && node --test *.test.js` | **570 tests**; passes 570 in two of three consecutive runs. `M10 Validate: a failing expression shows the engine's error…` fails intermittently (**it also does, about 2 runs in 5, on the untouched M33 zip**); M33 baseline: 552. |
+| `cd tests/ui && node --test m34.test.js` | 18 pass, 0 fail |
+Two existing assertions were updated, exactly as M33 did for Web Service: `tests/ui/m27.test.js` (A–Z palette list) and `tests/ui/render.test.js` (palette entry count 23 → 24).
+
+**Backend tests (`tests/test_txn_m34.py`)** cover: validation of every rule above; operator output and record numbering; actions kept when a later row fails; exact **call order** (write / commit / rollback) per constant against a fake connection, multiple boundaries in one batch, independence from batch size, commit failure, rollback failure, log content (no credentials); on **real PostgreSQL**: all scenarios × batch sizes 1000/3/1, rolled-back row counts in the run result, a database error (duplicate key) rolling back only the open transaction, a connection killed before a commit and after one, no Transaction Control = unchanged result, the department-change and every-3-records examples, the shipped sample mapping; on **real MySQL (MariaDB)**: the scenarios, a database error with `error_policy: fail`, killed connections, `commit_interval` refused; graph rules (non-database target, transformation in between, commit interval, truncate load).
+**Frontend tests (`tests/ui/m34.test.js`)** cover: palette position and icon, ports, defaults and cleaning, summary, save/reload through `fromSpec`/`toSpec` of the shipped mapping, template equals sample file, constants match the engine, local checks, panel sections, constant and field insertion, validation status and messages, long expression, redraw when fields change, class naming.
+
+### Specification tests 1–10 and where each was actually executed
+| # | Test | Where | Result |
+|---|---|---|---|
+| 1 | Commit before | PostgreSQL + MySQL tests; shipped mapping t1 | pass |
+| 2 | Commit after | same; t2 | pass |
+| 3 | Rollback before | same; t3 | pass |
+| 4 | Rollback after | same; t4 | pass |
+| 5 | Continue | same; t5 (plus "continue then failure" leaves the table empty) | pass |
+| 6 | Conditional | same; t6 | pass |
+| 7 | Invalid expression | unit tests; **real backend** `/analyze` for 7 invalid forms (empty, syntax, unsupported constant, unknown field, not-a-constant, number, constant in a condition) and `/validate` of a saved invalid draft; the browser panel shows each message | pass (a draft with an invalid expression can still be saved, like any unfinished transformation; running it fails) |
+| 8 | Database failure | duplicate key and killed connections, PostgreSQL and MySQL | pass |
+| 9 | No Transaction Control | `test_no_transaction_control_is_unchanged` plus the entire existing suite | pass |
+| 10 | Save and reload | real backend (`PUT` spec, `GET` identical, revision 3 after a re-save) and real browser (edit, Save, reload: expression, description, connections, input metadata unchanged) | pass |
+
+### Manual checks in a real browser and against the real backend (scripts in `tests/browser/`, see its README)
+Headless Chromium 158, real app, PostgreSQL app database, real stored connection: **76 checks, 76 pass** (screenshots in `m34_ui_screenshots/`): palette (entry, order, icon, 24 entries); six TC nodes on the canvas; panel sections; type read-only; saved expression, status, incoming fields with datatypes; five constants and their Insert; field Insert at the cursor; six validation states with their messages; a ≈2,500-character expression with no horizontal overflow and no overlap, panel scrolls on its own; adding a node from the palette; connecting Source → node (input metadata then loads); an invalid connection is not created; a TC → Expression link is flagged "must be linked directly to a PostgreSQL or MySQL target"; rename; delete with its links; save + reload; adding every one of the 24 palette entries (all existing transformations plus the new one) renders a panel without horizontal overflow and without new console errors.
+
+**Pre-existing items seen in the untouched M33 build (identical there; not changed)**: one console message per node added, `Applying inline style violates … style-src 'self'`; and the Window panel overflows horizontally by about 225 px (`pc-check`, `warn`). Both were compared side by side with `m34_baseline_compare.mjs`.
+
+### Known limitations
+- **Database targets only, directly after the node** (PostgreSQL, MySQL). File targets and other transformations between are refused at validation.
+- **No atomic commit across several targets / connections** (see scope).
+- **Not combinable** with `commit_interval` or `truncate_load` (refused at validation).
+- **Evaluation failure stops the run** (earlier commits stay); it is not turned into a rejected row.
+- **MySQL non-transactional tables (MyISAM)** cannot roll back; that is a database property, not checked.
+- The expression engine has no previous-row or counter function; use the Window node before Transaction Control (above).
+- The expression box has no syntax highlighting (none exists in the other editors).
+- **Duplicate node:** the designer has no duplicate command, so none was tested.
+- The shipped sample names its connection `demo_pg` (like the other PostgreSQL samples). Connections created in the browser today must be named `db_...`; create the connection with the name the mapping uses, or choose the connection on the nodes.
+- Not run in this work: Docker-backed `api_smoke_*` scripts and the project's own `db/run_db_tests.sh`; the sandbox used a locally installed PostgreSQL 16 and MariaDB 10.11 instead of the Docker services. Not tried: SSL connections, very large runs (performance), a database that drops the connection in the middle of a statement other than the two kill points tested.
+- Status "Expression is valid" in the panel is the quick local check plus the engine's last analysis; the authority is the engine's validation when the mapping is validated or run.
+
+### Files
+**New:** `engine/txn.py`, `engine/ops_txn.py`, `frontend/js/txn_logic.js`, `frontend/js/txn_ui.js`, `samples/m34_tc_transaction_control_test.json`, `samples/source_files/m34_tc_transactions.csv`, `db/demo/m34_tc_setup.sql`, `tests/test_txn_m34.py`, `tests/ui/m34.test.js`, `tests/browser/` (README, `m34_ui.mjs`, `m34_baseline_compare.mjs`, `m34_api_check.py`, `m34_pg_scenarios.py`, `m34_mysql_scenarios.py`).
+**Modified (small, targeted):** `engine/runner.py`, `engine/spec.py`, `engine/sql_target_ops.py`, `engine/types.py`, `engine/lineage/analyzers.py`, `engine/lineage/explain.py`, `engine/lineage/resolver.py`, `frontend/js/model.js`, `frontend/js/forms.js`, `frontend/js/designer.js`, `frontend/js/components.js`, `frontend/js/node_icons.js`, `frontend/js/types.js`, `frontend/js/templates.js` (one template entry), `frontend/css/theme.css`, `tests/ui/m27.test.js`, `tests/ui/render.test.js`, `NOTES.md`. Nothing was deleted.
+
+### Status summary
+- **Implemented and tested:** everything above except the items below.
+- **Implemented, tested only partly:** the browser panel's behaviour on narrow screens (only a 1500 px window was exercised); logging at the 1,000-event cap (logic written, not exercised by a test).
+- **Not implemented:** transaction control for file targets; atomic multi-target commit; previous-row / counter functions in the expression engine; syntax highlighting.
+
+
 ## Version M33: Web Service Transformation
 
 A transformation that calls a REST service for every incoming row and adds values from the JSON answer to the row: node type `web_service`, one input port (`in`), one output port (`out`). It is a normal
