@@ -15,6 +15,7 @@
 //   Flatten / Explode  the kept incoming fields keep their type; each included column has the datatype chosen (auto = unknown: the JSON value's own type); an index field is integer
 //   Expression      pass-through ports keep their incoming type; a calculated output has its declared datatype, or none ("auto")
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
+import { outputColumns } from "./masking_logic.js";
 import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName, concreteType } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
@@ -102,6 +103,11 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
         Object.assign(out, up());
         if (validOutputHasColumns(c)) for (const col of validationColumns(c)) out[col.name] = col.type;
         break;
+      case "masking": {                                         // M35: untouched columns keep their type; a masked column has its rule's type (null = decided by the data)
+        const incoming = up();
+        for (const o of outputColumns(Object.keys(incoming), incoming, c)) if (o.type) out[o.name] = o.type;
+        break;
+      }
       case "transaction_control":                               // M34: nothing is added, nothing is removed
         Object.assign(out, up());
         break;

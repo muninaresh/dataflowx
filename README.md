@@ -2,6 +2,60 @@
 
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
+
+**Current version: M35** (Masking transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+
+## Milestone index
+
+One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) have their own sections further down in this README. Keep this table, the line "Current version" above and `NOTES.md` in step: `tests/test_docs_sync.py` fails when they drift.
+
+| Milestone | What it added | Details |
+|---|---|---|
+| M35 | **Masking transformation**: eight irreversible masking techniques per column, conditions, deterministic (keyed) or secure-random mode, no original values in logs / rejects / previews | [NOTES.md](NOTES.md#version-m35-masking-transformation), sample `samples/m35_masking_transformation_test.json` |
+| M34 | Transaction Control transformation (commit / rollback decided row by row for database targets) | [NOTES.md](NOTES.md#version-m34-transaction-control-transformation), sample `samples/m34_tc_transaction_control_test.json` |
+| M33 | Web Service transformation (REST call per row, values from the JSON answer added to the row) | [NOTES.md](NOTES.md#version-m33-web-service-transformation), [docs/WEB_SERVICE_TRANSFORMATION.md](docs/WEB_SERVICE_TRANSFORMATION.md), sample `samples/m33_webservice_transformation_test.json` |
+| M32 | Rank transformation (rank per partition, Top N / Bottom N) | [NOTES.md](NOTES.md#version-m32-rank-transformation), sample `samples/m32_rank_transformation_test.json` |
+| M31 | SQL transformation (the user's own read-only SELECT inside a mapping) | [NOTES.md](NOTES.md#version-m31-sql-transformation), [docs/SQL_TRANSFORMATION.md](docs/SQL_TRANSFORMATION.md) |
+| M30 | Lookup transformation properties workspace | [NOTES.md](NOTES.md#version-m30-lookup-transformation-properties-workspace) |
+| M29 | Direct and Indirect (file list) flat file loading | [NOTES.md](NOTES.md#version-m29-direct-and-indirect-file-list-flat-file-loading), README section below |
+| M28 | Data Lineage (column-level, end-to-end, static) | [NOTES.md](NOTES.md#version-m28-data-lineage-column-level-end-to-end-static), README section below |
+| M27 | Transformation icons, alphabetical palette, Source properties redesign | [NOTES.md](NOTES.md#version-m27-transformation-icons-alphabetical-palette-source-properties-redesign), README section below |
+
+## Transformation inventory
+
+Every transformation in the designer palette (`frontend/js/model.js`, alphabetical in the palette). `tests/test_docs_sync.py` checks that this list contains every palette transformation.
+
+| Type | Palette name | Since |
+|---|---|---|
+| `aggregator` | Aggregator | early |
+| `data_validation` | Data Validation | M16 |
+| `deduplicate` | Deduplicate | M17 |
+| `expression` | Expression | early |
+| `filter` | Filter | early |
+| `flatten` | Flatten / Explode | M18 |
+| `hash_key` | Hash Key | M13 |
+| `joiner` | Joiner | early |
+| `lookup` | Lookup | M21 (workspace M30) |
+| `masking` | **Masking** | **M35** |
+| `pivot` | Pivot | M14 |
+| `rank` | Rank | M32 |
+| `remove_null_rows` | Remove Null Rows | M13 |
+| `router` | Router | M21 |
+| `row_existence` | Row Existence | M17 |
+| `sorter` | Sorter | early |
+| `sql_transform` | SQL Transformation | M31 |
+| `surrogate_key` | Surrogate Key | M13 |
+| `transaction_control` | Transaction Control | M34 |
+| `union` | Union | early |
+| `unpivot` | Unpivot | M14 |
+| `web_service` | Web Service | M33 |
+| `window` | Window | M21 |
+
+Sources and targets: the standard Source and Target (M22) plus the legacy CSV / PostgreSQL / MySQL nodes, which are not offered in the palette.
+
+### M35 Masking in short
+Protects sensitive columns while data flows through a mapping. **Irreversible masking, not encryption.** Per column: full, partial, character replacement, random, NULL, constant, format-preserving (phone, email, date, numeric, alphanumeric) and conditional masking (branches with conditions in the normal expression language); optional new output column; NULL / empty / error handling; non-deterministic (OS secure random) or deterministic (keyed HMAC-SHA-256 pseudonymization, key given only as a reference `env:DFX_SECRET_...`). Original values are never written to logs, reject files, run results or the Data Preview input side. Test mapping: **M35_MASKING_TRANSFORMATION_TEST** (`samples/m35_masking_transformation_test.json`, also the starter template "Sample: M35_MASKING_TRANSFORMATION_TEST"); tests `tests/test_masking_m35.py`, `tests/ui/m35.test.js`, `tests/test_docs_sync.py`; real-stack checks `tests/browser/m35_api_check.py` and `tests/browser/m35_ui.mjs`. Details: [NOTES.md](NOTES.md#version-m35-masking-transformation).
+
 ## UI redesign (design system, phases 1-3 in progress)
 
 Frontend only: no backend, engine, API, spec-format or authentication change.
@@ -718,3 +772,5 @@ Expect PASS lines 1 to 10b and ALL FOUNDATION CHECKS DONE.
 M32 Rank transformation: see the "Version M32" section of `NOTES.md`. Sample mapping `samples/m32_rank_transformation_test.json` (also a starter template); tests `tests/test_rank_m32.py`, `tests/ui/m32.test.js`.
 
 M33 Web Service transformation (REST calls inside a mapping): see the "Version M33" section of `NOTES.md` and `docs/WEB_SERVICE_TRANSFORMATION.md`. Sample mapping `samples/m33_webservice_transformation_test.json` (also a starter template; run the local mock with `python3 -m tests.mock_ws_server --port 8089`); tests `tests/test_webservice_m33*.py`, `tests/ui/m33.test.js`, and against a running stack `tests/api_smoke_m33.py` and `tests/browser_m33.py`.
+
+M35 Masking transformation: see the "Version M35" section of `NOTES.md` and the milestone index at the top of this file. Sample mapping `samples/m35_masking_transformation_test.json`; tests `tests/test_masking_m35.py`, `tests/ui/m35.test.js`, `tests/test_docs_sync.py`.

@@ -1,5 +1,88 @@
 # DataFlowX – implementation notes
 
+## Version M35: Masking Transformation
+
+**Baseline:** M34. A new transformation, **Masking** (`masking`), that protects sensitive columns while data flows through a mapping. It works through the whole product (designer, save / reload, validation, type propagation, planning, execution, preview, lineage, results), not only in the UI. Mappings without a Masking node behave exactly as before.
+
+### What it is, and what it is not
+- **Irreversible masking, not encryption.** There is no key that gives the original back. Character replacement, partial and random masking only *obscure* data: a value that keeps a prefix, a suffix or its format still reveals that part. The panel and this file say so; nothing claims cryptographic protection.
+- **Non-deterministic mode (default)** draws every random choice from the operating system's CSPRNG (`secrets`): different on every run, not repeatable.
+- **Deterministic mode** is *keyed pseudonymization*: `HMAC-SHA-256(key, column | canonical value)` drives every random choice, so the same value and key always give the same result (masked keys still join). It is **not** one-to-one (collisions are possible) and whoever holds the key can recreate and compare values. The key is never stored in a mapping: only a reference `env:DFX_SECRET_NAME` (existing secret mechanism, `engine/secrets.py`); the secret must be at least 16 characters.
+- **Random seed: not offered, deliberately.** A seeded generator is predictable. Repeatable results are what deterministic mode is for.
+
+### Techniques (all implemented, each with execution logic and tests; `engine/masking.py`)
+| Technique | Behaviour |
+|---|---|
+| Full | every character replaced by the masking character, as long as the original, or a fixed length |
+| Partial | keep N characters at the start / end, mask the rest; a value too short to hide anything is masked completely (never shown) |
+| Character replacement | replace letters, digits, letters + digits, only listed characters, or everything except listed characters; case-sensitivity setting for lists |
+| Random | text: character set (digits, letters, upper, lower, alphanumeric, custom) and length (same / fixed / range); integer: same number of digits or min..max; decimal / float: same digits and scale or min..max + decimals; date / timestamp: earliest..latest; boolean. Re-drawn (up to 8 times) if it equals the original |
+| NULL | the value becomes NULL |
+| Constant | the user's value, validated against the output datatype at design time |
+| Format-preserving | phone (digits changed, separators kept, optional retained prefix / suffix), email (`user######@domain`, validates the input), date (shifted by 1..N days, in a chosen text format or as a real date / timestamp), numeric identifier (same length, scale and sign; typed numbers stay typed), alphanumeric identifier (letter to letter of the same case, digit to digit); "auto" decides by datatype |
+| Conditional | ordered branches (condition + technique), first true branch wins; an "otherwise" technique or, if absent, **keep the original value** (shown as an explicit choice in the panel) |
+Any single-technique rule may also carry a **condition**: mask only the rows where it is true. Conditions use the existing expression language and are checked (syntax, unknown fields, undeclared parameters, datatype mismatch) at design time through `/analyze` and `/validate`. A condition that evaluates to NULL counts as **true** (mask; the safe default) or false, setting `unknown_condition`.
+
+### Configuration (`config`)
+`rules` (one per column: `column`, `enabled`, `technique`, `output`, `output_type`, `condition`, the technique's settings, or `branches` / `otherwise`), `keep_original`, `mode`, `key_ref`, `null_handling`, `empty_handling`, `unknown_condition`, `on_error`, `case_sensitive`, `description`. Settings that do not belong to the chosen technique are **reported, never silently ignored** (engine) and are dropped from what is saved (UI cleaning). Full reference: module text of `engine/ops_masking.py`.
+
+### Metadata, ports and datatypes
+One input port, one output port, like Filter. Column order is preserved. A rule without an output name replaces its column in place; with a new output name the original is **removed** (default) or kept (`keep_original`: the panel warns that originals then travel downstream). Datatypes: full / partial / character replacement give `string` (a digit as masking character may fit a numeric output type); every other technique keeps the column's datatype; an explicit output type wins and is validated. Propagation to downstream nodes is in `engine/types.py` (`out_types`) and `frontend/js/types.js`, lineage in `engine/lineage/` (masked column = *derived*, constant / NULL = *constant*, condition columns listed with the role *condition*).
+
+### Execution
+Row by row, streaming, nothing buffered. NULL stays NULL and empty text stays empty by default; `null_handling` / `empty_handling` = `mask` masks them too, but only the techniques that need no input can (constant, random, NULL, fixed-length full), the others leave them as they are. A value that cannot be masked (not an email, not a date in the chosen format, masked text that does not fit the output type) follows `on_error`: **reject the row** (default; goes to the normal rejects mechanism, code `MASK_ERROR`) or write NULL. The original value is never passed on in either case.
+
+### Security (what was done and checked)
+- Error messages, statistics (`details`: counts and the mode only), run results, rejects files and the rejects sample never contain an input value. A rejected row is stored with **every masked column replaced by `***`**. Condition evaluation errors are replaced by a fixed message (the evaluator's text can contain the value). Unexpected exceptions are reported by class name only.
+- The Data Preview of a Masking node shows the **input side** with masked columns as `***` (`engine/preview.py`). Previews of upstream nodes (for example the Source) show their own data as before: they are the data, not the masking.
+- Mapping configuration holds rules, never data; a test compares the sample mapping with the sample input.
+- Known gap: rows rejected by *another* node before masking (for example a Filter or Data Validation) keep their original values in the rejects file, as before M35.
+
+### UI (`frontend/js/masking_ui.js`, `masking_logic.js`; styles `.msk-*` in `theme.css`)
+Palette entry **Masking** (alphabetical, own icon; click or drag onto the canvas). Panel cards in the order of the brief: **General** (name, read-only type, description, security note), **Input columns** (name, datatype, tick to mask, status), **Masking rules** (editable table: on, column, datatype, technique, output column, output type; under each row only the fields of the chosen technique, the optional condition, branches for conditional rules), **Output columns** (final names, datatypes, source, status, "keep originals" with a warning), **Advanced settings** (mode, key reference, NULL / empty / unknown condition / error handling, case sensitivity). The list of problems combines instant checks (same wording as the engine) with the engine's own messages. Existing panels, canvas and action bar are unchanged (one icon, one palette entry, one `case` in `forms.js`, the node id box also on this panel).
+
+### Test mapping
+**`M35_MASKING_TRANSFORMATION_TEST`**: `samples/m35_masking_transformation_test.json` (inputs `samples/source_files/m35_masking_customers.csv`, `m35_masking_invalid.csv`; outputs `target_files/m35_t1..t5_*.csv`, `m35_rejects.csv`; also the starter template "Sample: M35_MASKING_TRANSFORMATION_TEST"). Five scenarios from one source: **t1** all techniques on the nine columns of the brief, then an Expression proving the masked columns arrive; **t2** new output columns, originals removed; **t3** NULL and empty values masked (an upstream Expression makes an empty string); **t4** rule-level conditions; **t5** invalid email and impossible date: rejected without values. How to run: engine only `python3 -m engine.cli run samples/m35_masking_transformation_test.json --data-root samples`; in the product: start the stack, open the project, create a mapping from the template (or open the saved one), **Run draft**; expected status *Succeeded with warnings* (2 intended rejects in t5).
+
+### Tests added and results (run in this build)
+- `tests/test_masking_m35.py`: **39 tests**, all pass (algorithms per technique, operator, validation messages, deterministic mode, secrets, rejects, preview, lineage, CLI, and the five sample scenarios against real output files).
+- `tests/ui/m35.test.js`: **25 tests**, all pass (logic, cleaning, summary, output columns, datatypes, panel rendering and interaction with the DOM stand-in, CSS scoping, technique lists compared with the engine's).
+- `tests/test_docs_sync.py`: 7 tests, see Documentation below.
+- Changed expectations of existing tests: palette now has 25 entries (was 24) in `render.test.js`; `m27.test.js` order list includes `masking`; `test_sample_paths.py` includes the new sample.
+- **Full suites:** see "Final results" below.
+- **Real stack** (local PostgreSQL 16, backend, headless Chromium through `puppeteer-core`): `tests/browser/m35_api_check.py` **32/32** (save, reload identical, explorer list, validate, 11 engine validation scenarios, invalid draft refused by validate and run, run, outputs, no original value in the run result); `tests/browser/m35_ui.mjs` exercises the real designer (palette, drag and drop, connect, rename, delete, every technique's dynamic fields, validation messages, deterministic key rules, layout / overflow / clipping checks, save + reload persistence, Data Preview, Run draft, regression add of every palette entry, console errors). Results in "Final results". Screenshots were taken; they are not part of the source tree.
+
+### Final results (last run of this build, on Ubuntu 24 / Python 3.12 / Node 22, local PostgreSQL 16)
+| Suite | Result |
+|---|---|
+| Python `unittest discover` (all tests) | **1588 run, OK, 23 skipped** (skips need Docker / MySQL / external services and were not run) |
+| `tests/test_masking_m35.py` | 39 / 39 |
+| `tests/test_docs_sync.py` | 7 / 7 |
+| UI `node --test tests/ui/*.test.js` (all) | **595 / 595** (570 before M35 + 25 new) |
+| `tests/browser/m35_api_check.py` (real backend + PostgreSQL) | **32 / 32** |
+| `tests/browser/m35_ui.mjs` (real headless Chromium against the running stack) | **105 / 105** |
+Notes: the baseline M34 tree had 1 failing Python test (`test_sample_paths`: the stray files described under Files, now removed) and `test_lookup_m30` (`test_rebuild_cache_builds_it_again_every_time`) fails intermittently on this machine both with and without M35 (it passed on re-runs; not investigated). Two UI tests (`M10 Validate`, one palette timing test) failed once during development and passed on every later run. Browser-script mistakes found and fixed while testing were mistakes in the script (a wrong remove button, an expectation about the Expression panel, a check that ignored that t2 does not mask the account number); the one product bug found was the confusing engine message for a Masking node with no rules yet ("config.rules must be a list"), now "at least one enabled masking rule".
+
+### Regression
+Existing Python and UI suites pass (numbers below). The brief names Source, Target, Expression, Filter, Router, Lookup, Joiner, Aggregator, Rank, Sorter, SQL, Web Service and Transaction Control: their unit / integration tests are in those suites and ran. Tests that need Docker, MySQL, a Web Service mock or the Transaction Control database were **not** run against live external services here (`skipped` in the Python run); the browser regression only adds every palette entry and checks that its panel renders without console errors.
+
+### Files
+Created: `engine/masking.py`, `engine/ops_masking.py`, `frontend/js/masking_logic.js`, `frontend/js/masking_ui.js`, `samples/m35_masking_transformation_test.json`, `samples/source_files/m35_masking_customers.csv`, `samples/source_files/m35_masking_invalid.csv`, `tests/test_masking_m35.py`, `tests/test_docs_sync.py`, `tests/ui/m35.test.js`, `tests/browser/m35_api_check.py`, `tests/browser/m35_ui.mjs`.
+Modified (small, backward-compatible): `engine/spec.py` (registry), `engine/types.py` (propagation), `engine/preview.py` (hide masked input values), `engine/lineage/{analyzers,resolver,explain}.py`, `frontend/js/{model,forms,types,node_icons,components,designer,templates}.js`, `frontend/css/theme.css` (section placed before the M33 block that a test scans), `README.md`, `NOTES.md`, `tests/ui/{m27,render}.test.js`, `tests/test_sample_paths.py`.
+Deleted: `samples/orders_json.csv` (a byte-identical duplicate of `samples/source_files/orders_json.csv`) and the leftover `samples/data/` tree (two old output files). Both were already forbidden by `test_sample_paths.py` (the M24 notes say they were removed) and made that test fail on the M34 tree as delivered.
+
+### Documentation (the README problem)
+**Root cause:** nothing generated or overwrote README.md. From M30 to M34 each milestone was written up in NOTES.md only (the instructions said "update NOTES.md"), the README kept its M29 sections, and M32 / M33 got a loose one-line pointer at the very bottom while M30, M31 and M34 got none; the "Transformations" table was last extended long before. **Fix:** README now starts with `**Current version: M35**`, a *Milestone index* (M27 to M35, linked to the NOTES anchors) and a *Transformation inventory* with every palette transformation; no earlier README text was removed. `tests/test_docs_sync.py` fails when the README version differs from the newest NOTES entry, when a NOTES milestone is missing from the index, when a linked file does not exist, or when a palette transformation is missing from the inventory, so the sync is now part of the test run instead of memory. Process rule: a milestone is not finished until `python3 -m unittest tests.test_docs_sync` passes.
+
+### Known limitations and not implemented
+- Masking is irreversible; reversible tokenization / encryption / format-preserving encryption are **not** implemented.
+- Preview of upstream nodes (Source etc.) shows their own data; rows rejected by other nodes keep their original values (see Security).
+- Deterministic mode needs the secret in the server environment; the sample mapping therefore uses non-deterministic mode (deterministic mode is covered by unit tests).
+- Phone masking is not country-aware (it keeps separators and changes all other digits unless a prefix is retained). Date shifting can change year and weekday.
+- Expression, Filter and the other transformations are not changed to know about masking (they just see the masked columns).
+- The test-suite file `render.test.js` / `m27.test.js` assertions were extended, not rewritten.
+- Browser tests are scripts (`tests/browser/`), not part of `unittest` / `node --test`; they need a running stack. Drag and drop was exercised with synthetic HTML5 drag events carrying the palette's data (not a real mouse drag from the palette); connections and renaming used real mouse input.
+
 ## Version M34: Transaction Control Transformation
 
 A new transformation, **Transaction Control**, decides row by row where the database target commits or rolls back its transaction. It works through the whole run (designer, save/reload, validation, planning, execution, results), not only in the UI. Existing behaviour is unchanged when the node is not used.

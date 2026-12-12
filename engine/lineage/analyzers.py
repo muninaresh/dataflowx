@@ -23,7 +23,7 @@ TYPE_LABELS = {
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "flatten": "Flatten / Explode", "lookup": "Lookup",
-    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control",
+    "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control", "masking": "Masking",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
 TARGET_TYPES = ("target", "csv_target", "pg_target", "mysql_target")
@@ -236,6 +236,30 @@ def transaction_control_(ix, node, out_port, col):
     """M34: every field passes through unchanged; the expression only decides where transactions are committed or rolled back."""
     c = _passthrough(col, description="passed through unchanged; Transaction Control only decides when the target commits or rolls back")
     c.props.update(expression=(node.get("config") or {}).get("expression"), effect="transaction boundaries")
+    return c
+
+
+@analyzer("masking")
+def masking_(ix, node, out_port, col):
+    """M35: a masked column is DERIVED from the column it masks (never copied unchanged); constant replacement and NULL masking no longer depend on it.
+    The condition columns of a rule are listed with the role 'condition'. Only the settings of the engine's masking operator are read."""
+    cfg = node.get("config") or {}
+    rule = next((r for r in (cfg.get("rules") or []) if isinstance(r, dict) and r.get("enabled", True) is not False and (r.get("output") or r.get("column")) == col), None)
+    if rule is None:
+        return _passthrough(col, description="passed through unchanged (no masking rule for this column)")
+    tech = rule.get("technique")
+    src = rule.get("column")
+    label = (tech or "").replace("_", " ")
+    if tech == "constant":
+        return Contribution("constant", origin="constant", expression=repr(rule.get("value")), description="replaced by a constant (irreversible masking)", props={"technique": tech})
+    if tech == "null":
+        return Contribution("constant", origin="constant", expression="NULL", description="replaced by NULL (irreversible masking)", props={"technique": tech})
+    c = Contribution("derived", expression=f"MASK[{label}]({src})", description="masked (irreversible: the original value cannot be recovered from the result)",
+                     props={"technique": tech, "mode": cfg.get("mode", "random")})
+    c.add(Dep("in", src))
+    conds = [rule.get("condition")] + [b.get("condition") for b in (rule.get("branches") or []) if isinstance(b, dict)]
+    for text in conds:
+        _cond_deps(c, text, "in", "condition")
     return c
 
 
@@ -794,6 +818,10 @@ def node_props(ix, node):
     elif t == "router":
         p.update(mode=cfg.get("mode", "all_matches"), groups=[{"name": g.get("name"), "match": g.get("match", "all"), "conditions": [x.get("expr") for x in (g.get("conditions") or []) if isinstance(x, dict)]}
                                                                for g in (cfg.get("groups") or []) if isinstance(g, dict)])
+    elif t == "masking":
+        p.update(mode=cfg.get("mode", "random"), keep_original=bool(cfg.get("keep_original")), on_error=cfg.get("on_error", "reject"),
+                 rules=[f"{r.get('column')} → {r.get('output') or r.get('column')}: {str(r.get('technique', '')).replace('_', ' ')}" for r in (cfg.get("rules") or []) if isinstance(r, dict) and r.get("enabled", True) is not False],
+                 effect="Irreversibly masks the listed columns; it does not add or remove rows")
     elif t == "sorter":
         p["sort_keys"] = [f"{k.get('field')} {str(k.get('order', 'asc')).upper()} (nulls {k.get('nulls', 'last')})" for k in (cfg.get("keys") or []) if isinstance(k, dict)]
     elif t == "union":
