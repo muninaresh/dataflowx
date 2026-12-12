@@ -4,6 +4,7 @@
 import { isGeneric, concreteTypeFor, endpointSummary } from "./endpoint.js";
 import { cleanSqlConfig } from "./sql_logic.js";
 import { cleanRank, rankDefaults, rankSummary } from "./rank_logic.js";
+import { cleanMasking, maskingDefaults, maskingSummary } from "./masking_logic.js";
 import { cleanTxn, txnDefaults, txnSummary } from "./txn_logic.js";
 import { cleanWs, wsDefaults, wsSummary } from "./ws_logic.js";
 
@@ -133,6 +134,8 @@ export const NODE_TYPES = {
     defaults: () => wsDefaults() },                                            // M33
   transaction_control: { label: "Transaction Control", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "tc",
     defaults: () => txnDefaults() },                                           // M34
+  masking: { label: "Masking", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "msk",
+    defaults: () => maskingDefaults() },                                       // M35
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -314,6 +317,7 @@ export function cleanConfig(type, config) {
   if (type === "window") cleanWindow(c);
   if (type === "rank") cleanRank(c);                                          // M32
   if (type === "transaction_control") cleanTxn(c);                            // M34
+  if (type === "masking") cleanMasking(c);                                    // M35
   if (type === "web_service") return cleanWs(c);                              // M33: credentials are kept only as secret references
   if (type === "router") cleanRouter(c);
   if (type === "lookup") cleanLookup(c);
@@ -649,6 +653,7 @@ export function summary(node) {
     case "window": { const n = (c.functions || []).filter((f) => f && f.name).length; const p = (c.partition_by || []).filter(Boolean); return n ? `${n} function${n === 1 ? "" : "s"}${p.length ? ` by ${cut(p.join(", "), 14)}` : ""}` : "add functions"; }
     case "rank": return rankSummary(c);                                     // M32
     case "transaction_control": return txnSummary(c);                       // M34
+    case "masking": return maskingSummary(c);                               // M35
     case "web_service": return wsSummary(c);                                // M33
     case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }
     case "lookup": {

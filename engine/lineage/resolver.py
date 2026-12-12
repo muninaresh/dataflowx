@@ -178,6 +178,19 @@ class Index:
                 return None
             meta = [v for v in (c.get("metadata") or {}).values() if isinstance(v, str) and v.strip()]
             return base + meta if port == "invalid" or c.get("invalid_rows") == "flag" or c.get("valid_metadata") else base
+        if t == "masking":                                  # M35: same naming rules as the operator (engine/ops_masking.py)
+            base = self.fields(nid)
+            if base is None:
+                return None
+            rules = {r.get("column"): r for r in (c.get("rules") or []) if isinstance(r, dict) and r.get("enabled", True) is not False}
+            out = []
+            for f in base:
+                r = rules.get(f)
+                if r is None or (r.get("output") or f) == f:
+                    out.append(f)
+                else:
+                    out += ([f] if c.get("keep_original") else []) + [r["output"]]
+            return out
         if t == "row_existence":
             return self.fields(nid, "primary") if not c.get("output_columns") else list(c["output_columns"])
         if t in ("filter", "sorter", "router", "remove_null_rows", "deduplicate", "transaction_control"):

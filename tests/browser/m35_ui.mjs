@@ -1,0 +1,233 @@
+// M35 real-browser check of the Masking transformation UI (headless Chromium through puppeteer-core). Needs the running stack and /tmp/ids.json + /tmp/sess.json
+// from m35_api_check.py (see README.md). Not part of the automated suites. Output: PASS / FAIL lines, screenshots, /tmp/m35_ui_results.json.
+import chromium from "@sparticuz/chromium"; import puppeteer from "puppeteer-core"; import fs from "node:fs";
+const ids = JSON.parse(fs.readFileSync("/tmp/ids.json")), sess = JSON.parse(fs.readFileSync("/tmp/sess.json"));
+const SHOT = process.env.SHOT || "/mnt/user-data/outputs/m35_ui_screenshots/"; fs.mkdirSync(SHOT, { recursive: true });
+const DATA = process.env.DFX_DATA_ROOT || "/tmp/dfxdata";
+const results = []; const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail: String(detail).slice(0, 900) }); console.log((ok ? "PASS " : "FAIL ") + name + (detail && !ok ? "  :: " + String(detail).slice(0, 900) : "")); };
+const W = +(process.env.W || 1500), H = +(process.env.H || 1000);
+const b = await puppeteer.launch({ args: [...chromium.args, `--window-size=${W},${H}`], executablePath: await chromium.executablePath(), headless: true, defaultViewport: { width: W, height: H } });
+const page = await b.newPage(); const errors = [];
+page.on("console", (m) => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push("console: " + m.text()); });
+page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+await page.evaluateOnNewDocument((s) => { if (!sessionStorage.getItem("dfx_session")) sessionStorage.setItem("dfx_session", JSON.stringify(s)); }, { token: sess.token, orgId: sess.org });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const $ = (s) => page.$(s), $$ = (s) => page.$$(s);
+const open = async () => { await page.goto(`http://127.0.0.1:8765/#/mapping/${ids.mid}`, { waitUntil: "networkidle0" }); await page.waitForSelector("g.node", { timeout: 15000 }); await sleep(900); };
+const selectNode = async (id) => { await page.evaluate((id) => { const g = document.querySelector(`g.node[data-node="${id}"]`); const r = g.getBoundingClientRect(); const o = { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 1 }; g.dispatchEvent(new PointerEvent("pointerdown", o)); window.dispatchEvent(new PointerEvent("pointerup", o)); }, id); await sleep(800); };
+const val = (sel) => page.$eval(sel, (e) => e.value);
+const txt = (sel) => page.$eval(sel, (e) => e.innerText);
+const setInput = async (sel, v, i = 0) => { await page.evaluate((sel, v, i) => { const e = document.querySelectorAll(sel)[i]; e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); }, sel, v, i); await sleep(250); };
+const setSelect = async (sel, v, i = 0) => { await page.evaluate((sel, v, i) => { const e = document.querySelectorAll(sel)[i]; e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); }, sel, v, i); await sleep(350); };
+const setCheck = async (sel, on, i = 0) => { await page.evaluate((sel, on, i) => { const e = document.querySelectorAll(sel)[i]; e.checked = on; e.dispatchEvent(new Event("change", { bubbles: true })); }, sel, on, i); await sleep(350); };
+const count = async (sel) => (await $$(sel)).length;
+const status = async () => { await sleep(900); return page.$eval('[data-role="masking-status"]', (e) => ({ state: e.getAttribute("data-state"), text: e.innerText })); };
+const msgs = async () => { await sleep(900); return page.$eval('[data-role="masking-messages"]', (e) => (e.hidden ? "" : e.innerText)).catch(() => ""); };
+const overflow = () => page.evaluate(() => { const p = document.querySelector('[data-role="properties-panel"]'); const pr = p.getBoundingClientRect(); const off = []; for (const e of p.querySelectorAll("*")) { const r = e.getBoundingClientRect(); if (r.width && r.right > pr.right + 1) { let a = e.parentElement, clipped = false; while (a && a !== p) { const o = getComputedStyle(a).overflowX; if (o === "auto" || o === "scroll" || o === "hidden") { clipped = true; break; } a = a.parentElement; } if (!clipped) off.push((e.className || e.tagName) + ":" + Math.round(r.right - pr.right)); } } return { hscroll: p.scrollWidth > p.clientWidth + 1, offenders: off.slice(0, 5), panelW: Math.round(pr.width), panelH: Math.round(pr.height) }; });
+const clipped = () => page.evaluate(() => { const bad = []; for (const e of document.querySelectorAll('[data-role="masking-panel"] .lkp-label, [data-role="masking-panel"] h4, [data-role="masking-panel"] .lkp-th, [data-role="masking-panel"] button')) { if (e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).overflow !== "visible") bad.push(e.innerText.slice(0, 30)); } for (const s of document.querySelectorAll('[data-role="masking-panel"] select')) { const o = s.selectedOptions[0]; if (o && s.scrollWidth < 20) bad.push("select " + (s.dataset.role || "")); } return bad.slice(0, 6); });
+const sectionsOrdered = () => page.$$eval('[data-role="masking-panel"] > section', (s) => s.map((x) => x.getAttribute("data-role")));
+const shot = (n) => page.screenshot({ path: SHOT + n });
+const drag = async (from, to) => { const pc = async (sel) => { const r = await page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }); return r; }; const a = await pc(from), c = await pc(to); await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move((a.x + c.x) / 2, (a.y + c.y) / 2, { steps: 6 }); await page.mouse.move(c.x, c.y, { steps: 6 }); await page.mouse.up(); await sleep(900); };
+const edgeCount = () => count(".edge-hit");
+const lastNodeId = () => page.$eval('[data-role="node-id"]', (e) => e.value);
+
+await open(); await shot("01_designer_loaded.png");
+// ================================================================ A. creation
+const pal = await page.$$eval("[data-add]", (els) => els.map((e) => ({ t: e.getAttribute("data-add"), label: e.innerText.trim(), icon: !!e.querySelector("svg") })));
+const types = pal.map((p) => p.t), iM = types.indexOf("masking");
+check("A palette: Masking entry present with the label 'Masking' and an icon", iM >= 0 && pal[iM].label === "Masking" && pal[iM].icon, JSON.stringify(pal[iM]));
+check("A palette: alphabetical position (between Lookup and Pivot)", types[iM - 1] === "lookup" && types[iM + 1] === "pivot", types.slice(iM - 1, iM + 2).join(","));
+check("A palette: 25 entries (24 before M35)", pal.length === 25, pal.length);
+check("A palette: the entry is draggable", (await page.$eval('[data-add="masking"]', (e) => e.getAttribute("draggable"))) === "true");
+const mskSaved = await page.$$eval("g.node", (gs) => gs.map((g) => g.getAttribute("data-node")).filter((i) => i.startsWith("msk_")));
+check("A canvas: the saved mapping shows its 5 Masking nodes", mskSaved.length === 5, mskSaved.join(","));
+// drag and drop from the palette onto the canvas (synthetic HTML5 drag events carrying the same data the palette sets)
+const n0 = await count("g.node");
+await page.evaluate(() => { const pal = document.querySelector('[data-add="masking"]'); const svg = document.querySelector("svg.canvas, .canvas svg, svg"); const dt = new DataTransfer(); const r = document.querySelector("g.node").ownerSVGElement.getBoundingClientRect();
+  pal.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 200, clientY: r.top + r.height - 80 };
+  const target = document.querySelector("g.node").ownerSVGElement; target.dispatchEvent(new DragEvent("dragover", o)); target.dispatchEvent(new DragEvent("drop", o)); });
+await sleep(900);
+check("A canvas: dragging Masking from the palette onto the canvas creates a node", (await count("g.node")) === n0 + 1, `${n0} -> ${await count("g.node")}`);
+const newId = await lastNodeId();
+check("A canvas: the new node is selected and its id starts with msk", /^msk/.test(newId), newId);
+check("A panel: the Masking panel opens for the new node", !!(await $('[data-role="masking-panel"]')));
+check("A panel: with nothing connected it says so", !!(await $('[data-role="masking-no-fields"]')));
+check("A panel: a new node starts without rules and says what to do", (await status()).state === "empty" && /Add at least one masking rule/.test(await msgs()), JSON.stringify(await status()));
+await shot("02_new_masking_node_unconnected.png");
+const e0 = await edgeCount();
+await drag('circle.port-out[data-node="src_customers"]', `circle.port-in[data-node="${newId}"]`);
+check("A canvas: the new node connects to the upstream Source", (await edgeCount()) === e0 + 1 && !!(await $(`.edge-hit[data-from="src_customers"][data-to="${newId}"]`)));
+await sleep(900);
+check("A panel: input columns arrive once connected (10 columns, with datatypes)", (await count('[data-role="masking-input-row"]')) === 10 && (await page.$$eval('[data-role="masking-input-type"]', (e) => e.map((x) => x.innerText))).join(",") === "integer,string,string,string,string,decimal,date,string,string,string");
+check("A panel: output columns mirror the input before any rule (10, all unchanged)", (await count('[data-role="masking-output-row"][data-status="passed"]')) === 10);
+await drag(`circle.port-out[data-node="${newId}"]`, 'g.node[data-node="src_customers"] rect').catch(() => {});
+check("A canvas: an invalid connection (output -> Source) is not created", (await edgeCount()) === e0 + 1);
+await page.click('[data-add="expression"]'); await sleep(600); const exprId = await lastNodeId();
+await drag(`circle.port-out[data-node="${newId}"]`, `circle.port-in[data-node="${exprId}"]`);
+check("A canvas: it connects to a downstream Expression (output side)", !!(await $(`.edge-hit[data-from="${newId}"][data-to="${exprId}"]`)));
+await selectNode(exprId);
+//console.log("DBG", JSON.stringify((await page.evaluate(() => document.querySelector('[data-role="properties-panel"]').innerText)).slice(0,700)));
+// (the downstream Expression is checked through the executed run below)
+await selectNode(newId);
+
+// ================================================================ C. configuration interaction (on the new node)
+await setCheck('[data-role="masking-input-toggle"]', true, 1);                         // CUSTOMER_NAME
+check("C rules: ticking an input column adds an enabled rule (Full masking)", (await count('[data-role="masking-rule"]')) === 1 && /Enabled · Full masking/.test(await page.$$eval('[data-role="masking-input-status"]', (e) => e[1].innerText)));
+check("C rules: the rule row shows column, original datatype and technique", (await val('[data-role="masking-column"]')) === "CUSTOMER_NAME" && (await txt('[data-role="masking-datatype"]')) === "string" && (await val('[data-role="masking-technique"]')) === "full");
+check("C dynamic: full masking shows masking character and length, not retain / replacement fields", (await count('[data-role="masking-rule-char"]')) === 1 && (await count('[data-role="masking-rule-length_mode"]')) === 1 && (await count('[data-role="masking-rule-keep_suffix"]')) === 0 && (await count('[data-role="masking-rule-value"]')) === 0);
+check("C status: a valid configuration is reported", (await status()).state === "valid", JSON.stringify(await status()) + await msgs());
+await setSelect('[data-role="masking-technique"]', "partial");
+check("C dynamic: partial masking shows retain prefix / suffix only", (await count('[data-role="masking-rule-keep_prefix"]')) === 1 && (await count('[data-role="masking-rule-keep_suffix"]')) === 1 && (await count('[data-role="masking-rule-length_mode"]')) === 0);
+await setInput('[data-role="masking-rule-keep_suffix"]', "abc");
+check("C validation: a non-numeric retain value is reported in words", (await status()).state === "invalid" && /Retain suffix must be a whole number/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-rule-keep_suffix"]', "0"); await setInput('[data-role="masking-rule-keep_prefix"]', "0");
+check("C validation: partial masking that retains nothing is refused", /at least one character to retain/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-rule-keep_prefix"]', "2"); await setInput('[data-role="masking-rule-keep_suffix"]', "3"); await setInput('[data-role="masking-rule-char"]', "#");
+check("C config: character, prefix and suffix are accepted", (await status()).state === "valid" && (await val('[data-role="masking-rule-char"]')) === "#" && (await val('[data-role="masking-rule-keep_prefix"]')) === "2");
+await setSelect('[data-role="masking-technique"]', "constant");
+check("C dynamic: constant replacement shows only the replacement value", (await count('[data-role="masking-rule-value"]')) === 1 && (await count('[data-role="masking-rule-keep_prefix"]')) === 0 && (await count('[data-role="masking-rule-char"]')) === 0);
+check("C validation: an empty replacement value is refused", /replacement value is required/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-rule-value"]', "ANONYMOUS");
+check("C validation: ... and accepted once typed", (await status()).state === "valid");
+await setSelect('[data-role="masking-technique"]', "random");
+check("C dynamic: random masking on a string column shows character set and length", (await count('[data-role="masking-rule-charset"]')) === 1 && (await count('[data-role="masking-rule-length_mode"]')) === 1);
+await setSelect('[data-role="masking-rule-charset"]', "custom");
+check("C dynamic: a custom character set asks for its characters and refuses an empty one", (await count('[data-role="masking-rule-custom_chars"]')) === 1 && /custom character set/.test(await msgs()));
+await setSelect('[data-role="masking-rule-charset"]', "digits"); await setSelect('[data-role="masking-rule-length_mode"]', "range");
+check("C dynamic: random length range shows minimum and maximum, and refuses empty ones", (await count('[data-role="masking-rule-min_length"]')) === 1 && /minimum and maximum length/.test(await msgs()));
+await setInput('[data-role="masking-rule-min_length"]', "9"); await setInput('[data-role="masking-rule-max_length"]', "4");
+check("C validation: minimum above maximum is refused", /minimum length is greater/.test(await msgs()), await msgs());
+await setSelect('[data-role="masking-technique"]', "char_replace");
+await setSelect('[data-role="masking-rule-target"]', "listed");
+check("C dynamic: character replacement with a list asks for the characters", (await count('[data-role="masking-rule-chars"]')) === 1 && /List the characters/.test(await msgs()));
+await setSelect('[data-role="masking-technique"]', "format_preserving"); await setSelect('[data-role="masking-rule-format"]', "email");
+check("C dynamic: format-preserving email shows a domain and 'keep original domain'", (await count('[data-role="masking-rule-email_domain"]')) === 1 && (await count('[data-role="masking-rule-keep_domain"]')) === 1);
+await setSelect('[data-role="masking-technique"]', "null");
+check("C dynamic: null masking has nothing to configure", (await count('.msk-fields input')) === 1 /* the condition box only */ && (await status()).state === "valid");
+await setSelect('[data-role="masking-technique"]', "conditional");
+check("C conditional: a branch (condition + technique) and an 'otherwise' rule appear", (await count('[data-role="masking-branch"]')) === 1 && (await count('[data-role="masking-otherwise"]')) === 1 && /condition is required/.test(await msgs()));
+await setInput('[data-role="masking-branch-condition"]', "COUNTRY = ("); await sleep(1500);
+check("C conditional: a broken condition is reported by the engine", /condition/i.test(await msgs()) && (await status()).state === "invalid", await msgs());
+await setInput('[data-role="masking-branch-condition"]', "COUNTRY = 'India'"); await sleep(1500);
+check("C conditional: a valid condition clears the problem", (await status()).state === "valid", await msgs());
+await page.click('[data-action="masking-branch-add"]'); await sleep(300);
+check("C conditional: branches can be added and removed", (await count('[data-role="masking-branch"]')) === 2 && (await (async () => { await page.click('[data-action="masking-branch-remove"]'); await sleep(300); return count('[data-role="masking-branch"]'); })()) === 1);
+await setSelect('[data-role="masking-otherwise-technique"]', "full");
+check("C conditional: 'otherwise' can mask the remaining rows", (await count('[data-role="masking-otherwise-char"]')) === 1);
+await setSelect('[data-role="masking-technique"]', "partial"); await setInput('[data-role="masking-rule-keep_suffix"]', "4");
+await setInput('[data-role="masking-condition"]', "NOPE = 1"); await sleep(1500);
+check("C validation: an unknown field in the rule's condition is reported by the engine", /unknown field/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-condition"]', "");
+// output
+await setInput('[data-role="masking-output"]', "MASKED_NAME");
+check("C output: a new output name appears as a new masked column and the original is removed", (await count('[data-role="masking-output-row"][data-status="new"]')) === 1 && (await count('[data-role="masking-output-row"][data-column="CUSTOMER_NAME"]')) === 0);
+check("C output: its datatype is shown (string)", (await page.$eval('[data-role="masking-output-row"][data-status="new"]', (e) => e.innerText)).includes("string"));
+await setInput('[data-role="masking-output"]', "EMAIL"); await sleep(1200);
+check("C validation: an output name that already exists is refused", /already exists upstream/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-output"]', "MASKED_NAME");
+await setCheck('[data-role="masking-keep-original"]', true);
+check("C output: 'keep the original columns' keeps both and warns that originals travel downstream", (await count('[data-role="masking-output-row"][data-status="kept"]')) === 1 && (await page.$eval('[data-role="masking-keep-warning"]', (e) => !e.hidden)));
+await setCheck('[data-role="masking-keep-original"]', false);
+check("C output: ... and the warning goes away when it is switched off again", await page.$eval('[data-role="masking-keep-warning"]', (e) => e.hidden));
+await setCheck('[data-role="masking-enabled"]', false);
+check("C rules: a rule can be switched off (the rule stays, status shows Disabled, mapping needs one enabled rule)", /Disabled/.test(await page.$$eval('[data-role="masking-input-status"]', (e) => e[1].innerText)) && /switched off/.test(await msgs()));
+await setCheck('[data-role="masking-enabled"]', true);
+await page.click('[data-action="masking-add"]'); await sleep(300);
+check("C rules: 'Add masking rule' adds another rule (for the next free column)", (await count('[data-role="masking-rule"]')) === 2);
+check("C rules: the column drop-down does not offer a column that already has a rule", !(await page.$$eval('[data-role="masking-column"]', (s) => [...s[1].options].map((o) => o.value))).includes("CUSTOMER_NAME"));
+await (await $$('[data-action="masking-remove"]'))[1].click(); await sleep(300);
+const rulesNow = await count('[data-role="masking-rule"]');
+check("C rules: a rule can be removed", rulesNow === 1, rulesNow);
+// advanced
+check("E advanced: non-deterministic is the default and no key box is shown", (await val('[data-role="masking-mode"]')) === "random" && (await count('[data-role="masking-key-ref"]')) === 0);
+await setSelect('[data-role="masking-mode"]', "deterministic");
+{ const st = await status(); check("E advanced: deterministic mode asks for a key REFERENCE and says it is not encryption", (await count('[data-role="masking-key-ref"]')) === 1 && /not encryption/.test(await txt('[data-role="masking-deterministic-box"]')) && st.state === "invalid", JSON.stringify([await count('[data-role="masking-key-ref"]'), await txt('[data-role="masking-deterministic-box"]'), st])); }
+await setInput('[data-role="masking-key-ref"]', "my-secret-key-value"); await sleep(1200);
+check("E advanced: typing a literal secret is refused", /Never type the secret/.test(await msgs()), await msgs());
+await setInput('[data-role="masking-key-ref"]', "env:DFX_SECRET_NOT_SET_ANYWHERE"); await sleep(1500);
+check("E advanced: a reference to an unset secret is reported by the engine", /not set in the runtime environment/.test(await msgs()), await msgs());
+await setSelect('[data-role="masking-mode"]', "random");
+for (const [role, v] of [["masking-null-handling", "mask"], ["masking-empty-handling", "mask"], ["masking-unknown-condition", "keep"], ["masking-on-error", "null"]]) await setSelect(`[data-role="${role}"]`, v);
+check("E advanced: null / empty / unknown-condition / error handling can be set", (await val('[data-role="masking-null-handling"]')) === "mask" && (await val('[data-role="masking-on-error"]')) === "null");
+check("E advanced: the panel explains why there is no random seed", /seed is deliberately not offered/.test(await txt('[data-role="masking-deterministic-box"]')));
+check("G security: the panel states irreversible masking, not encryption", /irreversible masking, not encryption/.test(await txt('[data-role="masking-security-note"]')));
+// layout
+const ov = await overflow();
+check("B layout: no horizontal scrolling and no overflowing control in the panel", !ov.hscroll && ov.offenders.length === 0, JSON.stringify(ov));
+check("B layout: no clipped labels, headings, buttons", (await clipped()).length === 0, (await clipped()).join(","));
+check("B layout: sections in the order of the brief", (await sectionsOrdered()).join(",") === "masking-general-card,masking-inputs-card,masking-rules-card,masking-outputs-card,masking-advanced-card", (await sectionsOrdered()).join(","));
+const sc = await page.evaluate(() => { const p = document.querySelector('[data-role="properties-panel"] .pbody') || document.querySelector('[data-role="properties-panel"]'); const el = [p, ...p.querySelectorAll("*")].find((e) => e.scrollHeight > e.clientHeight + 20 && ["auto", "scroll"].includes(getComputedStyle(e).overflowY)); if (!el) return { scrolls: false }; const before = el.scrollTop; el.scrollTop = 300; const moved = el.scrollTop > before; el.scrollTop = before; return { scrolls: true, moved, of: el.className }; });
+check("B layout: the panel scrolls vertically on its own (the canvas stays put)", sc.scrolls && sc.moved, JSON.stringify(sc));
+await shot("03_new_node_configured.png");
+// ================================================================ D persistence on the new node
+await setSelect('[data-role="masking-technique"]', "partial"); await setInput('[data-role="masking-rule-keep_prefix"]', "1"); await setInput('[data-role="masking-rule-keep_suffix"]', "2"); await setInput('[data-role="masking-rule-char"]', "*");
+await setInput('[data-role="masking-output"]', "MASKED_NAME"); await setCheck('[data-role="masking-keep-original"]', true);
+await setInput('[data-role="masking-description"]', "browser test");
+await setInput('[data-role="node-id"]', "msk_browser_test"); await page.$eval('[data-role="node-id"]', (e) => e.dispatchEvent(new Event("change", { bubbles: true }))); await sleep(700);
+check("A canvas: the node can be renamed", !!(await $('g.node[data-node="msk_browser_test"]')) && !(await $(`g.node[data-node="${newId}"]`)));
+await page.click('[data-action="save"]'); await sleep(2500);
+await page.reload({ waitUntil: "networkidle0" }); await page.waitForSelector("g.node"); await sleep(1000);
+check("D persistence: the node, its name and its connections survive a save + reload", !!(await $('g.node[data-node="msk_browser_test"]')) && !!(await $('.edge-hit[data-from="src_customers"][data-to="msk_browser_test"]')) && !!(await $(`.edge-hit[data-from="msk_browser_test"][data-to="${exprId}"]`)));
+await selectNode("msk_browser_test");
+const cfg = await page.evaluate(() => { const g = (r, p = "value") => { const e = document.querySelector(`[data-role="${r}"]`); return e ? e[p] : "MISSING:" + r; }; return { col: g("masking-column"), tech: g("masking-technique"), pre: g("masking-rule-keep_prefix"), suf: g("masking-rule-keep_suffix"), ch: g("masking-rule-char"), out: g("masking-output"), keep: g("masking-keep-original", "checked"), desc: g("masking-description"), nulls: g("masking-null-handling"), onerr: g("masking-on-error") }; });
+check("D persistence: rule, technique, prefix, suffix, character, output name, keep-original, description and advanced settings are all kept", JSON.stringify(cfg) === JSON.stringify({ col: "CUSTOMER_NAME", tech: "partial", pre: "1", suf: "2", ch: "*", out: "MASKED_NAME", keep: true, desc: "browser test", nulls: "mask", onerr: "null" }), JSON.stringify(cfg));
+check("D persistence: input columns and output table are rebuilt after the reload", (await count('[data-role="masking-input-row"]')) === 10 && (await count('[data-role="masking-output-row"]')) === 11);
+await shot("04_after_reload.png");
+// saved sample node
+await selectNode("msk_t1_all_techniques");
+check("D persistence: the shipped sample node shows its 9 rules, with the right techniques", (await count('[data-role="masking-rule"]')) === 9 && (await page.$$eval('[data-role="masking-technique"]', (s) => s.map((x) => x.value))).join(",") === "random,full,format_preserving,partial,partial,constant,random,char_replace,conditional");
+check("D persistence: the conditional rule shows its branch and 'otherwise'", (await count('[data-role="masking-branch"]')) === 1 && (await val('[data-role="masking-otherwise-technique"]')) === "char_replace" && (await val('[data-role="masking-branch-condition"]')) === "COUNTRY = 'India'");
+check("B panel: the sample rule datatypes come from the source (integer, string ... date)", (await page.$$eval('[data-role="masking-datatype"]', (e) => e.map((x) => x.innerText))).join(",") === "integer,string,string,string,string,decimal,date,string,string");
+const ov2 = await overflow(); check("B layout: the 9-rule sample panel has no horizontal scrolling", !ov2.hscroll && ov2.offenders.length === 0, JSON.stringify(ov2));
+await shot("05_sample_node_t1.png");
+await selectNode("msk_t3_nulls"); await shot("06_sample_node_t3.png");
+await selectNode("msk_t4_conditional");
+check("D persistence: single-rule conditions are shown (t4)", (await page.$$eval('[data-role="masking-condition"]', (e) => e.map((x) => x.value))).join("|") === "COUNTRY = 'India'|COUNTRY = 'India' AND SALARY > 90000");
+// data preview
+await selectNode("msk_t1_all_techniques");
+await page.click('[data-tab="preview"]'); await sleep(2500);
+const prev = await page.evaluate(() => document.querySelector('[data-role="properties-panel"]').innerText);
+check("F preview: the Data Preview of the Masking node shows masked output rows", /XXXXXXXXXX/.test(prev) && /@example\.com/.test(prev));
+check("F preview: the Input side never shows the original values of masked columns", !/John Smith|john\.smith|9876543210|ABC123456789/.test(prev) && /\*\*\*/.test(prev));
+await shot("07_data_preview_masking_node.png");
+await page.click('[data-tab="node"]'); await sleep(500);
+// ================================================================ E execution: remove my test nodes, then run the mapping like a user
+await selectNode("msk_browser_test"); await page.keyboard.press("Delete"); await sleep(600);
+await selectNode(exprId); await page.keyboard.press("Delete"); await sleep(600);
+check("A canvas: the test nodes can be deleted (Delete key), with their links", !(await $('g.node[data-node="msk_browser_test"]')) && !(await $(`.edge-hit[data-to="msk_browser_test"]`)));
+await page.click('[data-action="save"]'); await sleep(2000);
+for (const f of fs.readdirSync(`${DATA}/target_files`)) if (f.startsWith("m35_")) fs.unlinkSync(`${DATA}/target_files/${f}`);
+await page.click('[data-action="run-draft"]'); await sleep(6000);
+const toast = await page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.innerText).join(" | "));
+await page.click('[data-tab="results"]'); await sleep(600); const done = await txt('[data-role="properties-panel"]'); await page.click('[data-tab="node"]'); await sleep(300);
+check("E execution: 'Run draft' from the UI finishes (Results tab: Succeeded with warnings, all nodes balanced)", /Succeeded with warnings/.test(done) && !/✗/.test(done), toast + " | " + done.slice(0, 120));
+if (!/succeeded_with_warnings/.test(toast)) { await page.click('[data-tab="results"]'); await sleep(800); console.log("RUNFAIL", JSON.stringify(await page.evaluate(() => document.querySelector('[data-role="properties-panel"]').innerText)).slice(0, 900)); await page.click('[data-tab="node"]'); }
+await page.click('[data-tab="results"]'); await sleep(800);
+const res = await page.evaluate(() => document.querySelector('[data-role="properties-panel"]').innerText);
+check("E execution: the Results tab lists the Masking nodes and the 2 intended rejects, with no original value", /msk_t1_all_techniques/.test(res) && /MASK_ERROR/.test(res) && !/not-an-email|another@mail|John Smith/.test(res), res.slice(0, 200));
+await shot("08_results_tab.png");
+const rowsOf = (n) => fs.readFileSync(`${DATA}/target_files/${n}`, "utf8").trim().split("\n");
+const t1 = rowsOf("m35_t1_all_techniques.csv"); check("E execution: target t1 has the header and 6 masked rows", t1.length === 7 && /^CUSTOMER_ID,CUSTOMER_NAME/.test(t1[0]) && /^\d{6},XXXXXXXXXX,user\d{6}@example\.com,XXXXXX3210,XXXXXXXX9012,50000\.00,/.test(t1[1]), t1[1]);
+check("E execution: NULL row stays NULL; empty values stay empty", /^\d{6},,,,,,,,,India,,,$/.test(t1[6]), t1[6]);
+const all = t1.join("\n") + rowsOf("m35_t2_output_columns.csv").join("\n") + rowsOf("m35_t4_conditional.csv").slice(0).join("\n");
+check("E execution: no original name, email, phone, account number, national id or salary reached target t1", !/John Smith|john\.smith|9876543210|123456789012|ABC123456789|125000\.50|Hyderabad/.test(t1.join("\n")));
+{ const r2 = rowsOf("m35_t2_output_columns.csv").map((l) => l.split(",")); const h2 = r2[0]; const col = (n) => r2.slice(1).map((r) => r[h2.indexOf(n)]); check("E execution: target t2 has MASKED_NAME / MASKED_PHONE / MASKED_SALARY and none of the three original columns, and no original value in them", !h2.includes("CUSTOMER_NAME") && !h2.includes("PHONE_NUMBER") && !h2.includes("SALARY") && !col("MASKED_NAME").includes("John Smith") && !col("MASKED_PHONE").includes("9876543210") && !col("MASKED_SALARY").includes("125000.50"), h2.join(",")); }
+check("E execution: conditional rule (t4) masks India rows and leaves the others", /XXXXXX3210/.test(rowsOf("m35_t4_conditional.csv")[1]) && /4155550134/.test(rowsOf("m35_t4_conditional.csv")[3]));
+check("E execution: error scenario t5 wrote the 2 good rows and rejected 2 without values", rowsOf("m35_t5_errors.csv").length === 3 && !/not-an-email|31\/02\/2000/.test(fs.readFileSync(`${DATA}/target_files/m35_rejects.csv`, "utf8")));
+// ================================================================ F regression: every palette entry still adds and renders
+await page.reload({ waitUntil: "networkidle0" }); await page.waitForSelector("g.node"); await sleep(800);
+const reg = [];
+for (const t of types) {
+  const before = await count("g.node"); const e0n = errors.length;
+  await page.click(`[data-add="${t}"]`); await sleep(450);
+  const added = (await count("g.node")) === before + 1; const pt = await page.$eval('[data-role="properties-panel"]', (p) => p.innerText.length); const o = await overflow();
+  const fresh = errors.slice(e0n).filter((m) => !m.includes("Applying inline style violates")); const knownOverflow = t === "window";
+  reg.push({ t, ok: added && pt > 20 && (knownOverflow || (!o.hscroll && o.offenders.length === 0)) && fresh.length === 0, added, pt, o, newErrors: fresh });
+}
+for (const r of reg) check(`F regression: ${r.t} - added, panel renders, no horizontal overflow, no console errors`, r.ok, r.ok ? "" : JSON.stringify(r));
+await shot("09_regression_all_nodes_added.png");
+const other = errors.filter((m) => !m.includes("Applying inline style violates")); check("console: no browser console errors or page exceptions (other than the CSP inline-style message that earlier builds also emit)", other.length === 0, other.slice(0, 4).join(" || "));
+fs.writeFileSync("/tmp/m35_ui_results.json", JSON.stringify(results, null, 1));
+console.log(`\nTOTAL ${results.length}  PASS ${results.filter((r) => r.ok).length}  FAIL ${results.filter((r) => !r.ok).length}`);
+await b.close();

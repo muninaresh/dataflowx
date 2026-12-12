@@ -1,0 +1,58 @@
+"""M35: README.md and NOTES.md must not drift apart again.
+
+Why this exists: from M30 to M34 each milestone was written up in NOTES.md only (the brief said "update NOTES.md"); the README kept its M29 sections and got at most a
+loose one-line pointer at the bottom. Nothing generated or overwrote the README: it was simply never part of the checklist. These checks make it part of the build.
+"""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+NOTES = (ROOT / "NOTES.md").read_text(encoding="utf-8")
+
+
+def notes_versions():
+    return [int(m) for m in re.findall(r"^## Version M(\d+)\b", NOTES, re.M)]
+
+
+class DocsInSync(unittest.TestCase):
+    def test_readme_names_the_current_version_and_it_is_the_newest_in_notes(self):
+        m = re.search(r"\*\*Current version: M(\d+)\*\*", README)
+        self.assertTrue(m, "README.md must contain the line '**Current version: Mnn**'")
+        self.assertEqual(int(m.group(1)), max(notes_versions()), "README and the newest NOTES.md entry name different versions")
+
+    def test_the_newest_notes_entry_is_the_first_one(self):
+        v = notes_versions()
+        self.assertEqual(v[0], max(v), "NOTES.md keeps the newest milestone first")
+
+    def test_every_notes_milestone_is_in_the_readme_index_with_a_link(self):
+        index = README[README.index("## Milestone index"):]
+        index = index[:index.index("\n## ", 5)] if "\n## " in index[5:] else index
+        for n in notes_versions():
+            self.assertRegex(index, rf"\|\s*M{n}\s*\|", f"M{n} is in NOTES.md but missing from the README milestone index")
+        for ref in re.findall(r"\(NOTES\.md#([^)]+)\)", README):
+            self.assertTrue(ref, "empty anchor")
+
+    def test_every_documented_file_link_exists(self):
+        for target in re.findall(r"\]\(((?:docs|samples|tests|engine|frontend)/[^)#\s]+)\)", README):
+            self.assertTrue((ROOT / target).exists(), f"README links to {target}, which does not exist")
+
+    def test_readme_transformation_inventory_lists_every_palette_transformation(self):
+        types = re.findall(r"^  (\w+): \{ label: \"([^\"]+)\", group: \"Transformations\"", (ROOT / "frontend/js/model.js").read_text(encoding="utf-8"), re.M)
+        self.assertGreaterEqual(len(types), 20)
+        inv = README[README.index("## Transformation inventory"):]
+        inv = inv[:inv.index("\n## ", 5)]
+        for t, label in types:
+            self.assertIn(f"`{t}`", inv, f"{label} ({t}) is a palette transformation but is not in the README inventory")
+
+    def test_no_conflicting_current_version_statements(self):
+        found = set(re.findall(r"\*\*Current version: (M\d+)\*\*", README))
+        self.assertEqual(len(found), 1, found)
+
+    def test_masking_is_documented_in_both(self):
+        self.assertIn("Version M35", NOTES); self.assertIn("m35_masking_transformation_test", README); self.assertIn("m35_masking_transformation_test", NOTES)
+
+
+if __name__ == "__main__":
+    unittest.main()

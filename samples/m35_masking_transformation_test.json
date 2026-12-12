@@ -1,0 +1,413 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m35_masking_transformation_test",
+  "name": "M35_MASKING_TRANSFORMATION_TEST",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m35_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m35_masking_customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer",
+          "SALARY": "decimal",
+          "DATE_OF_BIRTH": "date"
+        }
+      }
+    },
+    {
+      "id": "msk_t1_all_techniques",
+      "type": "masking",
+      "config": {
+        "description": "Scenario t1: every technique (random, full, format-preserving, partial, constant, character replacement, conditional)",
+        "rules": [
+          {
+            "column": "CUSTOMER_ID",
+            "technique": "random",
+            "min": "900000",
+            "max": "999999"
+          },
+          {
+            "column": "CUSTOMER_NAME",
+            "technique": "full",
+            "char": "X"
+          },
+          {
+            "column": "EMAIL",
+            "technique": "format_preserving",
+            "format": "email",
+            "email_domain": "example.com"
+          },
+          {
+            "column": "PHONE_NUMBER",
+            "technique": "partial",
+            "char": "X",
+            "keep_prefix": 0,
+            "keep_suffix": 4
+          },
+          {
+            "column": "ACCOUNT_NUMBER",
+            "technique": "partial",
+            "char": "X",
+            "keep_prefix": 0,
+            "keep_suffix": 4
+          },
+          {
+            "column": "SALARY",
+            "technique": "constant",
+            "value": "50000.00"
+          },
+          {
+            "column": "DATE_OF_BIRTH",
+            "technique": "random",
+            "min_date": "1960-01-01",
+            "max_date": "2000-12-31"
+          },
+          {
+            "column": "CITY",
+            "technique": "char_replace",
+            "char": "#",
+            "target": "letters"
+          },
+          {
+            "column": "NATIONAL_ID",
+            "technique": "conditional",
+            "branches": [
+              {
+                "condition": "COUNTRY = 'India'",
+                "technique": "format_preserving",
+                "format": "alphanumeric",
+                "keep_prefix": 0,
+                "keep_suffix": 0
+              }
+            ],
+            "otherwise": {
+              "technique": "char_replace",
+              "char": "*",
+              "target": "digits"
+            }
+          }
+        ],
+        "keep_original": false,
+        "mode": "random",
+        "null_handling": "keep",
+        "empty_handling": "keep",
+        "unknown_condition": "mask",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "exp_t1_check",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "NAME_LENGTH",
+            "expr": "LENGTH(CUSTOMER_NAME)",
+            "type": "integer"
+          },
+          {
+            "name": "EMAIL_DOMAIN",
+            "expr": "SPLIT_PART(EMAIL, '@', 2)",
+            "type": "string"
+          },
+          {
+            "name": "PHONE_VISIBLE",
+            "expr": "RIGHT(PHONE_NUMBER, 4)",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_t1_all_techniques",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m35_t1_all_techniques.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "msk_t2_output_columns",
+      "type": "masking",
+      "config": {
+        "description": "Scenario t2: masked values written to new columns; the original columns are removed",
+        "rules": [
+          {
+            "column": "CUSTOMER_NAME",
+            "technique": "full",
+            "char": "*",
+            "output": "MASKED_NAME"
+          },
+          {
+            "column": "PHONE_NUMBER",
+            "technique": "format_preserving",
+            "format": "phone",
+            "output": "MASKED_PHONE"
+          },
+          {
+            "column": "SALARY",
+            "technique": "random",
+            "min": "30000",
+            "max": "90000",
+            "scale": 2,
+            "output": "MASKED_SALARY"
+          }
+        ],
+        "keep_original": false,
+        "mode": "random"
+      }
+    },
+    {
+      "id": "tgt_t2_output_columns",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m35_t2_output_columns.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "exp_t3_empty",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "REMARKS",
+            "expr": "IIF(CUSTOMER_ID = 10006, '', 'on file')",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "msk_t3_nulls",
+      "type": "masking",
+      "config": {
+        "description": "Scenario t3: NULL and empty strings are masked too (null_handling and empty_handling = mask)",
+        "rules": [
+          {
+            "column": "CUSTOMER_NAME",
+            "technique": "constant",
+            "value": "ANONYMOUS"
+          },
+          {
+            "column": "CITY",
+            "technique": "random",
+            "charset": "uppercase",
+            "length_mode": "fixed",
+            "fixed_length": 6
+          },
+          {
+            "column": "REMARKS",
+            "technique": "constant",
+            "value": "REDACTED"
+          },
+          {
+            "column": "EMAIL",
+            "technique": "null"
+          }
+        ],
+        "null_handling": "mask",
+        "empty_handling": "mask",
+        "mode": "random"
+      }
+    },
+    {
+      "id": "tgt_t3_nulls",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m35_t3_nulls.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "msk_t4_conditional",
+      "type": "masking",
+      "config": {
+        "description": "Scenario t4: a condition on single rules (only COUNTRY = India is masked; other rows keep their value)",
+        "rules": [
+          {
+            "column": "PHONE_NUMBER",
+            "technique": "partial",
+            "char": "X",
+            "keep_suffix": 4,
+            "condition": "COUNTRY = 'India'"
+          },
+          {
+            "column": "SALARY",
+            "technique": "constant",
+            "value": "0.00",
+            "condition": "COUNTRY = 'India' AND SALARY > 90000"
+          }
+        ],
+        "mode": "random"
+      }
+    },
+    {
+      "id": "tgt_t4_conditional",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m35_t4_conditional.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "src_invalid",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m35_masking_invalid.csv",
+        "schema": {
+          "ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "msk_t5_errors",
+      "type": "masking",
+      "config": {
+        "description": "Scenario t5: an invalid email and an impossible date are rejected, never passed on unmasked",
+        "rules": [
+          {
+            "column": "EMAIL",
+            "technique": "format_preserving",
+            "format": "email"
+          },
+          {
+            "column": "DOB_TEXT",
+            "technique": "format_preserving",
+            "format": "date",
+            "date_format": "%d/%m/%Y",
+            "max_shift_days": 30
+          }
+        ],
+        "mode": "random",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t5_errors",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m35_t5_errors.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_customers.out",
+      "to": "msk_t1_all_techniques.in"
+    },
+    {
+      "from": "msk_t1_all_techniques.out",
+      "to": "exp_t1_check.in"
+    },
+    {
+      "from": "exp_t1_check.out",
+      "to": "tgt_t1_all_techniques.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "msk_t2_output_columns.in"
+    },
+    {
+      "from": "msk_t2_output_columns.out",
+      "to": "tgt_t2_output_columns.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "exp_t3_empty.in"
+    },
+    {
+      "from": "exp_t3_empty.out",
+      "to": "msk_t3_nulls.in"
+    },
+    {
+      "from": "msk_t3_nulls.out",
+      "to": "tgt_t3_nulls.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "msk_t4_conditional.in"
+    },
+    {
+      "from": "msk_t4_conditional.out",
+      "to": "tgt_t4_conditional.in"
+    },
+    {
+      "from": "src_invalid.out",
+      "to": "msk_t5_errors.in"
+    },
+    {
+      "from": "msk_t5_errors.out",
+      "to": "tgt_t5_errors.in"
+    }
+  ],
+  "layout": {
+    "src_customers": {
+      "x": 60,
+      "y": 300
+    },
+    "msk_t1_all_techniques": {
+      "x": 330,
+      "y": 20
+    },
+    "exp_t1_check": {
+      "x": 600,
+      "y": 20
+    },
+    "tgt_t1_all_techniques": {
+      "x": 880,
+      "y": 20
+    },
+    "msk_t2_output_columns": {
+      "x": 330,
+      "y": 160
+    },
+    "tgt_t2_output_columns": {
+      "x": 640,
+      "y": 160
+    },
+    "exp_t3_empty": {
+      "x": 330,
+      "y": 300
+    },
+    "msk_t3_nulls": {
+      "x": 600,
+      "y": 300
+    },
+    "tgt_t3_nulls": {
+      "x": 880,
+      "y": 300
+    },
+    "msk_t4_conditional": {
+      "x": 330,
+      "y": 440
+    },
+    "tgt_t4_conditional": {
+      "x": 640,
+      "y": 440
+    },
+    "src_invalid": {
+      "x": 60,
+      "y": 600
+    },
+    "msk_t5_errors": {
+      "x": 330,
+      "y": 600
+    },
+    "tgt_t5_errors": {
+      "x": 640,
+      "y": 600
+    }
+  }
+}

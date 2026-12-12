@@ -9,6 +9,7 @@ from the map and is never reported as a mismatch.
   Filter, Sorter, Remove Null Rows, Deduplicate, Data Validation, Row Existence (primary input)   unchanged; Union: the first input
   Hash Key, Surrogate Key                   unchanged, plus the new field
   Web Service (M33)                         incoming fields keep their type; response columns have their chosen type
+  Masking (M35)                             untouched columns keep their type; a masked column has its rule's output datatype where it is known
   Rank (M32)                                unchanged, plus the rank field with its chosen datatype
   Joiner            as chosen in its output columns
   Aggregator        group-by keeps its type; count is integer; average is decimal (float for float); sum / min / max keep the field's type
@@ -45,6 +46,8 @@ def out_types(op, names, up):
         return _kept(names, getattr(op, "types", {}) or {})
     if kind in ("filter", "sorter", "remove_null_rows", "deduplicate", "data_validation", "transaction_control"):   # M34: Transaction Control adds and removes nothing
         return _kept(names, first)
+    if kind == "masking":                             # M35: untouched columns keep their type; a masked column has the type its rule produces (when known)
+        return _kept(names, getattr(op, "out_type_map", {}) or {})
     if kind == "row_existence":                       # only primary fields leave
         return _kept(names, ((up or {}).get("primary") or [{}])[0])
     if kind == "lookup":                              # M30: incoming fields keep their type; a return field has one only when it was given (see ops_lookup)

@@ -410,6 +410,11 @@ def preview_node(spec, node_id, data_root=".", connections=None, params=None, ro
         outputs = [side(port, port, (node_id, port)) for port in op.output_ports]
 
     op = plan.ops.get(node_id)
+    if not target and getattr(op, "kind", "") == "masking":      # M35: the Input side of a Masking node never shows the values it is about to mask
+        hidden = sorted({r.column for r in getattr(op, "rules", [])})
+        for side_ in inputs:
+            side_["rows"] = [{k: ("***" if k in hidden and v is not None else v) for k, v in r.items()} for r in side_["rows"]]
+            side_["redacted_columns"] = hidden
     if target:
         st = {"rows_in": inputs[0]["row_count"], "rows_out": 0, "rejected": 0, "filtered": 0}
         rej = {"count": 0, "sample": []}

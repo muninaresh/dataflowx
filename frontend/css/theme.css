@@ -530,6 +530,35 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .tc-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted, inherit); }
 .tc-functions { margin-top: 4px; }
 
+/* ---- M35: Masking transformation panel (reuses the lkp-* card look; only what is new is here) ---- */
+.msk-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; background: var(--surface-2, #f1f5f9); border: 1px solid var(--border); }
+.msk-note svg { flex: none; margin-top: 2px; }
+.msk-warn { display: block; color: #92400e; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.msk-warn[hidden] { display: none; }
+.msk-itr { display: grid; grid-template-columns: 44px minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.6fr); gap: 8px; align-items: center; }
+.msk-otr { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.6fr); gap: 8px; align-items: center; }
+.msk-inputlist, .msk-outlist { max-height: 260px; overflow-y: auto; }
+.msk-itr.is-masked, .msk-otr.is-masked, .msk-otr.is-new { background: color-mix(in srgb, #db2777 7%, transparent); }
+.msk-table { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.msk-main { display: grid; grid-template-columns: 34px minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 0.9fr) 34px; gap: 8px; align-items: center; min-width: 0; }
+.msk-main select, .msk-main input[type="text"], .msk-fields select, .msk-fields input[type="text"], .msk-branch-head select, .msk-branch-head input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
+.msk-cell { min-width: 0; overflow-wrap: anywhere; }
+.msk-rule { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.msk-rule.is-off { opacity: 0.6; }
+.msk-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; min-width: 0; }
+.msk-fields > .lkp-field { flex: 1 1 140px; min-width: 0; }
+.msk-fields > .msk-narrow, .msk-branch-head > .msk-narrow { flex: 0 1 170px; }
+.msk-fields > .msk-grow, .msk-branch-head > .msk-grow { flex: 2 1 240px; }
+.msk-check { flex-direction: row; align-items: center; gap: 8px; }
+.msk-branch { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-left: 3px solid #db2777; background: var(--surface-2, #f8fafc); border-radius: 4px; min-width: 0; }
+.msk-branch-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; min-width: 0; }
+.msk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 760px) { .msk-two { grid-template-columns: minmax(0, 1fr); } }
+.msk-help { margin: 0; }
+.msk, .msk-inputs, .msk-outputs, .msk-rules, .msk-det { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.msk-status { white-space: normal; }
+@media (max-width: 900px) { .msk-main { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); } .msk-main .msk-head, .msk-head { display: none; } }
+
 /* ---------- M33: Web Service transformation panel (ws_ui.js). All classes start with ws- (the cards reuse lkp-*) ---------- */
 .ws { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ws input[type=text], .ws input[type=password], .ws select { height: 34px; padding: 0 10px; width: 100%; min-width: 0; font-size: 13px; }
