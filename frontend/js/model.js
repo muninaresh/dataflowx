@@ -5,6 +5,7 @@ import { isGeneric, concreteTypeFor, endpointSummary } from "./endpoint.js";
 import { cleanSqlConfig } from "./sql_logic.js";
 import { cleanRank, rankDefaults, rankSummary } from "./rank_logic.js";
 import { cleanMasking, maskingDefaults, maskingSummary } from "./masking_logic.js";
+import { cleanNormalizer, normalizerDefaults, normalizerSummary } from "./normalizer_logic.js";
 import { cleanTxn, txnDefaults, txnSummary } from "./txn_logic.js";
 import { cleanWs, wsDefaults, wsSummary } from "./ws_logic.js";
 
@@ -136,6 +137,8 @@ export const NODE_TYPES = {
     defaults: () => txnDefaults() },                                           // M34
   masking: { label: "Masking", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "msk",
     defaults: () => maskingDefaults() },                                       // M35
+  normalizer: { label: "Normalizer", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "nrm",
+    defaults: () => normalizerDefaults() },                                    // M36
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
   csv_target: { label: "CSV file target (legacy)", legacy: true, group: "Targets", inPorts: P1, outputs: 0, color: "#a5573a", prefix: "tgt",
     defaults: () => ({ path: "", strategy: "truncate_load", confirm_truncate: true, fields: [] }) },
@@ -318,6 +321,7 @@ export function cleanConfig(type, config) {
   if (type === "rank") cleanRank(c);                                          // M32
   if (type === "transaction_control") cleanTxn(c);                            // M34
   if (type === "masking") cleanMasking(c);                                    // M35
+  if (type === "normalizer") cleanNormalizer(c);                              // M36
   if (type === "web_service") return cleanWs(c);                              // M33: credentials are kept only as secret references
   if (type === "router") cleanRouter(c);
   if (type === "lookup") cleanLookup(c);
@@ -416,6 +420,11 @@ export function cleanConfig(type, config) {
   if (type === "flatten") {
     if (Array.isArray(config.keep_fields)) cleaned.keep_fields = config.keep_fields.filter(Boolean);   // an empty list means "keep no incoming field": it must not be dropped
     else delete cleaned.keep_fields;
+  }
+  if (type === "normalizer") {                                                   // M36: "" (no occurrence field) and [] (no group yet / keep nothing) mean something: dropEmpty must not remove them
+    cleaned.occurrence_field = c.occurrence_field;
+    cleaned.groups = c.groups || [];
+    if (Array.isArray(c.keep)) cleaned.keep = c.keep; else delete cleaned.keep;
   }
   if (Array.isArray(config && config.ports) && !cleaned.ports) cleaned.ports = [];   // an empty port list is still the port style
   return cleaned;
@@ -654,6 +663,7 @@ export function summary(node) {
     case "rank": return rankSummary(c);                                     // M32
     case "transaction_control": return txnSummary(c);                       // M34
     case "masking": return maskingSummary(c);                               // M35
+    case "normalizer": return normalizerSummary(c);                         // M36
     case "web_service": return wsSummary(c);                                // M33
     case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }
     case "lookup": {

@@ -11,6 +11,7 @@ from .ops_keys import KEY_OPS
 from .ops_lookup import LOOKUP_OPS
 from .ops_masking import MASKING_OPS
 from .ops_multi import MULTI_OPS
+from .ops_normalizer import NORMALIZER_OPS
 from .ops_quality import QUALITY_OPS
 from .mysql_ops import MYSQL_OPS
 from .ops_dedup import DEDUP_OPS
@@ -24,7 +25,7 @@ from .ops_window import WINDOW_OPS
 from .pg_ops import PG_OPS
 
 ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS,
-           **WINDOW_OPS, **RANK_OPS, **ROUTER_OPS, **LOOKUP_OPS, **SQL_OPS, **WEB_SERVICE_OPS, **TXN_OPS, **MASKING_OPS, **UNRESOLVED_OPS}
+           **WINDOW_OPS, **RANK_OPS, **ROUTER_OPS, **LOOKUP_OPS, **SQL_OPS, **WEB_SERVICE_OPS, **TXN_OPS, **MASKING_OPS, **NORMALIZER_OPS, **UNRESOLVED_OPS}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 

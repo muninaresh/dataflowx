@@ -530,6 +530,31 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .tc-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted, inherit); }
 .tc-functions { margin-top: 4px; }
 
+/* ---------- M36: Normalizer properties (normalizer_ui.js). All classes start with nrm-; the cards reuse the lkp- card look ---------- */
+.nrm-in, .nrm-out, .nrm-opts { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.nrm-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.nrm-gen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 760px) { .nrm-row2, .nrm-gen { grid-template-columns: minmax(0, 1fr); } }
+.nrm-itr { grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1.2fr); }
+.nrm-ctr { grid-template-columns: 34px minmax(0, 1.6fr) minmax(0, 0.8fr) 84px 84px; }
+.nrm-otr { grid-template-columns: 30px minmax(0, 1.5fr) minmax(0, 0.8fr) minmax(0, 1.3fr); }
+.nrm-itr.is-rep { background: color-mix(in srgb, #0891b2 7%, transparent); }
+.nrm-inlist, .nrm-outlist { max-height: 240px; overflow-y: auto; }
+.nrm-ctr select, .nrm-ctr input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
+.nrm-role { color: var(--text-2); font-size: 12px; }
+.nrm-tag { color: #0891b2; font-weight: 700; }
+.nrm-index { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; }
+.nrm-k-value { box-shadow: inset 3px 0 0 #0891b2; } .nrm-k-occurrence, .nrm-k-group, .nrm-k-source { box-shadow: inset 3px 0 0 #a855f7; }
+.nrm-groups { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.nrm-group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); min-width: 0; }
+.nrm-group.off { opacity: .7; }
+.nrm-ghead { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 30px; gap: 8px; align-items: end; }
+.nrm-ghead .lkp-field, .nrm-ghead select, .nrm-ghead input[type="text"] { min-width: 0; width: 100%; box-sizing: border-box; }
+.nrm-acts { gap: 0; justify-content: flex-end; }
+.nrm-semantics { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12.5px; line-height: 18px; }
+.nrm-stats:empty { display: none; }
+@media (max-width: 760px) { .nrm-ghead { grid-template-columns: 24px minmax(0, 1fr) 30px; } }
+
 /* ---- M35: Masking transformation panel (reuses the lkp-* card look; only what is new is here) ---- */
 .msk-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; background: var(--surface-2, #f1f5f9); border: 1px solid var(--border); }
 .msk-note svg { flex: none; margin-top: 2px; }
@@ -600,4 +625,3 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .ws-keepitem input { width: 15px !important; height: 15px !important; }
 .ws-tr input[type=checkbox] { width: 16px; height: 16px; }
 .ws-table-wrap, .ws-map-wrap, .ws-disc-wrap, .ws-body, .ws-resp, .ws-err, .ws-adv, .ws-test { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-

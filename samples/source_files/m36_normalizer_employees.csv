@@ -1,0 +1,4 @@
+EMP_ID,EMP_NAME,SKILL_1,SKILL_2,CERT_1,CERT_2
+1,John,Java,Python,AWS,Azure
+2,Asha,Go,,GCP,
+3,Ravi,,,AWS,Azure

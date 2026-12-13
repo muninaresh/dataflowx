@@ -3,7 +3,7 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M35** (Masking transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M36** (Normalizer transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
 ## Milestone index
 
@@ -11,6 +11,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M36 | **Normalizer transformation**: repeating columns / groups of columns become rows; several groups sequential or aligned (never a Cartesian product); NULL / empty handling; occurrence numbers; datatype conversion with rejects | [NOTES.md](NOTES.md#version-m36-normalizer-transformation), [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md), sample `samples/m36_normalizer_test_mapping.json` |
 | M35 | **Masking transformation**: eight irreversible masking techniques per column, conditions, deterministic (keyed) or secure-random mode, no original values in logs / rejects / previews | [NOTES.md](NOTES.md#version-m35-masking-transformation), sample `samples/m35_masking_transformation_test.json` |
 | M34 | Transaction Control transformation (commit / rollback decided row by row for database targets) | [NOTES.md](NOTES.md#version-m34-transaction-control-transformation), sample `samples/m34_tc_transaction_control_test.json` |
 | M33 | Web Service transformation (REST call per row, values from the JSON answer added to the row) | [NOTES.md](NOTES.md#version-m33-web-service-transformation), [docs/WEB_SERVICE_TRANSFORMATION.md](docs/WEB_SERVICE_TRANSFORMATION.md), sample `samples/m33_webservice_transformation_test.json` |
@@ -36,7 +37,8 @@ Every transformation in the designer palette (`frontend/js/model.js`, alphabetic
 | `hash_key` | Hash Key | M13 |
 | `joiner` | Joiner | early |
 | `lookup` | Lookup | M21 (workspace M30) |
-| `masking` | **Masking** | **M35** |
+| `masking` | Masking | M35 |
+| `normalizer` | **Normalizer** | **M36** |
 | `pivot` | Pivot | M14 |
 | `rank` | Rank | M32 |
 | `remove_null_rows` | Remove Null Rows | M13 |
@@ -52,6 +54,9 @@ Every transformation in the designer palette (`frontend/js/model.js`, alphabetic
 | `window` | Window | M21 |
 
 Sources and targets: the standard Source and Target (M22) plus the legacy CSV / PostgreSQL / MySQL nodes, which are not offered in the palette.
+
+### M36 Normalizer in short
+Turns repeating columns (`PHONE_1, PHONE_2, PHONE_3`) or repeating groups of columns into rows; the other fields are copied to every output row. **Fully implemented:** any number of groups with free names, output fields and occurrence numbers; output datatype `auto` (common type) or chosen (with conversion, bad values reject the record); NULL, empty-text and spaces-only handling; occurrence field with `position` or `sequence` numbering; group-identifier and source-column-name fields; several groups **sequential** (sum of rows) or **aligned** (zipped), never a Cartesian product; design-time validation with readable messages; output fields and datatypes visible to later transformations before a run; properties panel (General, Input fields, Repeating groups, Output fields, Processing options, validation list, last-run statistics); Data Preview (same operator as the run); lineage; save / reload; sample mapping `M36_Normalizer_Test_Mapping` (six scenarios) also offered as a starter template. **Not implemented:** an enable / disable switch (the engine has none), nested / hierarchical repeating structures (use Flatten / Explode), a Cartesian product of groups. Reference: [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md).
 
 ### M35 Masking in short
 Protects sensitive columns while data flows through a mapping. **Irreversible masking, not encryption.** Per column: full, partial, character replacement, random, NULL, constant, format-preserving (phone, email, date, numeric, alphanumeric) and conditional masking (branches with conditions in the normal expression language); optional new output column; NULL / empty / error handling; non-deterministic (OS secure random) or deterministic (keyed HMAC-SHA-256 pseudonymization, key given only as a reference `env:DFX_SECRET_...`). Original values are never written to logs, reject files, run results or the Data Preview input side. Test mapping: **M35_MASKING_TRANSFORMATION_TEST** (`samples/m35_masking_transformation_test.json`, also the starter template "Sample: M35_MASKING_TRANSFORMATION_TEST"); tests `tests/test_masking_m35.py`, `tests/ui/m35.test.js`, `tests/test_docs_sync.py`; real-stack checks `tests/browser/m35_api_check.py` and `tests/browser/m35_ui.mjs`. Details: [NOTES.md](NOTES.md#version-m35-masking-transformation).
@@ -774,3 +779,4 @@ M32 Rank transformation: see the "Version M32" section of `NOTES.md`. Sample map
 M33 Web Service transformation (REST calls inside a mapping): see the "Version M33" section of `NOTES.md` and `docs/WEB_SERVICE_TRANSFORMATION.md`. Sample mapping `samples/m33_webservice_transformation_test.json` (also a starter template; run the local mock with `python3 -m tests.mock_ws_server --port 8089`); tests `tests/test_webservice_m33*.py`, `tests/ui/m33.test.js`, and against a running stack `tests/api_smoke_m33.py` and `tests/browser_m33.py`.
 
 M35 Masking transformation: see the "Version M35" section of `NOTES.md` and the milestone index at the top of this file. Sample mapping `samples/m35_masking_transformation_test.json`; tests `tests/test_masking_m35.py`, `tests/ui/m35.test.js`, `tests/test_docs_sync.py`.
+M36 Normalizer transformation: see the "Version M36" section of `NOTES.md`, [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md) and the milestone index at the top of this file. Sample mapping `samples/m36_normalizer_test_mapping.json` (`M36_Normalizer_Test_Mapping`, six scenarios, files `samples/source_files/m36_normalizer_*.csv`); tests `tests/test_normalizer_m36.py`, `tests/ui/m36.test.js`; real-browser checks `tests/browser/m36_api_check.py`, `m36_ui.mjs`.
