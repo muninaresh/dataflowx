@@ -1,0 +1,6 @@
+EMP_ID,EMP_NAME,SKILL_1,SKILL_2,SKILL_3
+101,John,Java,Python,SQL
+102,David,Python,,
+103,Sarah,Java,SQL,
+104,Michael,,,
+105,Priya,Python,Java,Scala

@@ -1,0 +1,567 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m36_normalizer_test_mapping",
+  "name": "M36_Normalizer_Test_Mapping",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m36_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_skills",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m36_normalizer_skills.csv",
+        "schema": {
+          "EMP_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "nrm_t1_skills",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t1 (the brief): SKILL_1..3 -> SKILL + OCCURRENCE, NULL and empty values skipped",
+        "groups": [
+          {
+            "name": "SKILL",
+            "output": "SKILL",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SKILL_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "occurrence_field": "OCCURRENCE",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "multi_group": "sequential",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t1_skills",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t1_skills.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "exp_t1b_check",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "SKILL_LENGTH",
+            "expr": "LENGTH(SKILL)",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_t1b_expression",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t1b_expression.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "src_customers",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m36_normalizer_customers.csv",
+        "schema": {
+          "CUSTOMER_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "nrm_t2_phones",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t2: PHONE_1..3 -> PHONE_NUMBER + PHONE_TYPE (name of the input column); no occurrence field",
+        "groups": [
+          {
+            "name": "PHONE",
+            "output": "PHONE_NUMBER",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "PHONE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "PHONE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "PHONE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "source_field": "PHONE_TYPE",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "multi_group": "sequential",
+        "occurrence_numbering": "position",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject",
+        "occurrence_field": ""
+      }
+    },
+    {
+      "id": "tgt_t2_phones",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t2_phones.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "src_employees",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m36_normalizer_employees.csv",
+        "schema": {
+          "EMP_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "nrm_t3_sequential",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t3: two groups, sequential: every group expands on its own, the other group's field is NULL",
+        "groups": [
+          {
+            "name": "SKILL",
+            "output": "SKILL",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SKILL_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "name": "CERT",
+            "output": "CERT",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "CERT_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "CERT_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "group_field": "GROUP_NAME",
+        "occurrence_field": "OCCURRENCE",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "occurrence_numbering": "position",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t3_sequential",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t3_sequential.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t4_align",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t4: two groups, aligned: row k holds the k-th SKILL and the k-th CERT (NULL when a group has fewer values)",
+        "groups": [
+          {
+            "name": "SKILL",
+            "output": "SKILL",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SKILL_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "name": "CERT",
+            "output": "CERT",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "CERT_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "CERT_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "align",
+        "occurrence_field": "ROW_NO",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "occurrence_numbering": "sequence",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t4_align",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t4_align.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "src_scores",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m36_normalizer_scores.csv",
+        "schema": {}
+      }
+    },
+    {
+      "id": "nrm_t5_scores",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t5: scores converted to integer; 'abc' cannot be converted: that input record is rejected",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "integer",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "occurrence_field": "ATTEMPT",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "on_error": "reject",
+        "multi_group": "sequential",
+        "occurrence_numbering": "position",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error"
+      }
+    },
+    {
+      "id": "tgt_t5_scores",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t5_scores.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "src_skills_raw",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m36_normalizer_skills.csv",
+        "schema": {
+          "EMP_ID": "integer"
+        },
+        "empty_as_null": false
+      }
+    },
+    {
+      "id": "nrm_t6_keep_empty",
+      "type": "normalizer",
+      "config": {
+        "description": "Scenario t6: empty text is kept as a value (the source keeps empty text), and a record without any row still gives one row",
+        "groups": [
+          {
+            "name": "SKILL",
+            "output": "SKILL",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SKILL_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SKILL_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "occurrence_field": "OCCURRENCE",
+        "null_handling": "skip",
+        "empty_handling": "keep",
+        "blank_handling": "as_empty",
+        "empty_record": "keep_one",
+        "multi_group": "sequential",
+        "occurrence_numbering": "position",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "exp_t6_len",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "SKILL_LENGTH",
+            "expr": "LENGTH(SKILL)",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_t6_keep_empty",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m36_t6_keep_empty.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_skills.out",
+      "to": "nrm_t1_skills.in"
+    },
+    {
+      "from": "nrm_t1_skills.out",
+      "to": "tgt_t1_skills.in"
+    },
+    {
+      "from": "nrm_t1_skills.out",
+      "to": "exp_t1b_check.in"
+    },
+    {
+      "from": "exp_t1b_check.out",
+      "to": "tgt_t1b_expression.in"
+    },
+    {
+      "from": "src_customers.out",
+      "to": "nrm_t2_phones.in"
+    },
+    {
+      "from": "nrm_t2_phones.out",
+      "to": "tgt_t2_phones.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "nrm_t3_sequential.in"
+    },
+    {
+      "from": "nrm_t3_sequential.out",
+      "to": "tgt_t3_sequential.in"
+    },
+    {
+      "from": "src_employees.out",
+      "to": "nrm_t4_align.in"
+    },
+    {
+      "from": "nrm_t4_align.out",
+      "to": "tgt_t4_align.in"
+    },
+    {
+      "from": "src_scores.out",
+      "to": "nrm_t5_scores.in"
+    },
+    {
+      "from": "nrm_t5_scores.out",
+      "to": "tgt_t5_scores.in"
+    },
+    {
+      "from": "src_skills_raw.out",
+      "to": "nrm_t6_keep_empty.in"
+    },
+    {
+      "from": "nrm_t6_keep_empty.out",
+      "to": "exp_t6_len.in"
+    },
+    {
+      "from": "exp_t6_len.out",
+      "to": "tgt_t6_keep_empty.in"
+    }
+  ],
+  "layout": {
+    "src_skills": {
+      "x": 60,
+      "y": 20
+    },
+    "nrm_t1_skills": {
+      "x": 330,
+      "y": 20
+    },
+    "tgt_t1_skills": {
+      "x": 620,
+      "y": 20
+    },
+    "exp_t1b_check": {
+      "x": 620,
+      "y": 120
+    },
+    "tgt_t1b_expression": {
+      "x": 880,
+      "y": 120
+    },
+    "src_customers": {
+      "x": 60,
+      "y": 260
+    },
+    "nrm_t2_phones": {
+      "x": 330,
+      "y": 260
+    },
+    "tgt_t2_phones": {
+      "x": 620,
+      "y": 260
+    },
+    "src_employees": {
+      "x": 60,
+      "y": 380
+    },
+    "nrm_t3_sequential": {
+      "x": 330,
+      "y": 380
+    },
+    "tgt_t3_sequential": {
+      "x": 620,
+      "y": 380
+    },
+    "nrm_t4_align": {
+      "x": 330,
+      "y": 500
+    },
+    "tgt_t4_align": {
+      "x": 620,
+      "y": 500
+    },
+    "src_scores": {
+      "x": 60,
+      "y": 620
+    },
+    "nrm_t5_scores": {
+      "x": 330,
+      "y": 620
+    },
+    "tgt_t5_scores": {
+      "x": 620,
+      "y": 620
+    },
+    "src_skills_raw": {
+      "x": 60,
+      "y": 740
+    },
+    "nrm_t6_keep_empty": {
+      "x": 330,
+      "y": 740
+    },
+    "exp_t6_len": {
+      "x": 620,
+      "y": 740
+    },
+    "tgt_t6_keep_empty": {
+      "x": 880,
+      "y": 740
+    }
+  }
+}

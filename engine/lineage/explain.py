@@ -140,6 +140,12 @@ def _sentence(n, p, value_ups, ctx_ups, label, nodes, ports, tname, is_target, i
         if kind == "direct":
             return f"{lab} passes {col} through unchanged (no masking rule for it)."
         return f"{lab} writes {col} as an irreversibly masked value ({str(pr.get('technique', '')).replace('_', ' ')} masking)" + (f", reading {src_text}" if src_text and kind == "derived" else "") + "."
+    if t == "normalizer":
+        if kind == "derived":
+            return f"{lab} writes {col} from the repeating columns {src_text or ', '.join(pr.get('normalized_columns') or [])}: one output row per value that is kept."
+        if kind == "generated":
+            return f"{lab} generates {col} (group identifier, source column name or occurrence number of the repeating value)."
+        return f"{lab} passes {col} through unchanged and repeats it on every output row of the record."
     if t == "transaction_control":
         return f"{lab} passes {col} through unchanged; {_q(pr.get('expression'))} only decides where the target commits or rolls back its transaction."
     if t == "router":

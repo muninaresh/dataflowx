@@ -11,6 +11,8 @@ PostgreSQL (and MariaDB/MySQL), the backend running, and a headless Chromium. No
 | `m34_api_check.py` | Through the REAL backend: register, stored connection, save, reload, `/analyze` of invalid expressions, `/validate`, draft runs |
 | `m34_ui.mjs` | 76 checks in the browser: palette, panel, constants, fields, validation, long expression layout, canvas connect / rename / delete, save + reload, regression over every palette entry |
 | `m34_baseline_compare.mjs` | Adds every palette entry on two servers (untouched M33 vs M34) and prints console errors / overflow side by side |
+| `m36_api_check.py` | 30 checks through the real backend: save / reload / list / validate of the Normalizer test mapping, engine validation messages through `/analyze`, preview, run, output files and reject file compared with the expected rows |
+| `m36_ui.mjs` | 78 checks in the browser (headless Chromium): palette, drag and drop, ports and links, panel sections and controls, discovery, validation messages, downstream Expression fields, save + reload, sample nodes, Data Preview, validate / run from the UI, regression over every palette entry, console errors. Run at 1912 x 927 (`W` / `H` change the viewport) |
 
 Paths inside the scripts assume the layout used during M34 (`/tmp/br`, `/tmp/ids.json`, `/tmp/sess.json`, backend on port 8765). Adjust them to your machine.
 The connection must be called `db_...` (standard naming) when created through the API; the shipped sample names `demo_pg` like the other PostgreSQL samples.

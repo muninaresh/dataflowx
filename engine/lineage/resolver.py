@@ -191,6 +191,24 @@ class Index:
                 else:
                     out += ([f] if c.get("keep_original") else []) + [r["output"]]
             return out
+        if t == "normalizer":                               # M36: same naming rules as the operator (engine/ops_normalizer.py)
+            base = self.fields(nid)
+            if base is None:
+                return None
+            groups = [g for g in (c.get("groups") or []) if isinstance(g, dict) and g.get("enabled", True) is not False]
+            used = set()
+            outs = []
+            for g in groups:
+                for col in g.get("columns") or []:
+                    cn = col if isinstance(col, str) else (col.get("column") if isinstance(col, dict) and col.get("enabled", True) is not False else None)
+                    if cn:
+                        used.add(cn)
+                o = g.get("output") or g.get("name")
+                if o and o not in outs:
+                    outs.append(o)
+            keep = [f for f in base if f not in used] if c.get("keep") is None else [f for f in c["keep"] if f in base]
+            gen = [n for n in (c.get("group_field"), c.get("source_field"), c.get("occurrence_field", "OCCURRENCE")) if n]
+            return keep + outs + gen
         if t == "row_existence":
             return self.fields(nid, "primary") if not c.get("output_columns") else list(c["output_columns"])
         if t in ("filter", "sorter", "router", "remove_null_rows", "deduplicate", "transaction_control"):

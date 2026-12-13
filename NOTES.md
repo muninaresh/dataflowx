@@ -1,5 +1,55 @@
 # DataFlowX – implementation notes
 
+## Version M36: Normalizer Transformation
+
+**Baseline:** M35. A new transformation, **Normalizer** (`normalizer`), that turns repeating columns (`SKILL_1, SKILL_2, SKILL_3`) or repeating groups of columns into rows. It runs through the one existing execution path (an operator in `engine/`, registered like the others), the designer, save / reload, validation, Data Preview, lineage and the run results. Reference for users: [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md). *This entry is placed first, as for every milestone since M27 (newest first).*
+
+### Implementation summary
+- **Operator** `engine/ops_normalizer.py` (`NormalizerOp`, kind `normalizer`): streaming, one input / one output, one input record gives at most as many rows as it has repeating columns. Groups with free names, output fields, per-column occurrence numbers (unique, whole, >= 1), `enabled` per group and per column.
+- **Several groups, defined and explicit:** `sequential` (default; each group expands on its own, other groups' fields are NULL, rows = sum) or `align` (zipped by row number, rows = longest group). A Cartesian product is not offered. Groups may share an output field in sequential mode when datatypes agree; aligned groups need distinct output fields and cannot use group / source fields.
+- **NULL / empty handling:** `null_handling` skip | emit; `empty_handling` skip | keep | null; `blank_handling` as_empty | as_value; `empty_record` drop | keep_one; `missing_columns` error | ignore; `on_error` reject | null. Zero and `false` are values, not empty.
+- **Generated fields:** occurrence (integer, `position` or `sequence` numbering), optional group identifier and **source column name** fields (`PHONE_TYPE` = `PHONE_2`).
+- **Datatypes:** `auto` = common type of the group's columns (integer < decimal < float, other mixes refused until a type is chosen), or a chosen type with conversion; an unconvertible value rejects the whole input record (`NORMALIZER_ERROR`), or becomes NULL with `on_error: null`.
+- **Metadata:** output names, order and datatypes are computed at design time (engine `types.py`, browser `types.js`, lineage resolver), so later transformations and targets see them before a run; an Expression that uses a repeating column after the Normalizer is reported.
+- **Lineage:** output values are *derived* from the repeating columns of their group, kept fields pass through, generated fields are marked generated.
+- **Statistics:** `details` = values_written, values_skipped, records_without_output (+ values set to NULL after failed conversion); balanced check rows in = processed + rejected, rows out = emitted.
+- **Designer:** palette entry (Transformations, alphabetical between Masking and Pivot, own icon), drag and drop, canvas summary text, panel with the sections General, Input fields (Keep tickboxes, datatypes, role), Repeating groups (table per group: on, input column, datatype, occurrence, move up / down, remove; *Add input column*, *Add repeating group*, *Find repeating columns* = discovery of `stem + number` columns without fixed names), Output fields (schema table plus occurrence / group / source field names), Processing options (with a plain-language sentence of what the settings mean), validation list (own checks and the engine's words), last-run statistics. Starter template `normalizer_sample` (= the sample mapping).
+- **Preview:** the existing Data Preview runs the same operator on the sample, so preview and run give the same rows (checked for the 9-row test case: 5 input rows, 9 output rows). No separate preview card inside the panel: the Data Preview tab is the preview.
+
+### Files created
+`engine/ops_normalizer.py`, `frontend/js/normalizer_logic.js`, `frontend/js/normalizer_ui.js`, `docs/NORMALIZER_TRANSFORMATION.md`, `samples/m36_normalizer_test_mapping.json`, `samples/source_files/m36_normalizer_{skills,customers,employees,scores}.csv`, `tests/test_normalizer_m36.py`, `tests/ui/m36.test.js`, `tests/browser/m36_api_check.py`, `tests/browser/m36_ui.mjs`.
+
+### Files modified (smallest possible, backward compatible)
+`engine/spec.py` (registry: one import, one entry), `engine/types.py` (one branch + doc line), `engine/lineage/resolver.py`, `engine/lineage/analyzers.py` (analyzer, label, properties), `engine/lineage/explain.py` (sentence), `frontend/js/model.js` (palette entry, defaults, clean, summary; keeps `""` / `[]` that dropEmpty would remove), `frontend/js/forms.js` (panel case), `frontend/js/types.js` (propagation), `frontend/js/node_icons.js`, `frontend/js/components.js` (`normalize` icon), `frontend/js/designer.js` (editable name field, as for Masking), `frontend/js/templates.js` (template), `frontend/css/theme.css` (`.nrm-*` block placed between the M32 and M35 blocks, because two older tests scan fixed regions of the file), `README.md`, `NOTES.md`, `tests/browser/README.md`.
+**Existing tests touched (three expectations extended, nothing weakened or skipped):** `tests/ui/m27.test.js` (alphabetical order list now contains `normalizer`), `tests/ui/render.test.js` (palette count 25 -> 26, as M35 did 24 -> 25), `tests/test_sample_paths.py` (the new sample is in the list of shipped samples).
+
+### Test mapping `M36_Normalizer_Test_Mapping` (`samples/m36_normalizer_test_mapping.json`)
+Six scenarios in one mapping. t1 the brief (Source -> Normalizer -> Target, plus Normalizer -> Expression -> Target): the 5 employees give exactly the 9 expected rows, 104 none. t2 phones with `PHONE_TYPE`. t3 SKILL + CERT sequential with `GROUP_NAME`. t4 the same aligned. t5 integer conversion with one rejected record. t6 empty text kept (source keeps empty text) and `keep_one`. **Note on NULL in the sample files:** the CSV Source reads empty cells as NULL (its default), so NULL is an empty cell, not the word `NULL`.
+
+### Tests added and actual results (this build, Ubuntu 24, Python 3.12, Node 22, local PostgreSQL 16, headless Chromium)
+- `tests/test_normalizer_m36.py`: **68 tests, all pass.** The brief's example, phones, product example, free names; NULL / empty / blank / zero; occurrence position / sequence / custom / reordered / 200 occurrences; sequential vs aligned vs shared output vs disabled group (no product: employee with 0 skills + 2 certs gives 2 rows); datatypes (convert, reject, null, auto, incompatible); the validation cases (every message of the list in the reference doc); runner balance and statistics, small batches, validation stops the run before any write, fields and types in the plan, downstream Expression and its error, 100,000 records streamed (200,000 rows); preview = run; lineage; all six scenarios of the shipped mapping run for real and every output file compared with rows written by hand; JS designer model -> save -> reload -> engine run.
+- `tests/ui/m36.test.js`: **26 tests, all pass** (palette, lists equal to the engine's, defaults, cleaning, summary, output columns / datatype propagation equal to the engine's for all six sample nodes, messages checked against the engine's, discovery, template = sample, save / load, panel interaction, CSS scoping).
+- Real backend + PostgreSQL: `m36_api_check.py` **30 / 30**. Real browser: `m36_ui.mjs` **78 / 78 at 1912 x 927 and at 1366 x 768**.
+- Browser findings fixed during the run: (1) "Several groups" stayed disabled after adding a second group (stale state; now redrawn, plus a unit test); (2) `occurrence_field: ""` (= none) was dropped on save and would have come back as `OCCURRENCE` (model.js now keeps it; unit test); (3) an unsupported, disabled "Enabled" tickbox was removed from the panel.
+
+### Final results (last full run)
+- Python, whole project: **1656 tests, 23 skipped (need Docker / MySQL / network), 1 failure that is not from M36**: `tests.test_sample_paths.test_no_sample_file_is_left_outside_the_two_folders` - the delivered ZIP still contains the stray `samples/orders_json.csv` (byte-identical to `samples/source_files/orders_json.csv`) that the M35 entry below says was removed. It was **not** deleted in M36 (not asked for); deleting it makes the test pass. The database-dependent tests were skipped in the unit run; the database path was exercised by the API check above.
+- JavaScript UI suite: **621 tests, 621 pass** (595 existing + 26 new). `render.test.js` "M10 Validate: a failing expression ..." failed intermittently in about 3 of 7 full parallel runs during this build and passes every time when run alone (`node --test render.test.js`): a timing-sensitive test under parallel load (M35 recorded the same), no M36 code is involved in it. The last full run had all 621 passing.
+
+### Regression
+All previously existing UI tests pass (see above). In the real browser every palette entry (all 26, including Source, Target, Expression, Lookup, Joiner, Aggregator, Sorter, Rank, Window, SQL Transformation, Web Service, Transaction Control, Masking) was added to the canvas and its panel rendered without horizontal overflow or console errors; no existing sample mapping was changed. **Not re-run in M36:** execution of the existing transformations against MySQL / PostgreSQL targets and real web services (no Docker / network here); they are covered only by the unchanged existing unit tests.
+
+### Known limitations and not implemented
+- No enable / disable switch for the node (the engine has none; the panel says so).
+- No nested / hierarchical repeating structures (Flatten / Explode does that) and no Cartesian product of groups.
+- Repeating columns are fixed at design time; *Find repeating columns* only proposes groups from names.
+- There is no separate preview card inside the panel; the existing Data Preview tab is used.
+- Aligned groups have no group / source field and always number by row.
+- Visual check was by screenshots of the 1912 x 927 and 1366 x 768 runs, not by pixel comparison.
+
+### Documentation (the README problem)
+README.md now names M36 as the current version, has the M36 row in the milestone index, `normalizer` in the transformation inventory, an "M36 Normalizer in short" section stating what is and is not implemented, and a pointer line at the end; `tests/test_docs_sync.py` (unchanged) passes. M1 - M35 text was not removed.
+
 ## Version M35: Masking Transformation
 
 **Baseline:** M34. A new transformation, **Masking** (`masking`), that protects sensitive columns while data flows through a mapping. It works through the whole product (designer, save / reload, validation, type propagation, planning, execution, preview, lineage, results), not only in the UI. Mappings without a Masking node behave exactly as before.
