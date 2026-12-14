@@ -3,7 +3,7 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M36** (Normalizer transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M37** (Sequence Generator transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
 ## Milestone index
 
@@ -11,6 +11,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M37 | **Sequence Generator transformation**: unique sequential numbers (`NEXTVAL`, `CURRVAL`) for every record; start value, increment (negative allowed), optional end value, cycle or `SEQUENCE_EXHAUSTED` error, SMALLINT / INTEGER / BIGINT / DECIMAL; scope `execution` (restart every run, continue across batches) or `persistent` (named sequence that continues between runs, safe for concurrent runs); design-time validation; own properties panel with saved settings, last-run values and stored position kept apart; test mapping `M37_Sequence_Generator_Test`. The engine has no partitions yet: values are unique and ordered inside a run, the allocator is tested for concurrent use | [NOTES.md](NOTES.md#version-m37-sequence-generator-transformation), [docs/SEQUENCE_GENERATOR.md](docs/SEQUENCE_GENERATOR.md) |
 | M36 | **Normalizer transformation**: repeating columns / groups of columns become rows; several groups sequential or aligned (never a Cartesian product); NULL / empty handling; occurrence numbers; datatype conversion with rejects | [NOTES.md](NOTES.md#version-m36-normalizer-transformation), [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md), sample `samples/m36_normalizer_test_mapping.json` |
 | M35 | **Masking transformation**: eight irreversible masking techniques per column, conditions, deterministic (keyed) or secure-random mode, no original values in logs / rejects / previews | [NOTES.md](NOTES.md#version-m35-masking-transformation), sample `samples/m35_masking_transformation_test.json` |
 | M34 | Transaction Control transformation (commit / rollback decided row by row for database targets) | [NOTES.md](NOTES.md#version-m34-transaction-control-transformation), sample `samples/m34_tc_transaction_control_test.json` |
@@ -38,12 +39,13 @@ Every transformation in the designer palette (`frontend/js/model.js`, alphabetic
 | `joiner` | Joiner | early |
 | `lookup` | Lookup | M21 (workspace M30) |
 | `masking` | Masking | M35 |
-| `normalizer` | **Normalizer** | **M36** |
+| `normalizer` | Normalizer | M36 |
 | `pivot` | Pivot | M14 |
 | `rank` | Rank | M32 |
 | `remove_null_rows` | Remove Null Rows | M13 |
 | `router` | Router | M21 |
 | `row_existence` | Row Existence | M17 |
+| `sequence_generator` | **Sequence Generator** | **M37** |
 | `sorter` | Sorter | early |
 | `sql_transform` | SQL Transformation | M31 |
 | `surrogate_key` | Surrogate Key | M13 |
@@ -54,6 +56,9 @@ Every transformation in the designer palette (`frontend/js/model.js`, alphabetic
 | `window` | Window | M21 |
 
 Sources and targets: the standard Source and Target (M22) plus the legacy CSV / PostgreSQL / MySQL nodes, which are not offered in the palette.
+
+### M37 Sequence Generator in short
+Gives every incoming record a unique, sequential whole number in two output columns, `NEXTVAL` (advances the sequence) and `CURRVAL` (the current value: the one just issued to the same record; never advances anything; Oracle / PostgreSQL meaning, not Informatica's). **Fully implemented and tested:** start value, increment (negative allowed, 0 refused), optional end value, cycle on / off (off: the run fails with `SEQUENCE_EXHAUSTED` and the targets roll back; on: values repeat by design; cycle needs an end value), data types SMALLINT / INTEGER / BIGINT (default) / DECIMAL(p,0) with overflow detection, sequence name, description, configurable output names; scope **execution** (restarts at the start value in every run and preview, continues across the internal batches of one run) or **persistent** (a named sequence stored in the data root, reserved in locked blocks, continues between runs, never reissues values of a failed run, refuses a changed definition, Data Preview never changes it); design-time validation with specific messages; ports and datatypes visible to later transformations before a run; lineage; Data Preview; a four-card properties panel (General, Sequence configuration, Ports, Sequence information with *saved settings*, *last run* and *stored sequence* kept visibly apart, no runtime numbers before a run). Test mapping: **M37_Sequence_Generator_Test** (`samples/m37_sequence_generator_test.json`, ten scenarios, also a starter template). **Partly implemented / not implemented:** the engine has no partitions or parallel branches, so inside one run values are unique and ordered; the allocator and the persistent store are tested with threads and separate processes (unique always, ordered only per user), but not inside a partitioned mapping; there is no workflow engine yet, so no workflow-level reset; persistent state is a file in the data root (one machine / shared file system with `flock`), without a reset button or sequence browser in the designer; designer input is limited to ±9,007,199,254,740,991 (engine and API: full range); the Results tab does not list run warnings (the cycle notice is in the node's last-run block, the API result and the log). Details: [docs/SEQUENCE_GENERATOR.md](docs/SEQUENCE_GENERATOR.md), "Version M37" in `NOTES.md`. Tests: engine 94, browser code 19, real backend 42 checks, real browser 95 checks (results and exact commands in `NOTES.md`).
 
 ### M36 Normalizer in short
 Turns repeating columns (`PHONE_1, PHONE_2, PHONE_3`) or repeating groups of columns into rows; the other fields are copied to every output row. **Fully implemented:** any number of groups with free names, output fields and occurrence numbers; output datatype `auto` (common type) or chosen (with conversion, bad values reject the record); NULL, empty-text and spaces-only handling; occurrence field with `position` or `sequence` numbering; group-identifier and source-column-name fields; several groups **sequential** (sum of rows) or **aligned** (zipped), never a Cartesian product; design-time validation with readable messages; output fields and datatypes visible to later transformations before a run; properties panel (General, Input fields, Repeating groups, Output fields, Processing options, validation list, last-run statistics); Data Preview (same operator as the run); lineage; save / reload; sample mapping `M36_Normalizer_Test_Mapping` (six scenarios) also offered as a starter template. **Not implemented:** an enable / disable switch (the engine has none), nested / hierarchical repeating structures (use Flatten / Explode), a Cartesian product of groups. Reference: [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md).
@@ -780,3 +785,4 @@ M33 Web Service transformation (REST calls inside a mapping): see the "Version M
 
 M35 Masking transformation: see the "Version M35" section of `NOTES.md` and the milestone index at the top of this file. Sample mapping `samples/m35_masking_transformation_test.json`; tests `tests/test_masking_m35.py`, `tests/ui/m35.test.js`, `tests/test_docs_sync.py`.
 M36 Normalizer transformation: see the "Version M36" section of `NOTES.md`, [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md) and the milestone index at the top of this file. Sample mapping `samples/m36_normalizer_test_mapping.json` (`M36_Normalizer_Test_Mapping`, six scenarios, files `samples/source_files/m36_normalizer_*.csv`); tests `tests/test_normalizer_m36.py`, `tests/ui/m36.test.js`; real-browser checks `tests/browser/m36_api_check.py`, `m36_ui.mjs`.
+M37 Sequence Generator transformation: see the "Version M37" section of `NOTES.md`, [docs/SEQUENCE_GENERATOR.md](docs/SEQUENCE_GENERATOR.md) and the milestone index at the top of this file. Sample mapping `samples/m37_sequence_generator_test.json` (`M37_Sequence_Generator_Test`, files `samples/source_files/m37_sequence_*.csv`; the deliberately failing end-value case is `tests/fixtures/m37_sequence_exhaustion_test.json`); tests `tests/test_sequence_m37.py`, `tests/ui/m37.test.js`; real-backend and real-browser checks `tests/browser/m37_api_check.py`, `m37_ui.py`.

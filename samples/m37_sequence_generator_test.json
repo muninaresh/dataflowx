@@ -1,0 +1,417 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m37_sequence_generator_test",
+  "name": "M37_Sequence_Generator_Test",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m37_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_orders",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m37_sequence_orders.csv",
+        "schema": {
+          "ORDER_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "src_empty",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m37_sequence_empty.csv",
+        "schema": {
+          "ORDER_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "seq_t1",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t1",
+        "description": "Basic: Start 1, Increment 1 (test case 1; also case 5, every record exactly one value)",
+        "start_value": 1,
+        "increment_by": 1
+      }
+    },
+    {
+      "id": "tgt_t1",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t1_basic.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t2",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t2",
+        "description": "Custom start value 1000 (test case 2)",
+        "start_value": 1000,
+        "increment_by": 1
+      }
+    },
+    {
+      "id": "tgt_t2",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t2_start1000.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t3",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t3",
+        "description": "Custom increment: Start 10, Increment 5 (test case 3)",
+        "start_value": 10,
+        "increment_by": 5
+      }
+    },
+    {
+      "id": "tgt_t3",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t3_increment5.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t4",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t4",
+        "description": "Negative increment: Start 100, Increment -10 (test case 4)",
+        "start_value": 100,
+        "increment_by": -10
+      }
+    },
+    {
+      "id": "tgt_t4",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t4_negative.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t5",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t5",
+        "description": "Every incoming record receives exactly one value (test case 5)",
+        "start_value": 1,
+        "increment_by": 1
+      }
+    },
+    {
+      "id": "tgt_t5",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t5_every_record.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t8",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t8",
+        "description": "End Value 5 with Cycle: 1..5 then back to the Start Value (test case 8)",
+        "start_value": 1,
+        "increment_by": 1,
+        "end_value": 5,
+        "cycle": true
+      }
+    },
+    {
+      "id": "tgt_t8",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t8_cycle.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t9",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t9",
+        "description": "SMALLINT: 12 values end exactly at the datatype limit 32767 (test case 9)",
+        "start_value": 32756,
+        "increment_by": 1,
+        "data_type": "smallint"
+      }
+    },
+    {
+      "id": "tgt_t9",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t9_smallint.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t13",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t13",
+        "description": "NEXTVAL advances, CURRVAL is the current value (test case 13)",
+        "start_value": 100,
+        "increment_by": 10
+      }
+    },
+    {
+      "id": "tgt_t13",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t13_currval.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t6",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t6",
+        "description": "Empty input: zero records, no error (test case 6)",
+        "start_value": 1,
+        "increment_by": 1
+      }
+    },
+    {
+      "id": "tgt_t6",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t6_empty.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "seq_t15",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_t15",
+        "description": "Downstream integration: an Expression uses NEXTVAL, the Target stores the result (test case 15)",
+        "start_value": 100,
+        "increment_by": 1
+      }
+    },
+    {
+      "id": "exp_t15",
+      "type": "expression",
+      "config": {
+        "outputs": [
+          {
+            "name": "ORDER_KEY",
+            "expr": "'ORD-' || ORDER_ID || '-' || LPAD(NEXTVAL, 6, '0')",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tgt_t15",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t15_downstream.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_orders.out",
+      "to": "seq_t1.in"
+    },
+    {
+      "from": "seq_t1.out",
+      "to": "tgt_t1.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t2.in"
+    },
+    {
+      "from": "seq_t2.out",
+      "to": "tgt_t2.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t3.in"
+    },
+    {
+      "from": "seq_t3.out",
+      "to": "tgt_t3.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t4.in"
+    },
+    {
+      "from": "seq_t4.out",
+      "to": "tgt_t4.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t5.in"
+    },
+    {
+      "from": "seq_t5.out",
+      "to": "tgt_t5.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t8.in"
+    },
+    {
+      "from": "seq_t8.out",
+      "to": "tgt_t8.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t9.in"
+    },
+    {
+      "from": "seq_t9.out",
+      "to": "tgt_t9.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t13.in"
+    },
+    {
+      "from": "seq_t13.out",
+      "to": "tgt_t13.in"
+    },
+    {
+      "from": "src_empty.out",
+      "to": "seq_t6.in"
+    },
+    {
+      "from": "seq_t6.out",
+      "to": "tgt_t6.in"
+    },
+    {
+      "from": "src_orders.out",
+      "to": "seq_t15.in"
+    },
+    {
+      "from": "seq_t15.out",
+      "to": "exp_t15.in"
+    },
+    {
+      "from": "exp_t15.out",
+      "to": "tgt_t15.in"
+    }
+  ],
+  "layout": {
+    "src_orders": {
+      "x": 40,
+      "y": 420
+    },
+    "src_empty": {
+      "x": 40,
+      "y": 1380
+    },
+    "seq_t1": {
+      "x": 360,
+      "y": 40
+    },
+    "tgt_t1": {
+      "x": 700,
+      "y": 40
+    },
+    "seq_t2": {
+      "x": 360,
+      "y": 180
+    },
+    "tgt_t2": {
+      "x": 700,
+      "y": 180
+    },
+    "seq_t3": {
+      "x": 360,
+      "y": 320
+    },
+    "tgt_t3": {
+      "x": 700,
+      "y": 320
+    },
+    "seq_t4": {
+      "x": 360,
+      "y": 460
+    },
+    "tgt_t4": {
+      "x": 700,
+      "y": 460
+    },
+    "seq_t5": {
+      "x": 360,
+      "y": 600
+    },
+    "tgt_t5": {
+      "x": 700,
+      "y": 600
+    },
+    "seq_t8": {
+      "x": 360,
+      "y": 740
+    },
+    "tgt_t8": {
+      "x": 700,
+      "y": 740
+    },
+    "seq_t9": {
+      "x": 360,
+      "y": 880
+    },
+    "tgt_t9": {
+      "x": 700,
+      "y": 880
+    },
+    "seq_t13": {
+      "x": 360,
+      "y": 1020
+    },
+    "tgt_t13": {
+      "x": 700,
+      "y": 1020
+    },
+    "seq_t6": {
+      "x": 360,
+      "y": 1380
+    },
+    "tgt_t6": {
+      "x": 700,
+      "y": 1380
+    },
+    "seq_t15": {
+      "x": 360,
+      "y": 1180
+    },
+    "exp_t15": {
+      "x": 700,
+      "y": 1180
+    },
+    "tgt_t15": {
+      "x": 1040,
+      "y": 1180
+    }
+  }
+}

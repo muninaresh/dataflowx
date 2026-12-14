@@ -1,0 +1,64 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m37_sequence_exhaustion_test",
+  "name": "M37_Sequence_Exhaustion_Test",
+  "settings": {
+    "error_policy": "reject"
+  },
+  "nodes": [
+    {
+      "id": "src_orders",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m37_sequence_orders.csv",
+        "schema": {
+          "ORDER_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "seq_exhaust",
+      "type": "sequence_generator",
+      "config": {
+        "sequence_name": "seq_exhaust",
+        "description": "End Value 5 without Cycle on 12 records: the run fails on the 6th record with SEQUENCE_EXHAUSTED and nothing is written (test case 7)",
+        "start_value": 1,
+        "increment_by": 1,
+        "end_value": 5
+      }
+    },
+    {
+      "id": "tgt_exhaust",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m37_t7_exhaustion.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_orders.out",
+      "to": "seq_exhaust.in"
+    },
+    {
+      "from": "seq_exhaust.out",
+      "to": "tgt_exhaust.in"
+    }
+  ],
+  "layout": {
+    "src_orders": {
+      "x": 40,
+      "y": 120
+    },
+    "seq_exhaust": {
+      "x": 360,
+      "y": 120
+    },
+    "tgt_exhaust": {
+      "x": 700,
+      "y": 120
+    }
+  }
+}

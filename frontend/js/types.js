@@ -17,6 +17,7 @@
 // A name whose type cannot be known is simply missing from the result: the UI shows "unknown".
 import { outputColumns } from "./masking_logic.js";
 import { outputColumns as normalizerColumns } from "./normalizer_logic.js";
+import { outputNames as sequenceNames, outputType as sequenceType } from "./sequence_logic.js";
 import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName, concreteType } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
@@ -107,6 +108,13 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       case "masking": {                                         // M35: untouched columns keep their type; a masked column has its rule's type (null = decided by the data)
         const incoming = up();
         for (const o of outputColumns(Object.keys(incoming), incoming, c)) if (o.type) out[o.name] = o.type;
+        break;
+      }
+      case "sequence_generator": {                              // M37: incoming types stay; NEXTVAL / CURRVAL are integer (SMALLINT / INTEGER / BIGINT) or decimal
+        Object.assign(out, up());
+        const names = sequenceNames(c), t = sequenceType(c);
+        if (names.nextval) out[names.nextval] = t;
+        if (names.currval) out[names.currval] = t;
         break;
       }
       case "normalizer": {                                      // M36: kept fields keep their type; each output field has its group's datatype (when known)
