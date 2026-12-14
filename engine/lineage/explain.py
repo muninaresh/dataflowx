@@ -140,6 +140,11 @@ def _sentence(n, p, value_ups, ctx_ups, label, nodes, ports, tname, is_target, i
         if kind == "direct":
             return f"{lab} passes {col} through unchanged (no masking rule for it)."
         return f"{lab} writes {col} as an irreversibly masked value ({str(pr.get('technique', '')).replace('_', ' ')} masking)" + (f", reading {src_text}" if src_text and kind == "derived" else "") + "."
+    if t == "sequence_generator":
+        if kind == "generated":
+            what = "the current value of the sequence (the number this record received as NEXTVAL)" if pr.get("port") == "CURRVAL" else "the next sequence number"
+            return f"{lab} generates {col} as {what}, starting at {pr.get('start_value', 1)} and adding {pr.get('increment_by', 1)} per record."
+        return f"{lab} passes {col} through unchanged and adds the sequence columns next to it."
     if t == "normalizer":
         if kind == "derived":
             return f"{lab} writes {col} from the repeating columns {src_text or ', '.join(pr.get('normalized_columns') or [])}: one output row per value that is kept."

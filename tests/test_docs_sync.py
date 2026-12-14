@@ -53,6 +53,11 @@ class DocsInSync(unittest.TestCase):
     def test_masking_is_documented_in_both(self):
         self.assertIn("Version M35", NOTES); self.assertIn("m35_masking_transformation_test", README); self.assertIn("m35_masking_transformation_test", NOTES)
 
+    def test_sequence_generator_is_documented_in_both(self):
+        self.assertIn("Version M37", NOTES); self.assertIn("m37_sequence_generator_test", README); self.assertIn("m37_sequence_generator_test", NOTES)
+        self.assertIn("`sequence_generator`", README); self.assertTrue((ROOT / "docs" / "SEQUENCE_GENERATOR.md").exists())
+        self.assertIn("Version M36", NOTES, "earlier milestone history is kept")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ TYPE_LABELS = {
     "target": "Target", "csv_target": "Target (CSV, legacy)", "pg_target": "Target (PostgreSQL, legacy)", "mysql_target": "Target (MySQL, legacy)",
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
-    "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "normalizer": "Normalizer", "flatten": "Flatten / Explode", "lookup": "Lookup",
+    "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "normalizer": "Normalizer", "sequence_generator": "Sequence Generator", "flatten": "Flatten / Explode", "lookup": "Lookup",
     "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control", "masking": "Masking",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
@@ -387,6 +387,20 @@ def surrogate_key_(ix, node, out_port, col):
     if col == cfg.get("output"):
         c = Contribution("generated", origin="generated", description="a running number created by this transformation (not read from any column)")
         c.props.update(start=cfg.get("start", 1), step=cfg.get("step", 1))
+        return c
+    return _passthrough(col, description="passed through unchanged")
+
+
+@analyzer("sequence_generator")
+def sequence_generator_(ix, node, out_port, col):
+    """M37: NEXTVAL and CURRVAL are generated here (no input column supplies them); every other column passes through unchanged."""
+    cfg = node.get("config") or {}
+    nv, cv = cfg.get("nextval_field") or "NEXTVAL", cfg.get("currval_field", "CURRVAL")
+    cv = "CURRVAL" if cv is None else cv
+    if col == nv or (cv and col == cv):
+        c = Contribution("generated", origin="generated", description=("a sequence number created by this transformation (not read from any column)" if col == nv
+                                                                       else "the current value of the sequence: the number the same record received as NEXTVAL"))
+        c.props.update(start_value=cfg.get("start_value", 1), increment_by=cfg.get("increment_by", 1), port="NEXTVAL" if col == nv else "CURRVAL")
         return c
     return _passthrough(col, description="passed through unchanged")
 
@@ -863,6 +877,10 @@ def node_props(ix, node):
                  groups=[f"{g.get('name')}: " + ", ".join(x if isinstance(x, str) else str(x.get("column")) for x in (g.get("columns") or [])) + f" → {g.get('output') or g.get('name')}"
                          for g in (cfg.get("groups") or []) if isinstance(g, dict) and g.get("enabled", True) is not False],
                  effect="Turns repeating columns into rows: the number of rows changes")
+    elif t == "sequence_generator":
+        p.update(sequence_name=cfg.get("sequence_name"), start_value=cfg.get("start_value", 1), increment_by=cfg.get("increment_by", 1), end_value=cfg.get("end_value"),
+                 cycle=bool(cfg.get("cycle")), data_type=str(cfg.get("data_type", "bigint")).upper(), scope=cfg.get("scope", "execution"),
+                 effect="Adds a unique sequence number to every row; it does not add, remove or change rows")
     elif t == "sorter":
         p["sort_keys"] = [f"{k.get('field')} {str(k.get('order', 'asc')).upper()} (nulls {k.get('nulls', 'last')})" for k in (cfg.get("keys") or []) if isinstance(k, dict)]
     elif t == "union":

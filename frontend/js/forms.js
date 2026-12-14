@@ -15,6 +15,7 @@ import { sqlProperties } from "./sql_ui.js";
 import { rankProperties } from "./rank_ui.js";
 import { maskingProperties } from "./masking_ui.js";
 import { normalizerProperties } from "./normalizer_ui.js";
+import { sequenceProperties } from "./sequence_ui.js";
 import { transactionControlProperties } from "./txn_ui.js";
 import { webServiceProperties } from "./ws_ui.js";
 import { delimiterInput } from "./delimiters.js";
@@ -1350,6 +1351,7 @@ export function nodeForm(node, ctx, opts = {}) {
     case "transaction_control": body = [transactionControlProperties(node, ctx)]; break;   // M34
     case "masking": body = [maskingProperties(node, ctx)]; break;       // M35
     case "normalizer": body = [normalizerProperties(node, ctx)]; break; // M36
+    case "sequence_generator": body = [sequenceProperties(node, ctx)]; break; // M37
     case "web_service": body = [webServiceProperties(node, ctx)]; break; // M33
     case "union":
       body = [h("p", { class: "help" }, "Stacks the rows of every linked input into one. Every input must have the same field names; their order may differ. Link as many inputs as you need to this node's input dot.")];

@@ -530,6 +530,32 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .tc-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted, inherit); }
 .tc-functions { margin-top: 4px; }
 
+/* ---------- M37: Sequence Generator properties (sequence_ui.js). All classes start with seq-; the cards reuse the lkp- card look ---------- */
+.seq { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.seq-cfg, .seq-ports, .seq-info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.seq input[type="text"], .seq select { width: 100%; min-width: 0; box-sizing: border-box; }
+.seq-row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.seq-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .seq-row3, .seq-row2 { grid-template-columns: minmax(0, 1fr); } }
+.seq-checkrow { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
+.seq-checkrow input { width: auto; flex: none; }
+.seq-itr { grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr); }
+.seq-otr { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.6fr); }
+.seq-inlist { max-height: 220px; overflow-y: auto; }
+.seq-ports-title, .seq-block-title { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+.seq-check-cell { display: flex; align-items: center; gap: 6px; }
+.seq-check-cell input { width: auto; flex: none; }
+.seq-role { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.seq-k-nextval { box-shadow: inset 3px 0 0 #0f766e; } .seq-k-currval { box-shadow: inset 3px 0 0 #5eead4; }
+.seq-semantics { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12.5px; line-height: 18px; }
+.seq-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; min-width: 0; }
+.seq-block { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); min-width: 0; }
+.seq-runtime { border-style: dashed; background: color-mix(in srgb, #0f766e 5%, transparent); }
+.seq-stored { background: color-mix(in srgb, #6366f1 5%, transparent); }
+.seq-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; min-width: 0; }
+.seq-k { color: var(--text-2); } .seq-v { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.seq-none { margin: 0; font-size: 12.5px; color: var(--text-2); } .seq-bad { margin: 0; font-size: 12.5px; color: var(--danger); }
+
 /* ---------- M36: Normalizer properties (normalizer_ui.js). All classes start with nrm-; the cards reuse the lkp- card look ---------- */
 .nrm-in, .nrm-out, .nrm-opts { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .nrm-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
