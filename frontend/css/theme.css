@@ -246,6 +246,32 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .pv-rowjson { font: 12px var(--mono); max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
 
+/* ---------- M39: UI refinements ---------- */
+/* Log out: the same height and type size as the other header and toolbar actions (it was a 12px "small" button next to 14px ones). */
+.topbar .btn.logout { padding: 7px 16px; font-size: 14px; min-height: 36px; margin-right: 0; gap: 7px; white-space: nowrap; }
+/* The way back to the mapping list: readable, with a comfortable click area, still quiet (the title below stays the strongest thing). */
+.dhead .breadcrumbs .back { display: inline-flex; align-items: center; gap: 3px; font-size: 14px; font-weight: 500; line-height: 1.3; padding: 3px 9px 3px 4px; margin-left: -4px; border-radius: var(--radius-sm); }
+.dhead .breadcrumbs .back:hover { background: var(--primary-soft); text-decoration: none; }
+/* Window functions: a function card is a .portcard (border, padding) but must NOT take the Expression port table's 7-column grid:
+   its parts (name / function / actions, parameters, help, status) are stacked blocks, as .winfn-top and .winfn-params expect. */
+.portcard.winfn { display: flex; flex-direction: column; align-items: stretch; gap: 8px; grid-template-columns: none; grid-template-areas: none; }
+.portcard.winfn > * { min-width: 0; }
+.winfn .pc-check { grid-area: auto; }
+.winfn .pc-actions { grid-area: auto; align-self: flex-end; }
+.winfn .winfn-top .fparam { flex: 1 1 180px; }
+.winfn .winfn-top .fparam select, .winfn .winfn-top .fparam input { width: 100%; }
+.winfn .fparam select, .winfn .fparam input { min-width: 0; }
+.panel .form > .field:has(.winfuncs) { grid-column: 1 / -1; min-width: 0; }
+/* Mapping Explorer: a folder row holds the folder button and, for users who may delete, a small Delete button (destructive colour, like Delete elsewhere). */
+.exfolder-row { display: flex; align-items: center; gap: 2px; }
+.exfolder-row .exfolder-btn { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exfolder-del { flex: 0 0 auto; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--danger); cursor: pointer; opacity: .55; }
+.exfolder-row:hover .exfolder-del, .exfolder-del:focus-visible { opacity: 1; }
+.exfolder-del:hover { background: var(--danger-soft); border-color: #F5B5B0; opacity: 1; }
+/* Delete confirmation: the "type the name" box of a project. */
+.delete-typedbox { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 13px; }
+.delete-typedbox .delete-typed { width: 100%; }
+
 /* ---------- M27: transformation icons ---------- */
 /* One small tinted tile with the transformation's glyph; the colour comes from --nc (set in node_icons.js). The same size and alignment everywhere. */
 .nodeicon { position: relative; display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; color: var(--nc, var(--primary)); isolation: isolate; }

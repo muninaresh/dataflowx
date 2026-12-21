@@ -3,7 +3,7 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M38** (Stored Procedure transformation). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M39** (UI/UX refinements and project folder deletion with privilege-based access). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
 ## Milestone index
 
@@ -11,6 +11,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M39 | **UI/UX refinements and project folder deletion with privilege-based access** (Log out / back link sizing, Window panel alignment, Router default group last) | [NOTES.md](NOTES.md#version-m39-ui-refinements-and-project-folder-deletion) |
 | M38 | **Stored Procedure transformation**: calls a database stored procedure or function once per record on its own connection; IN / OUT / INOUT / RETURN parameters bound safely, values from fields, expressions or constants; result sets (PostgreSQL table functions, MySQL / MariaDB procedures); browse schemas and procedures, read parameter metadata, detect result sets with a rolled-back test call; four transaction modes, timeout, retries, reject or fail on error, safe parameter logging; test mapping `M38_Stored_Procedure_Test_*`. Tested on PostgreSQL 16 and MariaDB 10.11; Oracle and SQL Server are not supported | [NOTES.md](NOTES.md#version-m38-stored-procedure-transformation), [docs/STORED_PROCEDURE.md](docs/STORED_PROCEDURE.md) |
 | M37 | **Sequence Generator transformation**: unique sequential numbers (`NEXTVAL`, `CURRVAL`) for every record; start value, increment (negative allowed), optional end value, cycle or `SEQUENCE_EXHAUSTED` error, SMALLINT / INTEGER / BIGINT / DECIMAL; scope `execution` (restart every run, continue across batches) or `persistent` (named sequence that continues between runs, safe for concurrent runs); design-time validation; own properties panel with saved settings, last-run values and stored position kept apart; test mapping `M37_Sequence_Generator_Test`. The engine has no partitions yet: values are unique and ordered inside a run, the allocator is tested for concurrent use | [NOTES.md](NOTES.md#version-m37-sequence-generator-transformation), [docs/SEQUENCE_GENERATOR.md](docs/SEQUENCE_GENERATOR.md) |
 | M36 | **Normalizer transformation**: repeating columns / groups of columns become rows; several groups sequential or aligned (never a Cartesian product); NULL / empty handling; occurrence numbers; datatype conversion with rejects | [NOTES.md](NOTES.md#version-m36-normalizer-transformation), [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md), sample `samples/m36_normalizer_test_mapping.json` |

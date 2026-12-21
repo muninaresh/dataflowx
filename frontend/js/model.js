@@ -203,13 +203,15 @@ export const fromPortOf = (edge) => edge.fromPort || "out";
 
 export const DEFAULT_GROUP = "default";
 const RESERVED_GROUPS = [DEFAULT_GROUP, "out"];
-/** Output names of a router: the default group first, then every group with a usable, unique name (the same rule as the engine). */
+/** Output names of a router as the designer shows them (M39): every group with a usable, unique name in the order they were created, and the
+ *  default group always LAST. The same names the engine uses (only the display order differs; links are stored by name, so nothing saved changes). */
 export function routerPorts(config) {
-  const names = [DEFAULT_GROUP], seen = new Set([DEFAULT_GROUP]);
+  const names = [], seen = new Set([DEFAULT_GROUP]);
   for (const g of (config && Array.isArray(config.groups) ? config.groups : [])) {
     const n = g && g.name;
     if (typeof n === "string" && ID_RE.test(n) && !seen.has(n.toLowerCase()) && !RESERVED_GROUPS.includes(n.toLowerCase())) { names.push(n); seen.add(n.toLowerCase()); }
   }
+  names.push(DEFAULT_GROUP);
   return names;
 }
 /** Taller nodes when there are several outputs to show. */

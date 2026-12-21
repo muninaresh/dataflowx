@@ -439,11 +439,11 @@ test("M15 summary: a Joiner says when its advanced condition is in use", () => {
 });
 
 // ---------------------------------------------------------------- M12: Window, Router, Lookup
-test("M12 router outputs: the default group first, then every usable, unique group name", () => {
+test("M12 router outputs (M39: the default group LAST), after every usable, unique group name in creation order", () => {
   assert.deepEqual(M.routerPorts({}), ["default"]);
-  assert.deepEqual(M.routerPorts({ groups: [{ name: "big" }, { name: "Big" }, { name: "1x" }, { name: "default" }, { name: "OUT" }, { name: "" }, { name: "small" }, null] }), ["default", "big", "small"]);
+  assert.deepEqual(M.routerPorts({ groups: [{ name: "big" }, { name: "Big" }, { name: "1x" }, { name: "default" }, { name: "OUT" }, { name: "" }, { name: "small" }, null] }), ["big", "small", "default"]);
   assert.deepEqual(M.outPortsOf("router"), ["default"], "a type name still works");
-  assert.deepEqual(M.outPortsOf({ type: "router", config: { groups: [{ name: "a" }] } }), ["default", "a"], "a node gives its own outputs");
+  assert.deepEqual(M.outPortsOf({ type: "router", config: { groups: [{ name: "a" }] } }), ["a", "default"], "a node gives its own outputs");
   assert.deepEqual(M.outPortsOf({ type: "csv_source", config: {} }), ["out"]);
   assert.deepEqual(M.outPortsOf({ type: "csv_target", config: {} }), []);
   assert.deepEqual(M.outPortsOf({ type: "remove_null_rows", config: {} }), ["out", "rejected"]);
