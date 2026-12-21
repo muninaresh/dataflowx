@@ -58,6 +58,12 @@ class DocsInSync(unittest.TestCase):
         self.assertIn("`sequence_generator`", README); self.assertTrue((ROOT / "docs" / "SEQUENCE_GENERATOR.md").exists())
         self.assertIn("Version M36", NOTES, "earlier milestone history is kept")
 
+    def test_stored_procedure_is_documented_in_both(self):
+        self.assertIn("Version M38", NOTES); self.assertIn("m38_stored_procedure_test", README); self.assertIn("m38_stored_procedure_test", NOTES)
+        self.assertIn("`stored_procedure`", README); self.assertTrue((ROOT / "docs" / "STORED_PROCEDURE.md").exists())
+        self.assertIn("Version M37", NOTES, "earlier milestone history is kept")
+        self.assertIn("Oracle", README); self.assertIn("not supported", README)
+
 
 if __name__ == "__main__":
     unittest.main()

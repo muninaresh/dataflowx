@@ -52,6 +52,8 @@ def out_types(op, names, up):
         return _kept(names, getattr(op, "out_type_map", {}) or {})
     if kind == "normalizer":                          # M36: kept fields keep their type; each output field has its group's datatype (when known); the occurrence is an integer
         return _kept(names, getattr(op, "out_type_map", {}) or {})
+    if kind == "stored_procedure":                    # M38: incoming fields keep their type; OUT / INOUT / RETURN fields and result columns have the parameter / column type
+        return _kept(names, getattr(op, "out_type_map", {}) or {})
     if kind == "sequence_generator":                  # M37: incoming fields keep their type; NEXTVAL / CURRVAL have the sequence datatype (integer, or decimal)
         return _kept(names, getattr(op, "out_type_map", {}) or {})
     if kind == "row_existence":                       # only primary fields leave

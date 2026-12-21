@@ -228,9 +228,10 @@ def _ssl_context(mode):
     return ctx                            # verify-full: certificate and host name
 
 
-def connect(cfg, strict=False, found_rows=False):
+def connect(cfg, strict=False, found_rows=False, read_timeout=None):
     """Open a connection. autocommit is OFF: callers commit or roll back explicitly.
     strict=True makes this session reject out-of-range / too-long / invalid values instead of silently changing them.
+    read_timeout (seconds, M38): the connection gives up waiting for an answer after this long (a stored procedure that runs too long).
     found_rows=True makes UPDATE report the rows MATCHED instead of the rows CHANGED, so an update that writes the same
     values is not mistaken for "no matching row" (needed by the row-level operations)."""
     problems = validate_config(cfg)
@@ -243,6 +244,8 @@ def connect(cfg, strict=False, found_rows=False):
     ctx = _ssl_context(cfg.get("sslmode", "disable"))
     if ctx is not None:
         kwargs["ssl"] = ctx
+    if read_timeout:
+        kwargs["read_timeout"] = read_timeout
     if found_rows:
         kwargs["client_flag"] = pymysql.constants.CLIENT.FOUND_ROWS
     conn = pymysql.connect(**kwargs)
@@ -367,3 +370,33 @@ def preview(cfg, schema, table, limit):
             return names, rows
     finally:
         close_quietly(conn)
+
+
+# ---- M38: stored procedures (the work is in engine/sp_exec.py; these are the entry points the connection routes use like list_schemas) ----
+def list_procedures(cfg, schema=None):
+    from .. import sp_exec
+    return sp_exec.list_procedures("mysql", cfg, schema)
+
+
+def get_procedure(cfg, schema, name, signature=None):
+    from .. import sp_exec
+    return sp_exec.describe("mysql", cfg, schema, name, signature)
+
+
+def probe_procedure(cfg, schema, name, routine_type, parameters, values, execution_mode="auto", timeout_seconds=30):
+    """A test call (rolled back) to learn the result-set columns; see sp_exec.probe."""
+    from .. import sp_exec, sp_meta
+    params = []
+    for p in parameters:
+        q = sp_meta.normalize_param(p)
+        problem = sp_meta.check_data_type("mysql", q.get("data_type"))
+        if problem:
+            raise ValueError(f"parameter {q.get('name')!r}: {problem}")
+        params.append(q)
+    typed = {}
+    for q in params:
+        if q["direction"] in ("in", "inout"):
+            typed[q["name"]] = sp_meta.to_param_value((values or {}).get(q["name"]), sp_meta.engine_type("mysql", q["data_type"]), f"parameter {q['name']}")
+    r = sp_exec.Routine(schema or sp_exec.default_schema("mysql", cfg), name, routine_type or "procedure", params, execution_mode or "auto")
+    return sp_exec.probe("mysql", cfg, r, typed, timeout_seconds)
+

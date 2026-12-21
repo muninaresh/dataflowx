@@ -140,6 +140,10 @@ def _sentence(n, p, value_ups, ctx_ups, label, nodes, ports, tname, is_target, i
         if kind == "direct":
             return f"{lab} passes {col} through unchanged (no masking rule for it)."
         return f"{lab} writes {col} as an irreversibly masked value ({str(pr.get('technique', '')).replace('_', ' ')} masking)" + (f", reading {src_text}" if src_text and kind == "derived" else "") + "."
+    if t == "stored_procedure":
+        if kind == "derived":
+            return f"{lab} writes {col} from what {pr.get('routine') or 'the stored procedure'} returns ({str(pr.get('direction', '')).lower() or 'out'}), computed by the database from " + (src_text or "the values it was given") + "."
+        return f"{lab} passes {col} through unchanged and adds the procedure's output columns next to it."
     if t == "sequence_generator":
         if kind == "generated":
             what = "the current value of the sequence (the number this record received as NEXTVAL)" if pr.get("port") == "CURRVAL" else "the next sequence number"
