@@ -349,7 +349,7 @@ export async function designerPage(root, routeParams) {
     mount(toolbar,
       h("div", { class: "dhead" },
         h("div", { class: "breadcrumbs", "aria-label": "Breadcrumb" },
-          h("a", { class: "back", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, icon("chevronLeft", 13), "Mappings")),
+          h("a", { class: "back", title: "Return to Mappings", href: `#/project/${data.project_id}/mappings${data.folder_id ? "/" + data.folder_id : ""}`, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, icon("chevronLeft", 15), "Mappings")),
         h("div", { class: "dtitle" }, h("span", { class: "micon" }, icon("flow", 18)), h("strong", { class: "mname" }, data.name), status,
           h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""} · ${published}`))),
       h("span", { class: "spacer" }),

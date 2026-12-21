@@ -64,10 +64,10 @@ function shell(content, wide) {
     h("span", { class: "spacer" }),
     h("div", { class: "userbox" }, h("span", { class: "avatar", "aria-hidden": "true" }, initials(sess.email)),
       h("div", { class: "userinfo" }, h("strong", { class: "who" }, sess.email), h("span", {}, sess.role)),
-      h("button", { class: "btn small", type: "button", "data-action": "logout", title: "Log out", on: { click: async () => {
+      h("button", { class: "btn logout", type: "button", "data-action": "logout", title: "Log out", on: { click: async () => {
         try { await api("POST", "/auth/logout"); } catch { /* already invalid */ }
         session.clear(); window.location.hash = "#/login"; render();
-      } } }, icon("logout", 14), "Log out")));
+      } } }, icon("logout", 16), "Log out")));
 
   mount(frame, sidebar, topbar, h("main", { class: wide ? "wide" : "" }, content));
   return [frame];

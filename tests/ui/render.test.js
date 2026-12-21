@@ -2533,12 +2533,12 @@ test("M12 palette: Lookup, Router and Window are offered under Transformations a
   assert.deepEqual(nodes().slice(-3).map((n) => n.attrs["data-node"]), ["lkp_1", "rtr_1", "win_1"]);
 });
 
-test("M12 Router on the canvas: one labelled output per group, the default first", async () => {
+test("M12 Router on the canvas: one labelled output per group, the default LAST (M39)", async () => {
   await openM12();
   const rtr = nodes().find((n) => n.attrs["data-node"] === "rtr_size");
   const outs = findAll(rtr, (e) => e.classList.contains("port-out"));
-  assert.deepEqual(outs.map((p) => p.attrs["data-out-port"]), ["default", "large", "refunded"]);
-  assert.deepEqual(findAll(rtr, (e) => e.classList.contains("plabel")).map(text), ["default", "large", "refunded"]);
+  assert.deepEqual(outs.map((p) => p.attrs["data-out-port"]), ["large", "refunded", "default"]);
+  assert.deepEqual(findAll(rtr, (e) => e.classList.contains("plabel")).map(text), ["large", "refunded", "default"]);
   const ys = outs.map((p) => Number(p.attrs.cy));
   assert.ok(ys[0] < ys[1] && ys[1] < ys[2], "the outputs sit at different heights");
   assert.equal(Number(find(rtr, (e) => e.classList.contains("box")).attrs.height) > 62, true, "the node grows to fit its outputs");
@@ -2596,7 +2596,7 @@ test("M12 Router form: the default group is there automatically; groups can be a
   assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["group_2", "premium"]);
   click(find(groupRows()[0], (e) => e.attrs["data-action"] === "group-delete"));
   assert.deepEqual(groupRows().map((r) => r.attrs["data-group"]), ["premium"]);
-  assert.match(text(root()), /Outputs now: default, premium/);
+  assert.match(text(root()), /Outputs now: premium, default/);
 });
 
 test("M12 Router form: a bad or duplicate group name is refused and the old name stays", async () => {

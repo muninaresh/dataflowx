@@ -1,5 +1,9 @@
 # DataFlowX – implementation notes
 
+## Version M39: UI refinements and project folder deletion
+
+M39 includes UI/UX refinements and project folder deletion with privilege-based access.
+
 ## Version M38: Stored Procedure Transformation
 
 **Baseline:** M37. A new transformation, **Stored Procedure** (`stored_procedure`), that calls a database stored procedure or function once for every incoming record, binds the IN / INOUT values as parameters, and adds the OUT / INOUT / RETURN values and (optionally) the rows of a result set to the record. It runs through the one existing execution path (an operator registered like the others), the designer, save / reload, Data Preview, lineage and the real backend. Nothing existing was removed or rewritten; the SQL Transformation (M31, read-only SELECT) is untouched. Full reference: [docs/STORED_PROCEDURE.md](docs/STORED_PROCEDURE.md). (Placement note: `tests/test_docs_sync.py` requires the newest milestone to be the first section of this file, so M38 is inserted above M37; no earlier text was changed.)

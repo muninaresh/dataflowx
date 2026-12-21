@@ -1,7 +1,10 @@
 // Mapping Explorer: the designer's left sidebar. Lists the project's folders and mappings so you can switch
-// mappings without going back to the project page. Pure navigation: it never edits anything.
+// mappings without going back to the project page. It is navigation; the one thing it can change (M39) is deleting an EMPTY folder, offered
+// only to users who hold asset.delete and always through the same confirmation window as the project pages (the server checks again).
 import { h, mount } from "./ui.js";
-import { get } from "./api.js";
+import { get, can } from "./api.js";
+import { confirmDelete } from "./delete_ui.js";
+import { icon } from "./components.js";
 
 /** Nest mappings under their folders. A folder whose parent is missing is shown at the top level. */
 export function buildTree(folders, mappings) {
@@ -44,9 +47,12 @@ export function mappingExplorer({ projectId, currentId, onNavigate, isDisposed =
       const inner = renderNode(f, q, depth + 1);
       if (q && !inner.length) continue;
       const open = q ? true : data.open.has(f.id);
-      items.push(h("li", { class: "exfolder" },
+      items.push(h("li", { class: "exfolder" }, h("div", { class: "exfolder-row" },
         h("button", { class: "exfolder-btn", type: "button", "data-folder": f.id, "aria-expanded": open ? "true" : "false",
           on: { click: () => { if (data.open.has(f.id)) data.open.delete(f.id); else data.open.add(f.id); paint(); } } }, open ? "▾\u00a0" : "▸\u00a0", f.name),
+        can("asset.delete") ? h("button", { class: "exfolder-del", type: "button", "data-action": "delete-folder", "data-id": f.id, title: `Delete folder ${f.name}`, "aria-label": `Delete folder ${f.name}`,
+          on: { click: () => confirmDelete({ noun: "folder", name: f.name, dependenciesPath: `/projects/${projectId}/folders/${f.id}/dependencies`,
+            deletePath: `/projects/${projectId}/folders/${f.id}`, onDeleted: () => { data.open.delete(f.id); load(); } }) } }, icon("trash", 13)) : null),
         open ? h("ul", { class: "extree" }, inner) : null));
     }
     for (const m of node.mappings) if (!q || String(m.name).toLowerCase().includes(q)) items.push(h("li", {}, link(m)));
@@ -68,12 +74,13 @@ export function mappingExplorer({ projectId, currentId, onNavigate, isDisposed =
     filter, body);
   paint();
 
-  Promise.all([get(`/projects/${projectId}/mappings`), get(`/projects/${projectId}/folders`)]).then(([mappings, folders]) => {
+  const load = (first) => Promise.all([get(`/projects/${projectId}/mappings`), get(`/projects/${projectId}/folders`)]).then(([mappings, folders]) => {
     if (isDisposed()) return;
     data.mappings = mappings || []; data.folders = folders || []; data.state = "ready";
-    data.open = new Set(folderChain(data.folders, data.mappings, currentId));
+    if (first) data.open = new Set(folderChain(data.folders, data.mappings, currentId));
     paint();
   }).catch(() => { if (isDisposed()) return; data.state = "error"; paint(); });
+  load(true);
 
   return box;
 }

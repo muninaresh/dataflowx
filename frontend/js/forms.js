@@ -455,11 +455,12 @@ function routerForm(ctx, node) {
       const msgs = groupMessages(g, i);
       if (msgs.length) row.appendChild(h("small", { class: "warn grouprow-warn", "data-role": "group-problem" }, msgs.join(" ")));
     });
+    // M39: the custom groups come first and the default group is always the last group; "+ add group" sits below the list.
     box.replaceChildren(
+      ...rows,
       h("div", { class: "grouprow defaultrow", "data-group": "default", "data-role": "default-group" },
         h("span", { class: "gname" }, h("strong", {}, "default")), h("span", { class: "help" }, "created automatically"),
         h("span", { class: "help grow" }, "Rows that match no group above go here. It cannot be renamed or deleted."), h("span", {})),
-      ...rows,
       h("button", { class: "add", type: "button", "data-action": "group-add", on: { click: addGroup } }, "+ add group"));
   };
 

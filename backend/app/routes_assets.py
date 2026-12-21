@@ -93,6 +93,50 @@ def _project_or_404(conn, ctx, project_id):
         raise HTTPException(404, "project not found")
 
 
+def project_dependencies(conn, ctx, project_id) -> dict:
+    """What is inside a project. A project can only be deleted when it is completely empty: nothing is ever deleted behind the user's back.
+    Mappings that were deleted earlier are only hidden (their revisions and the run history point at them and are kept), so they keep the project alive too."""
+    args = (ctx.org_id, project_id)
+    folders = conn.execute("SELECT id, name FROM folders WHERE organization_id = %s AND project_id = %s ORDER BY name", args).fetchall()
+    mappings = conn.execute("SELECT id, name FROM mappings WHERE organization_id = %s AND project_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
+    sessions = conn.execute("SELECT id, name FROM mapping_tasks WHERE organization_id = %s AND project_id = %s ORDER BY name", args).fetchall()
+    removed = conn.execute("SELECT count(*) AS n FROM mappings WHERE organization_id = %s AND project_id = %s AND deleted_at IS NOT NULL", args).fetchone()["n"]
+    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "folder"), (mappings, "mapping"), (sessions, "session")) if rows]
+    blockers = []
+    if parts:
+        blockers.append(f"the project is not empty: it contains {', '.join(parts)}. Move or delete {'it' if sum(len(x) for x in (folders, mappings, sessions)) == 1 else 'them'} first")
+    if removed:
+        blockers.append(f"{removed} mapping{'s' if removed != 1 else ''} deleted earlier {'keep' if removed != 1 else 'keeps'} their revisions and run history in this project, "
+                        "so the project is kept as well (nothing is deleted behind your back)")
+    return {"folders": folders, "mappings": mappings, "sessions": sessions, "removed_mappings": removed, "blockers": blockers, "can_delete": not blockers}
+
+
+@router.get("/projects/{project_id}/dependencies")
+def get_project_dependencies(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        p = conn.execute("SELECT id, name FROM projects WHERE id = %s AND organization_id = %s", (project_id, ctx.org_id)).fetchone()
+        return {"id": p["id"], "name": p["name"], **project_dependencies(conn, ctx, project_id)}
+
+
+@router.delete("/projects/{project_id}", status_code=204)
+def delete_project(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """Deletes an EMPTY project. Needs project.delete (org_admin). Folders, mappings (even deleted ones: their history is kept) and sessions must be gone first."""
+    require(ctx, "project.delete")
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        p = conn.execute("SELECT id, name, workspace_id FROM projects WHERE id = %s AND organization_id = %s FOR UPDATE", (project_id, ctx.org_id)).fetchone()
+        dep = project_dependencies(conn, ctx, project_id)
+        if dep["blockers"]:
+            raise HTTPException(409, {"message": "this project cannot be deleted yet", "errors": dep["blockers"]})
+        try:
+            conn.execute("DELETE FROM projects WHERE id = %s AND organization_id = %s", (project_id, ctx.org_id))
+        except ForeignKeyViolation:   # something was put in the project between the check and the delete
+            raise HTTPException(409, {"message": "this project cannot be deleted yet", "errors": ["something was just added to the project"]})
+        audit(conn, ctx.org_id, ctx.user_id, "project.delete", "project", project_id, {"name": p["name"], "workspace_id": str(p["workspace_id"])})
+
+
 @router.get("/projects/{project_id}/folders")
 def list_folders(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     require(ctx, "asset.read")

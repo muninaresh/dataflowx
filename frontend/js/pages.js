@@ -113,7 +113,8 @@ const RUN_TONE = { succeeded: ["ok", "checkCircle"], succeeded_with_warnings: ["
 export async function explorePage(root) {
   const { list, current } = await currentWorkspace();
   if (!current) { mount(root, h("div", { class: "content" }, emptyState({ title: "No workspace yet", text: "This organisation has no workspace yet.", icon: "folder" }))); return; }
-  session.update({ workspaceId: current.id });
+  session.update({ workspaceId: current.id });       // (this resets what was loaded about permissions, so they are loaded after it)
+  await loadPermissions();                            // M39: Delete on a project is offered only to who holds project.delete (the server checks again)
   const projects = await get(`/projects?workspace_id=${current.id}`);
   let runs = null;                                    // recent runs of the organisation; viewers without run access just do not see the run figures
   try { runs = await get("/executions?limit=200"); } catch { runs = null; }
@@ -150,9 +151,12 @@ export async function explorePage(root) {
     const q = st.q.trim().toLowerCase();
     const rows = projects.filter((p) => !q || `${p.name} ${p.description || ""}`.toLowerCase().includes(q));
     const pg = pageOf(rows, st.page, 10); st.page = pg.page;
+    const canDeleteProject = can("project.delete");
+    const deleteProject = (p) => h("button", { class: "btn small danger", type: "button", "data-action": "delete-project", "data-id": p.id, title: `Delete project ${p.name}`,
+      on: { click: () => confirmDelete({ noun: "project", name: p.name, dependenciesPath: `/projects/${p.id}/dependencies`, deletePath: `/projects/${p.id}`, onDeleted: reload }) } }, icon("trash", 12), "Delete");
     mount(tableBox, projects.length
-      ? [rows.length ? dataTable(["Name", "Description", "Mappings", "Updated"], pg.items.map((p) => [
-        h("a", { href: `#/project/${p.id}/mappings`, "data-project": p.id }, p.name), p.description || "", p.mapping_count, fmtTime(p.updated_at)])) : emptyState({ title: "No project matches", text: "Try a different search.", icon: "search" }),
+      ? [rows.length ? dataTable(["Name", "Description", "Mappings", "Updated", ...(canDeleteProject ? [""] : [])], pg.items.map((p) => [
+        h("a", { href: `#/project/${p.id}/mappings`, "data-project": p.id }, p.name), p.description || "", p.mapping_count, fmtTime(p.updated_at), ...(canDeleteProject ? [deleteProject(p)] : [])])) : emptyState({ title: "No project matches", text: "Try a different search.", icon: "search" }),
         pager(pg, (n) => { st.page = n; paint(); })]
       : emptyState({ title: "No projects yet", text: "A project holds your mappings, sessions and run history. Use New to create the first one.", icon: "folder" }));
   };
