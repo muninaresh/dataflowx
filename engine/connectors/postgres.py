@@ -165,3 +165,33 @@ def preview(cfg, schema, table, limit):
             return names, rows
     finally:
         conn.close()
+
+
+# ---- M38: stored procedures (the work is in engine/sp_exec.py; these are the entry points the connection routes use like list_schemas) ----
+def list_procedures(cfg, schema=None):
+    from .. import sp_exec
+    return sp_exec.list_procedures("postgres", cfg, schema)
+
+
+def get_procedure(cfg, schema, name, signature=None):
+    from .. import sp_exec
+    return sp_exec.describe("postgres", cfg, schema, name, signature)
+
+
+def probe_procedure(cfg, schema, name, routine_type, parameters, values, execution_mode="auto", timeout_seconds=30):
+    """A test call (rolled back) to learn the result-set columns; see sp_exec.probe."""
+    from .. import sp_exec, sp_meta
+    params = []
+    for p in parameters:
+        q = sp_meta.normalize_param(p)
+        problem = sp_meta.check_data_type("postgres", q.get("data_type"))
+        if problem:
+            raise ValueError(f"parameter {q.get('name')!r}: {problem}")
+        params.append(q)
+    typed = {}
+    for q in params:
+        if q["direction"] in ("in", "inout"):
+            typed[q["name"]] = sp_meta.to_param_value((values or {}).get(q["name"]), sp_meta.engine_type("postgres", q["data_type"]), f"parameter {q['name']}")
+    r = sp_exec.Routine(schema or sp_exec.default_schema("postgres", cfg), name, routine_type or "procedure", params, execution_mode or "auto")
+    return sp_exec.probe("postgres", cfg, r, typed, timeout_seconds)
+

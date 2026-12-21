@@ -530,6 +530,51 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .tc-notes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted, inherit); }
 .tc-functions { margin-top: 4px; }
 
+/* ---------- M38: Stored Procedure properties (sp_ui.js). All classes start with sp-; the cards reuse the lkp- card look ---------- */
+.sp { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sp input[type="text"], .sp select, .sp textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.sp-conn, .sp-result, .sp-resultcfg, .sp-ports, .sp-run, .sp-adv-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sp-row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.sp-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .sp-row3, .sp-row2 { grid-template-columns: minmax(0, 1fr); } }
+.sp-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding-top: 22px; min-width: 0; }
+.sp-actions-bottom { padding-top: 22px; }
+.sp-overload[hidden] { display: none; }
+.sp-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 18px; min-width: 0; overflow-wrap: anywhere; }
+.sp-status.todo { background: var(--surface-2, #f1f5f9); color: var(--text-2); } .sp-status.ok { background: color-mix(in srgb, #16a34a 10%, transparent); color: #166534; }
+.sp-status.bad { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); } .sp-status.wait { background: var(--info-soft); color: var(--primary-dark); }
+.sp-status-text { flex: 1 1 260px; min-width: 0; } .sp-status-list { flex-basis: 100%; margin: 0; padding-left: 22px; }
+.sp-table { min-width: 0; }
+.sp-ptr { display: grid; grid-template-columns: 28px minmax(0, 1.7fr) 84px minmax(0, 1.2fr) 56px 56px 40px minmax(0, 2.6fr) minmax(0, 0.9fr) minmax(0, 1.7fr) 100px; gap: 8px; align-items: center; }
+.sp-ptr .lkp-td { min-width: 0; }
+.sp-map { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 6px; }
+.sp-num { color: var(--text-2); text-align: right; font-size: 12px; } .sp-narrow input { text-align: right; } .sp-check { display: flex; justify-content: center; } .sp-check input { width: auto; }
+.sp-muted { color: var(--text-3, #94a3b8); text-align: center; }
+.sp-rowactions { display: flex; gap: 2px; justify-content: flex-end; }
+.sp-dir-out, .sp-dir-return { box-shadow: inset 3px 0 0 #7c3aed; } .sp-dir-inout { box-shadow: inset 3px 0 0 #0ea5e9; } .sp-dir-in { box-shadow: inset 3px 0 0 #94a3b8; }
+@media (max-width: 1500px) {
+  .sp-ptr { grid-template-columns: 28px minmax(0, 1.3fr) 88px minmax(0, 1.2fr) 56px 56px 40px minmax(0, 1fr) 96px; }
+  .sp-ptr > :nth-child(8) { grid-column: 2 / 5; grid-row: 2; } .sp-ptr > :nth-child(9) { grid-column: 5 / 8; grid-row: 2; } .sp-ptr > :nth-child(10) { grid-column: 8 / 10; grid-row: 2; }
+  .sp-ptr > :nth-child(11) { grid-column: 9; grid-row: 1; } .sp-ptr > :nth-child(1) { grid-row: 1 / span 2; align-self: start; padding-top: 8px; }
+  .lkp-thead.sp-ptr { display: none; }
+  .lkp-tr.sp-ptr { padding-bottom: 6px; row-gap: 6px; }
+}
+.sp-gridfoot { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.sp-rtr { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.2fr) 44px; gap: 8px; align-items: center; }
+.sp-itr { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1.4fr); gap: 8px; align-items: center; }
+.sp-otr { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1.4fr); gap: 8px; align-items: center; }
+.sp-inlist { max-height: 220px; overflow-y: auto; }
+.sp-k-param { box-shadow: inset 3px 0 0 #7c3aed; } .sp-k-result { box-shadow: inset 3px 0 0 #c4b5fd; }
+.sp-ports-title, .sp-block-title { font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+.sp-role { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.sp-checkrow { display: flex; align-items: center; gap: 8px; font-size: 13px; } .sp-checkrow input { width: auto; flex: none; }
+.sp-warn { padding: 10px; border-radius: var(--radius-sm); background: color-mix(in srgb, #f59e0b 12%, transparent); font-size: 12.5px; line-height: 18px; } .sp-warn p { margin: 0 0 8px; }
+.sp-block { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--border); border-radius: var(--radius-sm); background: color-mix(in srgb, #7c3aed 4%, transparent); min-width: 0; }
+.sp-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; min-width: 0; } .sp-k { color: var(--text-2); } .sp-v { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.sp-none { margin: 0; font-size: 12.5px; color: var(--text-2); } .sp-diag ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.sp-adv-toggle { align-self: flex-start; }
+.sp select, .sp-table input[type="text"] { height: 34px; line-height: 20px; padding-top: 4px; padding-bottom: 4px; }
+
 /* ---------- M37: Sequence Generator properties (sequence_ui.js). All classes start with seq-; the cards reuse the lkp- card look ---------- */
 .seq { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .seq-cfg, .seq-ports, .seq-info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }

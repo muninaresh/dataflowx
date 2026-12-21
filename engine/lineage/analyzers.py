@@ -22,7 +22,7 @@ TYPE_LABELS = {
     "target": "Target", "csv_target": "Target (CSV, legacy)", "pg_target": "Target (PostgreSQL, legacy)", "mysql_target": "Target (MySQL, legacy)",
     "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
-    "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "normalizer": "Normalizer", "sequence_generator": "Sequence Generator", "flatten": "Flatten / Explode", "lookup": "Lookup",
+    "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "normalizer": "Normalizer", "sequence_generator": "Sequence Generator", "stored_procedure": "Stored Procedure", "flatten": "Flatten / Explode", "lookup": "Lookup",
     "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control", "masking": "Masking",
 }
 SOURCE_TYPES = ("source", "csv_source", "pg_source", "mysql_source")
@@ -389,6 +389,31 @@ def surrogate_key_(ix, node, out_port, col):
         c.props.update(start=cfg.get("start", 1), step=cfg.get("step", 1))
         return c
     return _passthrough(col, description="passed through unchanged")
+
+
+@analyzer("stored_procedure")
+def stored_procedure_(ix, node, out_port, col):
+    """M38: an OUT / INOUT / RETURN value or a result-set column is computed by the database procedure from the values it was given: it depends on every
+    incoming field mapped to an input parameter (what the procedure does with them is the database's business, so the column is derived, not traced
+    inside the procedure). Every other column passes through unchanged."""
+    cfg = node.get("config") or {}
+    params = [p for p in (cfg.get("parameters") or []) if isinstance(p, dict)]
+    out_of = {(p.get("output_field") or p.get("name")): p for p in params if str(p.get("direction") or "in").lower() in ("out", "inout", "return")}
+    res_of = {(c.get("output_field") or c.get("name")): c for c in (cfg.get("result_columns") or []) if isinstance(c, dict)} if cfg.get("result_handling") == "rows" else {}
+    if col not in out_of and col not in res_of:
+        return _passthrough(col, description="passed through unchanged")
+    routine = ".".join(x for x in (cfg.get("schema"), cfg.get("procedure")) if x) or "the stored procedure"
+    is_param = col in out_of
+    c = Contribution("derived", expression=f"{routine}(...)", description=("returned by the stored procedure as " + str(out_of[col].get("direction") or "out").upper() + " value" if is_param
+                                                                          else "a column of the result set returned by the stored procedure"),
+                     props={"routine": routine, "direction": str(out_of[col].get("direction") or "out").upper() if is_param else "RESULT SET"})
+    for p in params:
+        if str(p.get("direction") or "in").lower() in ("in", "inout"):
+            if p.get("source") == "field" and p.get("value"):
+                c.add(Dep("in", p["value"], "parameter"))
+            elif p.get("source") == "expression" and p.get("value"):
+                _text_deps(p["value"], "in", "parameter", c)
+    return c
 
 
 @analyzer("sequence_generator")
@@ -877,6 +902,10 @@ def node_props(ix, node):
                  groups=[f"{g.get('name')}: " + ", ".join(x if isinstance(x, str) else str(x.get("column")) for x in (g.get("columns") or [])) + f" → {g.get('output') or g.get('name')}"
                          for g in (cfg.get("groups") or []) if isinstance(g, dict) and g.get("enabled", True) is not False],
                  effect="Turns repeating columns into rows: the number of rows changes")
+    elif t == "stored_procedure":
+        p.update(connection=cfg.get("connection"), routine=".".join(x for x in (cfg.get("schema"), cfg.get("procedure")) if x), routine_type=cfg.get("routine_type", "procedure"),
+                 transaction=cfg.get("transaction", "commit_each_call"), on_error=cfg.get("on_error", "fail"),
+                 effect="Calls a database stored procedure once per record and adds its OUT / INOUT / RETURN values and result-set columns")
     elif t == "sequence_generator":
         p.update(sequence_name=cfg.get("sequence_name"), start_value=cfg.get("start_value", 1), increment_by=cfg.get("increment_by", 1), end_value=cfg.get("end_value"),
                  cycle=bool(cfg.get("cycle")), data_type=str(cfg.get("data_type", "bigint")).upper(), scope=cfg.get("scope", "execution"),

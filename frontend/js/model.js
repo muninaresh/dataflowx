@@ -7,6 +7,7 @@ import { cleanRank, rankDefaults, rankSummary } from "./rank_logic.js";
 import { cleanMasking, maskingDefaults, maskingSummary } from "./masking_logic.js";
 import { cleanNormalizer, normalizerDefaults, normalizerSummary } from "./normalizer_logic.js";
 import { cleanSequence, sequenceDefaults, sequenceSummary } from "./sequence_logic.js";
+import { cleanSP, spDefaults, spSummary } from "./sp_logic.js";
 import { cleanTxn, txnDefaults, txnSummary } from "./txn_logic.js";
 import { cleanWs, wsDefaults, wsSummary } from "./ws_logic.js";
 
@@ -140,6 +141,8 @@ export const NODE_TYPES = {
     defaults: () => maskingDefaults() },                                       // M35
   normalizer: { label: "Normalizer", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "nrm",
     defaults: () => normalizerDefaults() },                                    // M36
+  stored_procedure: { label: "Stored Procedure", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "sp",
+    defaults: () => spDefaults() },                                            // M38
   sequence_generator: { label: "Sequence Generator", group: "Transformations", inPorts: P1, outputs: 1, color: "#3a6ea5", prefix: "seq",
     defaults: () => sequenceDefaults() },                                      // M37
   union: { label: "Union", group: "Transformations", inPorts: [{ name: "in", max: 50 }], outputs: 1, color: "#3a6ea5", prefix: "union", defaults: () => ({}) },
@@ -325,6 +328,7 @@ export function cleanConfig(type, config) {
   if (type === "transaction_control") cleanTxn(c);                            // M34
   if (type === "masking") cleanMasking(c);                                    // M35
   if (type === "normalizer") cleanNormalizer(c);                              // M36
+  if (type === "stored_procedure") cleanSP(c);                                // M38
   if (type === "sequence_generator") cleanSequence(c);                        // M37
   if (type === "web_service") return cleanWs(c);                              // M33: credentials are kept only as secret references
   if (type === "router") cleanRouter(c);
@@ -669,6 +673,7 @@ export function summary(node) {
     case "transaction_control": return txnSummary(c);                       // M34
     case "masking": return maskingSummary(c);                               // M35
     case "normalizer": return normalizerSummary(c);                         // M36
+    case "stored_procedure": return spSummary(c);                           // M38
     case "sequence_generator": return sequenceSummary(c);                   // M37
     case "web_service": return wsSummary(c);                                // M33
     case "router": { const g = (c.groups || []).filter((x) => x && x.name).length; return `${g} group${g === 1 ? "" : "s"} + default`; }

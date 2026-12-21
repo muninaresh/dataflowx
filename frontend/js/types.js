@@ -18,6 +18,7 @@
 import { outputColumns } from "./masking_logic.js";
 import { outputColumns as normalizerColumns } from "./normalizer_logic.js";
 import { outputNames as sequenceNames, outputType as sequenceType } from "./sequence_logic.js";
+import { outputColumns as spColumns } from "./sp_logic.js";
 import { upstreamsOf, getNode, validationColumns, validOutputHasColumns, flattenColumnName, concreteType } from "./model.js";
 
 /** PostgreSQL data_type (information_schema) -> the engine's datatype names. */
@@ -108,6 +109,11 @@ export function nodeOutputTypes(model, nodeId, fields, sourceCols, memo = new Ma
       case "masking": {                                         // M35: untouched columns keep their type; a masked column has its rule's type (null = decided by the data)
         const incoming = up();
         for (const o of outputColumns(Object.keys(incoming), incoming, c)) if (o.type) out[o.name] = o.type;
+        break;
+      }
+      case "stored_procedure": {                                // M38: incoming types stay; OUT / INOUT / RETURN fields and result columns have the parameter / column type
+        Object.assign(out, up());
+        for (const col of spColumns([], {}, c, c.connection_type || "postgres")) if (col.kind !== "kept" && col.name) out[col.name] = col.type || "string";
         break;
       }
       case "sequence_generator": {                              // M37: incoming types stay; NEXTVAL / CURRVAL are integer (SMALLINT / INTEGER / BIGINT) or decimal

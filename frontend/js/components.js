@@ -60,6 +60,7 @@ const ICONS = {
   pivot: "M4 4v6a4 4 0 0 0 4 4h12M16 10l4 4-4 4",
   unpivot: "M3 4h12a4 4 0 0 1 4 4v12M15 16l4 4 4-4",
   normalize: "M3 5h18M3 12h18M3 19h18M8 5v14M14 8.5l3.5 3.5-3.5 3.5",    // M36
+  storedproc: "M4 5.5C4 4.1 7.6 3 12 3s8 1.1 8 2.5S16.4 8 12 8 4 6.9 4 5.5zM4 5.5v6C4 12.9 7.6 14 12 14M20 5.5v3M4 11.5v6C4 18.9 7.6 20 12 20M15.5 16l2 2 3.5-4",   // M38: a database cylinder with a check (a procedure that has run)
   sequence: "M4 6.5l1.8-1.3V10M4 15h3.2l-3.2 4.2h3.4M11 7h9M11 13h9M11 18.5h9",    // M37: a numbered list 1, 2, 3
   braces: "M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1",
   book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7",

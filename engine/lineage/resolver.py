@@ -178,6 +178,13 @@ class Index:
                 return None
             meta = [v for v in (c.get("metadata") or {}).values() if isinstance(v, str) and v.strip()]
             return base + meta if port == "invalid" or c.get("invalid_rows") == "flag" or c.get("valid_metadata") else base
+        if t == "stored_procedure":                         # M38: same naming rules as the operator (engine/ops_storedproc.py)
+            base = self.fields(nid)
+            if base is None:
+                return None
+            outs = [(p.get("output_field") or p.get("name")) for p in (c.get("parameters") or []) if isinstance(p, dict) and str(p.get("direction") or "in").lower() in ("out", "inout", "return")]
+            res = [(x.get("output_field") or x.get("name")) for x in (c.get("result_columns") or []) if isinstance(x, dict)] if c.get("result_handling") == "rows" else []
+            return base + outs + res
         if t == "sequence_generator":                       # M37: same naming rules as the operator (engine/ops_sequence.py)
             base = self.fields(nid)
             if base is None:

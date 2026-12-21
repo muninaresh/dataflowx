@@ -343,6 +343,38 @@ def columns(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_leng
     return _remote(row, cfg, "get_columns", schema, table)
 
 
+# ---- M38: stored procedures (browse, read parameters, detect result sets) ----
+@router.get("/connections/{connection_id}/procedures")
+def procedures(connection_id: uuid.UUID, schema: str | None = Query(default=None, max_length=64), ctx: Ctx = Depends(current_ctx)):
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "list_procedures", schema)
+
+
+@router.get("/connections/{connection_id}/procedure")
+def procedure_metadata(connection_id: uuid.UUID, name: str = Query(min_length=1, max_length=64), schema: str | None = Query(default=None, max_length=64),
+                       signature: str | None = Query(default=None, max_length=500), ctx: Ctx = Depends(current_ctx)):
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "get_procedure", schema, name, signature)
+
+
+class ProcedureProbe(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    schema_name: str | None = Field(default=None, alias="schema", max_length=64)
+    routine_type: str = "procedure"
+    parameters: list[dict] = Field(default_factory=list, max_length=100)
+    values: dict = Field(default_factory=dict)
+    execution_mode: str = "auto"
+    timeout_seconds: int = Field(default=30, ge=1, le=300)
+
+
+@router.post("/connections/{connection_id}/procedure/probe")
+def procedure_probe(connection_id: uuid.UUID, body: ProcedureProbe, ctx: Ctx = Depends(current_ctx)):
+    """Runs the procedure ONCE with the given sample values inside a transaction that is always rolled back, and returns only the shape of what came
+    back (result-set columns, OUT parameter names), never a value. For databases that do not publish result-set columns (MySQL / MariaDB)."""
+    row, cfg = _use(ctx, connection_id)
+    return _remote(row, cfg, "probe_procedure", body.schema_name, body.name, body.routine_type, body.parameters, body.values, body.execution_mode, body.timeout_seconds)
+
+
 @router.get("/connections/{connection_id}/preview")
 def preview(connection_id: uuid.UUID, schema: str = Query(min_length=1, max_length=64),
             table: str = Query(min_length=1, max_length=64), limit: int = Query(default=20, ge=1, le=100),

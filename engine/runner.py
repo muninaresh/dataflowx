@@ -306,6 +306,16 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
                 outcomes[tid]["rows_rolled_back"] = plan.ops[tid].tc_rolled_back_rows      # M34: rows a Transaction Control action rolled back
         status = "succeeded_with_warnings" if total_rejected or any(getattr(op, "run_warning", False) for op in plan.ops.values()) else "succeeded"   # run_warning: an indirect Source skipped files
         error = None
+        finish_errors = []                              # M38: operators with their own transaction (Stored Procedure) end it now that the targets have committed
+        for nid_, op_ in plan.ops.items():
+            fin = getattr(op_, "finish_run", None)
+            if fin:
+                try:
+                    fin(True)
+                except Exception as exc_:
+                    finish_errors.append(str(exc_))
+        if finish_errors:
+            status, error = "failed", "; ".join(finish_errors)
     except Exception as exc:  # any failure rolls every target back
         outcomes = {}
         for tid in started_targets:
@@ -322,6 +332,13 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
                 outcomes[tid]["rows_rolled_back"] = plan.ops[tid].tc_rolled_back_rows
             if rollback_error:
                 outcomes[tid]["rollback_error"] = rollback_error
+        for op_ in plan.ops.values():                   # M38: tell operators with their own transaction that the run failed (they roll back)
+            fin = getattr(op_, "finish_run", None)
+            if fin:
+                try:
+                    fin(False)
+                except Exception:
+                    pass
         status, error = "failed", f"{type(exc).__name__}: {exc}"
     finally:
         for it in all_iters:                            # release files and database connections of unfinished streams

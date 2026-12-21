@@ -4073,4 +4073,436 @@ export const TEMPLATES = {
           }
         }
       } },
+  stored_procedure_postgres_sample: { label: "Sample: M38_Stored_Procedure_Test_PostgreSQL (Stored Procedure on PostgreSQL: customer account processing, OUT parameters and a result-set function, rejected records; needs the test database objects from samples/sql and a connection named db_m38_pg_sp_test)", spec: {
+        "spec_version": "1.0",
+        "mapping_id": "m_m38_stored_procedure_test_postgres",
+        "name": "M38_Stored_Procedure_Test_PostgreSQL",
+        "settings": {
+          "error_policy": "reject",
+          "rejects_path": "target_files/m38_rejects_postgres.csv"
+        },
+        "nodes": [
+          {
+            "id": "src_customers",
+            "type": "csv_source",
+            "config": {
+              "path": "source_files/m38_customer_accounts.csv",
+              "schema": {
+                "CUSTOMER_ID": "integer",
+                "ACCOUNT_BALANCE": "decimal"
+              }
+            }
+          },
+          {
+            "id": "exp_prepare",
+            "type": "expression",
+            "config": {
+              "outputs": [
+                {
+                  "name": "CUSTOMER_ID_IN",
+                  "expr": "CUSTOMER_ID",
+                  "type": "integer"
+                },
+                {
+                  "name": "CUSTOMER_NAME_IN",
+                  "expr": "TRIM(CUSTOMER_NAME)",
+                  "type": "string"
+                },
+                {
+                  "name": "ACCOUNT_TYPE_IN",
+                  "expr": "UPPER(ACCOUNT_TYPE)",
+                  "type": "string"
+                },
+                {
+                  "name": "BALANCE_IN",
+                  "expr": "ACCOUNT_BALANCE",
+                  "type": "decimal"
+                }
+              ]
+            }
+          },
+          {
+            "id": "sp_account",
+            "type": "stored_procedure",
+            "config": {
+              "connection": "db_m38_pg_sp_test",
+              "schema": "dfx_sp",
+              "procedure": "sp_process_customer_account",
+              "routine_type": "procedure",
+              "description": "Validates the customer, applies the account rule, returns status, message and reference",
+              "parameters": [
+                {
+                  "name": "in_customer_id",
+                  "direction": "in",
+                  "data_type": "integer",
+                  "source": "field",
+                  "value": "CUSTOMER_ID_IN"
+                },
+                {
+                  "name": "in_customer_name",
+                  "direction": "in",
+                  "data_type": "text",
+                  "source": "field",
+                  "value": "CUSTOMER_NAME_IN"
+                },
+                {
+                  "name": "in_account_type",
+                  "direction": "in",
+                  "data_type": "text",
+                  "source": "field",
+                  "value": "ACCOUNT_TYPE_IN"
+                },
+                {
+                  "name": "in_account_balance",
+                  "direction": "in",
+                  "data_type": "numeric",
+                  "source": "field",
+                  "value": "BALANCE_IN"
+                },
+                {
+                  "name": "out_process_status",
+                  "direction": "out",
+                  "data_type": "text",
+                  "output_field": "OUT_PROCESS_STATUS"
+                },
+                {
+                  "name": "out_process_message",
+                  "direction": "out",
+                  "data_type": "text",
+                  "output_field": "OUT_PROCESS_MESSAGE"
+                },
+                {
+                  "name": "out_account_reference",
+                  "direction": "out",
+                  "data_type": "text",
+                  "output_field": "OUT_ACCOUNT_REFERENCE"
+                }
+              ],
+              "on_error": "reject",
+              "transaction": "commit_each_call",
+              "timeout_seconds": 60,
+              "result_handling": "off"
+            }
+          },
+          {
+            "id": "sp_account_result",
+            "type": "stored_procedure",
+            "config": {
+              "connection": "db_m38_pg_sp_test",
+              "schema": "dfx_sp",
+              "procedure": "fn_customer_account_result",
+              "routine_type": "function",
+              "description": "A PostgreSQL function returns the result set (a procedure cannot)",
+              "parameters": [
+                {
+                  "name": "in_customer_id",
+                  "direction": "in",
+                  "data_type": "integer",
+                  "source": "field",
+                  "value": "CUSTOMER_ID_IN"
+                },
+                {
+                  "name": "in_customer_name",
+                  "direction": "in",
+                  "data_type": "text",
+                  "source": "field",
+                  "value": "CUSTOMER_NAME_IN"
+                },
+                {
+                  "name": "in_account_type",
+                  "direction": "in",
+                  "data_type": "text",
+                  "source": "field",
+                  "value": "ACCOUNT_TYPE_IN"
+                },
+                {
+                  "name": "in_account_balance",
+                  "direction": "in",
+                  "data_type": "numeric",
+                  "source": "field",
+                  "value": "BALANCE_IN"
+                }
+              ],
+              "result_handling": "rows",
+              "result_columns": [
+                {
+                  "name": "CUSTOMER_ID",
+                  "type": "integer",
+                  "output_field": "RS_CUSTOMER_ID"
+                },
+                {
+                  "name": "CUSTOMER_NAME",
+                  "type": "string",
+                  "output_field": "RS_CUSTOMER_NAME"
+                },
+                {
+                  "name": "ACCOUNT_REFERENCE",
+                  "type": "string",
+                  "output_field": "RS_ACCOUNT_REFERENCE"
+                },
+                {
+                  "name": "ACCOUNT_STATUS",
+                  "type": "string",
+                  "output_field": "RS_ACCOUNT_STATUS"
+                },
+                {
+                  "name": "PROCESSED_TIMESTAMP",
+                  "type": "timestamp",
+                  "output_field": "RS_PROCESSED_TIMESTAMP"
+                }
+              ],
+              "on_error": "reject",
+              "transaction": "rollback_at_end",
+              "timeout_seconds": 60
+            }
+          },
+          {
+            "id": "tgt_accounts",
+            "type": "csv_target",
+            "config": {
+              "path": "target_files/m38_t1_accounts_postgres.csv",
+              "strategy": "truncate_load",
+              "confirm_truncate": true
+            }
+          },
+          {
+            "id": "tgt_results",
+            "type": "csv_target",
+            "config": {
+              "path": "target_files/m38_t2_results_postgres.csv",
+              "strategy": "truncate_load",
+              "confirm_truncate": true
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "src_customers.out",
+            "to": "exp_prepare.in"
+          },
+          {
+            "from": "exp_prepare.out",
+            "to": "sp_account.in"
+          },
+          {
+            "from": "sp_account.out",
+            "to": "tgt_accounts.in"
+          },
+          {
+            "from": "exp_prepare.out",
+            "to": "sp_account_result.in"
+          },
+          {
+            "from": "sp_account_result.out",
+            "to": "tgt_results.in"
+          }
+        ],
+        "layout": {
+          "src_customers": {
+            "x": 40,
+            "y": 40
+          },
+          "exp_prepare": {
+            "x": 320,
+            "y": 40
+          },
+          "sp_account": {
+            "x": 620,
+            "y": 40
+          },
+          "tgt_accounts": {
+            "x": 920,
+            "y": 40
+          },
+          "sp_account_result": {
+            "x": 620,
+            "y": 200
+          },
+          "tgt_results": {
+            "x": 920,
+            "y": 200
+          }
+        }
+      } },
+  stored_procedure_mysql_sample: { label: "Sample: M38_Stored_Procedure_Test_MySQL (Stored Procedure on MySQL / MariaDB: customer account processing, OUT parameters , result set, rejected records; needs the test database objects from samples/sql and a connection named db_m38_mysql_sp_test)", spec: {
+        "spec_version": "1.0",
+        "mapping_id": "m_m38_stored_procedure_test_mysql",
+        "name": "M38_Stored_Procedure_Test_MySQL",
+        "settings": {
+          "error_policy": "reject",
+          "rejects_path": "target_files/m38_rejects_mysql.csv"
+        },
+        "nodes": [
+          {
+            "id": "src_customers",
+            "type": "csv_source",
+            "config": {
+              "path": "source_files/m38_customer_accounts.csv",
+              "schema": {
+                "CUSTOMER_ID": "integer",
+                "ACCOUNT_BALANCE": "decimal"
+              }
+            }
+          },
+          {
+            "id": "exp_prepare",
+            "type": "expression",
+            "config": {
+              "outputs": [
+                {
+                  "name": "CUSTOMER_ID_IN",
+                  "expr": "CUSTOMER_ID",
+                  "type": "integer"
+                },
+                {
+                  "name": "CUSTOMER_NAME_IN",
+                  "expr": "TRIM(CUSTOMER_NAME)",
+                  "type": "string"
+                },
+                {
+                  "name": "ACCOUNT_TYPE_IN",
+                  "expr": "UPPER(ACCOUNT_TYPE)",
+                  "type": "string"
+                },
+                {
+                  "name": "BALANCE_IN",
+                  "expr": "ACCOUNT_BALANCE",
+                  "type": "decimal"
+                }
+              ]
+            }
+          },
+          {
+            "id": "sp_account",
+            "type": "stored_procedure",
+            "config": {
+              "connection": "db_m38_mysql_sp_test",
+              "schema": "dfx_sp_test",
+              "procedure": "sp_process_customer_account",
+              "routine_type": "procedure",
+              "description": "Validates the customer, applies the account rule, returns status, message and reference and a result set",
+              "parameters": [
+                {
+                  "name": "IN_CUSTOMER_ID",
+                  "direction": "in",
+                  "data_type": "int(11)",
+                  "source": "field",
+                  "value": "CUSTOMER_ID_IN"
+                },
+                {
+                  "name": "IN_CUSTOMER_NAME",
+                  "direction": "in",
+                  "data_type": "varchar(100)",
+                  "source": "field",
+                  "value": "CUSTOMER_NAME_IN"
+                },
+                {
+                  "name": "IN_ACCOUNT_TYPE",
+                  "direction": "in",
+                  "data_type": "varchar(20)",
+                  "source": "field",
+                  "value": "ACCOUNT_TYPE_IN"
+                },
+                {
+                  "name": "IN_ACCOUNT_BALANCE",
+                  "direction": "in",
+                  "data_type": "decimal(14,2)",
+                  "source": "field",
+                  "value": "BALANCE_IN"
+                },
+                {
+                  "name": "OUT_PROCESS_STATUS",
+                  "direction": "out",
+                  "data_type": "varchar(20)",
+                  "output_field": "OUT_PROCESS_STATUS"
+                },
+                {
+                  "name": "OUT_PROCESS_MESSAGE",
+                  "direction": "out",
+                  "data_type": "varchar(200)",
+                  "output_field": "OUT_PROCESS_MESSAGE"
+                },
+                {
+                  "name": "OUT_ACCOUNT_REFERENCE",
+                  "direction": "out",
+                  "data_type": "varchar(30)",
+                  "output_field": "OUT_ACCOUNT_REFERENCE"
+                }
+              ],
+              "on_error": "reject",
+              "transaction": "commit_each_call",
+              "result_handling": "rows",
+              "result_columns": [
+                {
+                  "name": "CUSTOMER_ID",
+                  "type": "integer",
+                  "output_field": "RS_CUSTOMER_ID"
+                },
+                {
+                  "name": "CUSTOMER_NAME",
+                  "type": "string",
+                  "output_field": "RS_CUSTOMER_NAME"
+                },
+                {
+                  "name": "ACCOUNT_REFERENCE",
+                  "type": "string",
+                  "output_field": "RS_ACCOUNT_REFERENCE"
+                },
+                {
+                  "name": "ACCOUNT_STATUS",
+                  "type": "string",
+                  "output_field": "RS_ACCOUNT_STATUS"
+                },
+                {
+                  "name": "PROCESSED_TIMESTAMP",
+                  "type": "timestamp",
+                  "output_field": "RS_PROCESSED_TIMESTAMP"
+                }
+              ],
+              "timeout_seconds": 60
+            }
+          },
+          {
+            "id": "tgt_accounts",
+            "type": "csv_target",
+            "config": {
+              "path": "target_files/m38_t1_accounts_mysql.csv",
+              "strategy": "truncate_load",
+              "confirm_truncate": true
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "src_customers.out",
+            "to": "exp_prepare.in"
+          },
+          {
+            "from": "exp_prepare.out",
+            "to": "sp_account.in"
+          },
+          {
+            "from": "sp_account.out",
+            "to": "tgt_accounts.in"
+          }
+        ],
+        "layout": {
+          "src_customers": {
+            "x": 40,
+            "y": 40
+          },
+          "exp_prepare": {
+            "x": 320,
+            "y": 40
+          },
+          "sp_account": {
+            "x": 620,
+            "y": 40
+          },
+          "tgt_accounts": {
+            "x": 920,
+            "y": 40
+          }
+        }
+      } },
 };
