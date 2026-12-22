@@ -22,6 +22,7 @@ const setCheck = async (sel, on, i = 0) => { await page.evaluate((sel, on, i) =>
 const vals = (sel, p = "value") => page.$$eval(sel, (es, p) => es.map((e) => e[p]), p);
 const panelText = () => page.$eval('[data-role="properties-panel"]', (e) => e.innerText);
 const lastNodeId = () => page.$eval('[data-role="node-id"]', (e) => e.value);
+const problemText = () => page.$$eval('[data-role="normalizer-problems"]', (es) => es.filter((e) => !e.hidden).map((e) => e.innerText).join("\n"));   // M40: one list per section
 const shot = (n) => page.screenshot({ path: SHOT + n });
 const clickNth = (sel, i) => page.evaluate((sel, i) => document.querySelectorAll(sel)[i].click(), sel, i);   // the panel can be redrawn when the engine answers: do not hold element handles
 const edgeCount = () => count(".edge-hit");
@@ -35,7 +36,7 @@ const pal = await page.$$eval("[data-add]", (els) => els.map((e) => ({ t: e.getA
 const types = pal.map((p) => p.t), iN = types.indexOf("normalizer");
 check("A palette: Normalizer entry present with the label 'Normalizer' and an icon", iN >= 0 && pal[iN].label === "Normalizer" && pal[iN].icon, JSON.stringify(pal[iN]));
 check("A palette: in the Transformations group, alphabetical position (between Masking and Pivot)", types[iN - 1] === "masking" && types[iN + 1] === "pivot", types.slice(iN - 1, iN + 2).join(","));
-check("A palette: 26 entries (25 before M36)", pal.length === 26, pal.length);
+check("A palette: 28 entries (M38 added the last two)", pal.length === 28, pal.length);
 check("A palette: its icon is not shared with another entry", pal.filter((p) => p.glyph === pal[iN].glyph).length === 1, pal[iN].glyph);
 const nrmSaved = await page.$$eval("g.node", (gs) => gs.map((g) => g.getAttribute("data-node")).filter((i) => i.startsWith("nrm_")));
 check("A canvas: the saved mapping shows its 6 Normalizer nodes", nrmSaved.length === 6, nrmSaved.join(","));
@@ -51,7 +52,7 @@ check("A canvas: the new node is selected and its id starts with nrm", /^nrm/.te
 check("A panel: the Normalizer panel opens", !!(await $('[data-role="normalizer-panel"]')));
 const sections = await page.$$eval('[data-role="normalizer-panel"] > section', (s) => s.map((x) => x.getAttribute("data-role")));
 check("A panel: sections in order General, Input fields, Repeating groups, Output fields, Processing options", sections.join(",") === "normalizer-general-card,normalizer-input-card,normalizer-groups-card,normalizer-output-card,normalizer-options-card", sections.join(","));
-check("A panel: with nothing connected it asks for a group and the validation list says what to do", !!(await $('[data-role="normalizer-no-groups"]')) && /no repeating group is configured/.test(await page.$eval('[data-role="normalizer-problems"]', (e) => e.innerText)));
+check("A panel: with nothing connected it asks for a group and the validation list says what to do", !!(await $('[data-role="normalizer-no-groups"]')) && /no repeating group is configured/.test(await problemText()));
 await shot("02_new_normalizer_unconnected.png");
 const e0 = await edgeCount();
 await drag('circle.port-out[data-node="src_skills"]', `circle.port-in[data-node="${newId}"]`);
@@ -61,8 +62,8 @@ check("A panel: the input fields now list the Source columns with datatypes", (a
 await page.click('[data-action="normalizer-suggest"]'); await sleep(600);
 check("B groups: 'Find repeating columns' discovers SKILL_1..3 without hardcoded names", (await count('[data-role="normalizer-group"]')) === 1 && (await vals('[data-role="normalizer-column"]')).join(",") === "SKILL_1,SKILL_2,SKILL_3" && (await vals('[data-role="normalizer-group-name"]'))[0] === "SKILL");
 check("B groups: occurrence numbers are 1, 2, 3", (await vals('[data-role="normalizer-occurrence"]')).join(",") === "1,2,3");
-check("B output: generated schema EMP_ID, EMP_NAME, SKILL, OCCURRENCE with datatypes", (await vals('[data-role="normalizer-output-row"]', "innerText")).map((t) => t.replace(/\s+/g, " ")).join("|").startsWith("1 EMP_ID integer carried over|2 EMP_NAME string carried over|3 SKILL string normalized value|4 OCCURRENCE integer occurrence"), (await vals('[data-role="normalizer-output-row"]', "innerText")).join("|"));
-{ const t = await page.$eval('[data-role="normalizer-problems"]', (e) => (e.hidden ? "" : e.innerText)); check("B validation: a valid configuration shows no Normalizer message (only that the branch has no target yet)", t.split("\n").filter(Boolean).every((l) => /no downstream node/.test(l)), t); }
+check("B output: generated schema EMP_ID, EMP_NAME, SKILL, OCCURRENCE with datatypes", (await vals('[data-role="normalizer-output-row"]', "innerText")).map((t) => t.replace(/\s+/g, " ")).map((t) => t.split(" ").slice(0, 4).join(" ")).join("|").startsWith("1 EMP_ID integer carried|2 EMP_NAME string carried|3 SKILL string normalized|4 OCCURRENCE integer occurrence"), (await vals('[data-role="normalizer-output-row"]', "innerText")).join("|"));
+{ const t = await problemText(); check("B validation: a valid configuration shows no Normalizer message (only that the branch has no target yet)", t.split("\n").filter(Boolean).every((l) => /no downstream node/.test(l)), t); }
 await shot("03_new_node_configured.png");
 // downstream
 await page.click('[data-add="expression"]'); await sleep(600); const exprId = await lastNodeId();
@@ -81,20 +82,20 @@ check("B options: NULL / empty / record handling dropdowns select values and the
 await page.click('[data-action="normalizer-group-add"]'); await sleep(500);
 check("B groups: a second group can be added", (await count('[data-role="normalizer-group"]')) === 2);
 check("B options: with two groups the 'several groups' choice is enabled", (await page.$eval('[data-role="normalizer-multi-group"]', (e) => e.disabled)) === false);
-check("B validation: the empty second group is reported (has no input columns)", /has no input columns/.test(await page.$eval('[data-role="normalizer-problems"]', (e) => e.innerText)));
+check("B validation: the empty second group is reported (has no input columns)", /has no input columns/.test(await problemText()));
 await clickNth('[data-action="normalizer-column-add"]', 1); await sleep(500);
 await setSelect('[data-role="normalizer-column"]', "EMP_NAME", 3);
 check("B groups: a column used by one group is not offered to the other", !(await page.$$eval('[data-role="normalizer-column"]', (s) => [...s[3].options].map((o) => o.value))).includes("SKILL_1"));
 await setSelect('[data-role="normalizer-multi-group"]', "align");
 check("B options: aligned hides the group and source fields", (await count('[data-role="normalizer-group-field"]')) === 0 && !!(await $('[data-role="normalizer-aligned-note"]')));
 await setInput('[data-role="normalizer-group-name"]', "SKILL", 1);
-check("B validation: duplicate group names are reported", /configured more than once/.test(await page.$eval('[data-role="normalizer-problems"]', (e) => e.innerText)));
+check("B validation: duplicate group names are reported", /configured more than once/.test(await problemText()));
 await shot("05_two_groups_aligned_with_problem.png");
 await setInput('[data-role="normalizer-group-name"]', "EXTRA", 1);
 await setSelect('[data-role="normalizer-multi-group"]', "sequential");
 await setInput('[data-role="normalizer-group-field"]', "GROUP_NAME");
 await setInput('[data-role="normalizer-source-field"]', "FROM_COLUMN");
-await clickNth('[data-action="normalizer-group-remove"]', 1); await sleep(500);
+await clickNth('[data-action="normalizer-group-remove"]', 1); await sleep(300); await page.click('[data-action="confirm-remove"]'); await sleep(500);
 check("B groups: a group can be removed", (await count('[data-role="normalizer-group"]')) === 1);
 await setCheck('[data-role="normalizer-column-enabled"]', false, 2);
 check("B groups: a column can be switched off (it then stays an ordinary field)", /SKILL_3/.test((await vals('[data-role="normalizer-output-row"]', "innerText")).join("|")));

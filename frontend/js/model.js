@@ -561,12 +561,20 @@ export function removeNode(model, id) {
   model.edges = model.edges.filter((e) => e.from !== id && e.to !== id);
 }
 
+/** Why a node cannot take this id, or null. Used by renameNode and by panels that say so while the name is typed. */
+export function renameProblem(model, oldId, newIdValue) {
+  if (newIdValue === oldId) return null;
+  if (!ID_RE.test(newIdValue)) return "ids use letters, digits and underscore, and start with a letter or underscore";
+  if (getNode(model, newIdValue)) return `${newIdValue} is already used`;
+  return null;
+}
+
 export function renameNode(model, oldId, newIdValue) {
   const node = getNode(model, oldId);
   if (!node) return { ok: false, reason: "unknown node" };
   if (newIdValue === oldId) return { ok: true };
-  if (!ID_RE.test(newIdValue)) return { ok: false, reason: "ids use letters, digits and underscore, and start with a letter or underscore" };
-  if (getNode(model, newIdValue)) return { ok: false, reason: `${newIdValue} is already used` };
+  const reason = renameProblem(model, oldId, newIdValue);
+  if (reason) return { ok: false, reason };
   node.id = newIdValue;
   for (const e of model.edges) {
     if (e.from === oldId) e.from = newIdValue;

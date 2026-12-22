@@ -1,5 +1,42 @@
 # DataFlowX – implementation notes
 
+## Version M40: Normalizer UI/UX redesign
+
+**Baseline:** M39. Designer (frontend) change only. **No change to `engine/`, `backend/`, `db/`, the saved configuration or any default.** Existing Normalizer mappings load, save and run as before.
+
+### Panel
+- **Header:** transformation title and **Delete** above the Properties / Data Preview / Mapping / Results tabs, on every tab, pinned while scrolling. Delete asks first; the Delete key behaves as before (no question), like for every node.
+- **Sections** (collapsible, keyboard operable, a closed section still shows its problem count): General, Input fields, Repeating groups, Output fields, Processing options; last-run statistics below.
+- **General:** name (model's uniqueness / naming rule, also shown while typing) and description. The read-only "Transformation type" box and its note about disabling were removed (the header names the type).
+- **Input fields:** field count; a kept field that no longer arrives, or that is now repeating, is listed with a remove button.
+- **Repeating groups:** Enabled, Group name, Output field, Output datatype, Group identifier, column table (On, Input column, Datatype, Occurrence, Move up / down, Remove). Removing a group with columns asks first. Hint and **Number by row order** when row order and occurrence order differ.
+- **Output fields:** #, name, datatype, kind, group, source column(s), derived from the configuration; occurrence / group / source field names. The generic "Fields leaving this node" list is no longer repeated under this panel.
+- **Processing options:** all seven options, same values and defaults, in "Input data handling" and "Record processing".
+- **Messages:** each problem is shown in its section (group problems under their group); anything unplaced is at the top.
+
+### Faults fixed (all reproduced on M39 first)
+1. Typing in Occurrence / Group / Source column field lost the focus after one character.
+2. Group boxes lost the focus when the engine re-check returned (about 0.5 s after typing stopped).
+3. "Add input column" after removing one could reuse an occurrence number.
+4. A column carried while disabled and then enabled again stayed in `keep`: the engine refused the mapping and no control could fix it.
+
+### Files
+Created: `samples/m40_normalizer_test_mapping.json`, `samples/source_files/m40_normalizer_{students,edge,labs}.csv`, `tests/test_normalizer_m40.py`, `tests/ui/m40.test.js`, `tests/browser/m40_ui.mjs`.
+Modified: `frontend/js/normalizer_ui.js`, `normalizer_logic.js` (panel helpers), `designer.js` (header), `model.js` (`renameProblem` split out of `renameNode`), `components.js` (one icon), `templates.js` (starter template), `frontend/css/theme.css` (`nrm-` block), `tests/ui/m36.test.js` (type box gone, group removal confirms, problems per section, `@container`), `tests/browser/m36_ui.mjs` (same, and the palette count 26 -> 28 that was already stale), `tests/test_sample_paths.py` (new sample listed), `tests/browser/README.md`, `README.md`, `docs/NORMALIZER_TRANSFORMATION.md`.
+
+### Test mapping `M40_Normalizer_Test_Mapping`
+Student scores (main scenario: 3 records -> 9 rows with ATTEMPT 1-3), NULL, empty and spaces-only values, invalid conversion (NULL or reject), ignored missing column, two groups sequential and aligned, disabled group and column, excluded field, reordered and custom occurrence numbers, records without rows. Duplicate assignments are design errors and are tested in `tests/test_normalizer_m40.py`. Note: the CSV source turns spaces-only cells into NULL unless `empty_as_null` is off, so the whitespace scenarios use a source with it off.
+
+### Test results
+- JavaScript (`node --test`): 696 passed, 0 failed (M39 baseline: 684 passed).
+- Python (`pytest tests`): see the delivery report; `tests/test_sample_paths.py::test_no_sample_file_is_left_outside_the_two_folders` fails on the untouched M39 too (`samples/orders_json.csv`), and `test_lookup_m30` "expired cache" failed once on M39 and passed on later runs.
+- Real backend with PostgreSQL 16: `m36_api_check.py` 30 / 30. Headless Chromium: `m36_ui.mjs` 80 / 80, `m40_ui.mjs` 53 / 53 (1912x927, 1366x768, 1024x700, 800x700).
+- Not run: the other milestones' manual browser / database scripts.
+
+### Known limitations
+- Long option texts are cut off inside the closed dropdown in a narrow panel (the open list shows them in full).
+- A Source whose declared column types name a column its file no longer has reports no fields, so the panel shows plain text boxes until the Source is corrected.
+
 ## Version M39: UI refinements and project folder deletion
 
 M39 includes UI/UX refinements and project folder deletion with privilege-based access.

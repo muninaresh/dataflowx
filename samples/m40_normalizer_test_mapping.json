@@ -1,0 +1,1002 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m40_normalizer_test_mapping",
+  "name": "M40_Normalizer_Test_Mapping",
+  "settings": {
+    "error_policy": "reject",
+    "rejects_path": "target_files/m40_rejects.csv"
+  },
+  "nodes": [
+    {
+      "id": "src_students",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m40_normalizer_students.csv",
+        "schema": {
+          "STUDENT_ID": "integer",
+          "SCORE_1": "integer",
+          "SCORE_2": "integer",
+          "SCORE_3": "integer"
+        }
+      }
+    },
+    {
+      "id": "src_nulls",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m40_normalizer_edge.csv",
+        "schema": {
+          "STUDENT_ID": "integer"
+        }
+      }
+    },
+    {
+      "id": "src_text",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m40_normalizer_edge.csv",
+        "schema": {
+          "STUDENT_ID": "integer"
+        },
+        "empty_as_null": false
+      }
+    },
+    {
+      "id": "src_labs",
+      "type": "csv_source",
+      "config": {
+        "path": "source_files/m40_normalizer_labs.csv",
+        "schema": {
+          "STUDENT_ID": "integer",
+          "SCORE_1": "integer",
+          "SCORE_2": "integer",
+          "SCORE_3": "integer",
+          "LAB_1": "integer",
+          "LAB_2": "integer"
+        }
+      }
+    },
+    {
+      "id": "nrm_t01_scores",
+      "type": "normalizer",
+      "config": {
+        "description": "Main scenario: three scores per student become three rows with ATTEMPT 1, 2, 3",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t01_scores",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t01_scores.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t02_null_emit",
+      "type": "normalizer",
+      "config": {
+        "description": "NULL values give a row; text that is not a number is written as NULL",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "integer",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "emit",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "null"
+      }
+    },
+    {
+      "id": "tgt_t02_null_emit",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t02_null_emit.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t03_keep_text",
+      "type": "normalizer",
+      "config": {
+        "description": "Empty and spaces-only text are kept as values",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "keep",
+        "blank_handling": "as_value",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t03_keep_text",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t03_keep_text.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t04_empty_null",
+      "type": "normalizer",
+      "config": {
+        "description": "Empty and spaces-only text give a NULL row; a record without values keeps one row",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "null",
+        "blank_handling": "as_empty",
+        "empty_record": "keep_one",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t04_empty_null",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t04_empty_null.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t05_reject",
+      "type": "normalizer",
+      "config": {
+        "description": "A score that is not a number rejects the whole input record",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "integer",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t05_reject",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t05_reject.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t06_missing_ignore",
+      "type": "normalizer",
+      "config": {
+        "description": "SCORE_4 does not arrive from upstream and is ignored",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_4",
+                "occurrence": 4,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "ignore",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t06_missing_ignore",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t06_missing_ignore.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t07_sequential",
+      "type": "normalizer",
+      "config": {
+        "description": "Two groups expanded one after the other, with group and source column fields",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "name": "LAB",
+            "output": "LAB",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "LAB_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "LAB_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject",
+        "group_field": "GROUP_NAME",
+        "source_field": "FROM_COLUMN"
+      }
+    },
+    {
+      "id": "tgt_t07_sequential",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t07_sequential.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t08_aligned",
+      "type": "normalizer",
+      "config": {
+        "description": "Two groups zipped: row k holds the k-th value of each",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "name": "LAB",
+            "output": "LAB",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "LAB_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "LAB_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "align",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "sequence",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t08_aligned",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t08_aligned.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t09_disabled",
+      "type": "normalizer",
+      "config": {
+        "description": "The LAB group and SCORE_2 are switched off, so those columns are carried over",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": false
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "name": "LAB",
+            "output": "LAB",
+            "type": "auto",
+            "enabled": false,
+            "columns": [
+              {
+                "column": "LAB_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "LAB_2",
+                "occurrence": 2,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t09_disabled",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t09_disabled.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t10_excluded",
+      "type": "normalizer",
+      "config": {
+        "description": "Only STUDENT_ID is carried over",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject",
+        "keep": [
+          "STUDENT_ID"
+        ]
+      }
+    },
+    {
+      "id": "tgt_t10_excluded",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t10_excluded.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t11_reordered",
+      "type": "normalizer",
+      "config": {
+        "description": "SCORE_3 is occurrence 1, so it leaves first",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_3",
+                "occurrence": 1,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_1",
+                "occurrence": 2,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 3,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t11_reordered",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t11_reordered.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t12_position",
+      "type": "normalizer",
+      "config": {
+        "description": "Custom occurrence numbers 10, 20, 30 stay with their column",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 10,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 20,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 30,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "position",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t12_position",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t12_position.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    },
+    {
+      "id": "nrm_t13_sequence",
+      "type": "normalizer",
+      "config": {
+        "description": "The same columns numbered 1, 2, 3 over the values actually written",
+        "groups": [
+          {
+            "name": "SCORE",
+            "output": "SCORE",
+            "type": "auto",
+            "enabled": true,
+            "columns": [
+              {
+                "column": "SCORE_1",
+                "occurrence": 10,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_2",
+                "occurrence": 20,
+                "enabled": true
+              },
+              {
+                "column": "SCORE_3",
+                "occurrence": 30,
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "multi_group": "sequential",
+        "occurrence_field": "ATTEMPT",
+        "occurrence_numbering": "sequence",
+        "null_handling": "skip",
+        "empty_handling": "skip",
+        "blank_handling": "as_empty",
+        "empty_record": "drop",
+        "missing_columns": "error",
+        "on_error": "reject"
+      }
+    },
+    {
+      "id": "tgt_t13_sequence",
+      "type": "csv_target",
+      "config": {
+        "path": "target_files/m40_t13_sequence.csv",
+        "strategy": "truncate_load",
+        "confirm_truncate": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "src_students.out",
+      "to": "nrm_t01_scores.in"
+    },
+    {
+      "from": "nrm_t01_scores.out",
+      "to": "tgt_t01_scores.in"
+    },
+    {
+      "from": "src_nulls.out",
+      "to": "nrm_t02_null_emit.in"
+    },
+    {
+      "from": "nrm_t02_null_emit.out",
+      "to": "tgt_t02_null_emit.in"
+    },
+    {
+      "from": "src_text.out",
+      "to": "nrm_t03_keep_text.in"
+    },
+    {
+      "from": "nrm_t03_keep_text.out",
+      "to": "tgt_t03_keep_text.in"
+    },
+    {
+      "from": "src_text.out",
+      "to": "nrm_t04_empty_null.in"
+    },
+    {
+      "from": "nrm_t04_empty_null.out",
+      "to": "tgt_t04_empty_null.in"
+    },
+    {
+      "from": "src_nulls.out",
+      "to": "nrm_t05_reject.in"
+    },
+    {
+      "from": "nrm_t05_reject.out",
+      "to": "tgt_t05_reject.in"
+    },
+    {
+      "from": "src_students.out",
+      "to": "nrm_t06_missing_ignore.in"
+    },
+    {
+      "from": "nrm_t06_missing_ignore.out",
+      "to": "tgt_t06_missing_ignore.in"
+    },
+    {
+      "from": "src_labs.out",
+      "to": "nrm_t07_sequential.in"
+    },
+    {
+      "from": "nrm_t07_sequential.out",
+      "to": "tgt_t07_sequential.in"
+    },
+    {
+      "from": "src_labs.out",
+      "to": "nrm_t08_aligned.in"
+    },
+    {
+      "from": "nrm_t08_aligned.out",
+      "to": "tgt_t08_aligned.in"
+    },
+    {
+      "from": "src_labs.out",
+      "to": "nrm_t09_disabled.in"
+    },
+    {
+      "from": "nrm_t09_disabled.out",
+      "to": "tgt_t09_disabled.in"
+    },
+    {
+      "from": "src_students.out",
+      "to": "nrm_t10_excluded.in"
+    },
+    {
+      "from": "nrm_t10_excluded.out",
+      "to": "tgt_t10_excluded.in"
+    },
+    {
+      "from": "src_students.out",
+      "to": "nrm_t11_reordered.in"
+    },
+    {
+      "from": "nrm_t11_reordered.out",
+      "to": "tgt_t11_reordered.in"
+    },
+    {
+      "from": "src_nulls.out",
+      "to": "nrm_t12_position.in"
+    },
+    {
+      "from": "nrm_t12_position.out",
+      "to": "tgt_t12_position.in"
+    },
+    {
+      "from": "src_nulls.out",
+      "to": "nrm_t13_sequence.in"
+    },
+    {
+      "from": "nrm_t13_sequence.out",
+      "to": "tgt_t13_sequence.in"
+    }
+  ],
+  "layout": {
+    "src_students": {
+      "x": 40,
+      "y": 40
+    },
+    "src_nulls": {
+      "x": 40,
+      "y": 370
+    },
+    "src_text": {
+      "x": 40,
+      "y": 700
+    },
+    "src_labs": {
+      "x": 40,
+      "y": 1030
+    },
+    "nrm_t01_scores": {
+      "x": 320,
+      "y": 40
+    },
+    "tgt_t01_scores": {
+      "x": 600,
+      "y": 40
+    },
+    "nrm_t02_null_emit": {
+      "x": 320,
+      "y": 140
+    },
+    "tgt_t02_null_emit": {
+      "x": 600,
+      "y": 140
+    },
+    "nrm_t03_keep_text": {
+      "x": 320,
+      "y": 240
+    },
+    "tgt_t03_keep_text": {
+      "x": 600,
+      "y": 240
+    },
+    "nrm_t04_empty_null": {
+      "x": 320,
+      "y": 340
+    },
+    "tgt_t04_empty_null": {
+      "x": 600,
+      "y": 340
+    },
+    "nrm_t05_reject": {
+      "x": 320,
+      "y": 440
+    },
+    "tgt_t05_reject": {
+      "x": 600,
+      "y": 440
+    },
+    "nrm_t06_missing_ignore": {
+      "x": 320,
+      "y": 540
+    },
+    "tgt_t06_missing_ignore": {
+      "x": 600,
+      "y": 540
+    },
+    "nrm_t07_sequential": {
+      "x": 320,
+      "y": 640
+    },
+    "tgt_t07_sequential": {
+      "x": 600,
+      "y": 640
+    },
+    "nrm_t08_aligned": {
+      "x": 320,
+      "y": 740
+    },
+    "tgt_t08_aligned": {
+      "x": 600,
+      "y": 740
+    },
+    "nrm_t09_disabled": {
+      "x": 320,
+      "y": 840
+    },
+    "tgt_t09_disabled": {
+      "x": 600,
+      "y": 840
+    },
+    "nrm_t10_excluded": {
+      "x": 320,
+      "y": 940
+    },
+    "tgt_t10_excluded": {
+      "x": 600,
+      "y": 940
+    },
+    "nrm_t11_reordered": {
+      "x": 320,
+      "y": 1040
+    },
+    "tgt_t11_reordered": {
+      "x": 600,
+      "y": 1040
+    },
+    "nrm_t12_position": {
+      "x": 320,
+      "y": 1140
+    },
+    "tgt_t12_position": {
+      "x": 600,
+      "y": 1140
+    },
+    "nrm_t13_sequence": {
+      "x": 320,
+      "y": 1240
+    },
+    "tgt_t13_sequence": {
+      "x": 600,
+      "y": 1240
+    }
+  }
+}
