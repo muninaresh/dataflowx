@@ -2,6 +2,7 @@
 import { h, s, mount, toast } from "./ui.js";
 import { get, post, put, ApiError, loadPermissions, can } from "./api.js";
 import { confirmDelete } from "./delete_ui.js";
+import { confirmRemove } from "./normalizer_ui.js";
 import * as M from "./model.js";
 import { nodeForm, mappingForm } from "./forms.js";
 import { renderResults } from "./results.js";
@@ -408,7 +409,22 @@ export async function designerPage(root, routeParams) {
     else if (st.tab === "mapping") body = mappingForm(st.model, touch);
     else if (st.tab === "results") body = renderResults(st.validation, st.run, (id) => { if (M.getNode(st.model, id)) select({ kind: "node", id }); });
     else body = propertiesBody();
-    mount(panel, tabs, h("div", { class: "pbody" }, body));
+    const bar = normalizerBar(tabs);                                     // M40: the Normalizer has its title and Delete above the tabs
+    mount(panel, bar || tabs, h("div", { class: "pbody" }, body));
+  }
+
+  // M40: the Normalizer's header. It stays on every tab while the node is selected; its Delete asks first (the Delete key works as before).
+  function normalizerBar(tabs) {
+    const sel = st.sel, node = sel && sel.kind === "node" ? M.getNode(st.model, sel.id) : null;
+    if (!node || node.type !== "normalizer") return null;
+    const info = M.typeInfo(node.type);
+    const ask = () => confirmRemove({ title: `Delete transformation “${node.id}”?`, message: "The node and its links are removed from the mapping.", action: "Delete transformation",
+      onConfirm: () => { if (st.sel && st.sel.kind === "node" && st.sel.id === node.id) deleteSelection(); } });
+    return h("div", { class: "nrm-bar", "data-role": "normalizer-bar" },
+      h("div", { class: "nrm-title" },
+        h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
+        h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: ask } }, icon("trash", 15), "Delete")),
+      tabs);
   }
 
   // The ONE "Fields leaving this node" section. An Expression node with ports lists its Output ports (kept current as you edit);
@@ -502,6 +518,7 @@ export async function designerPage(root, routeParams) {
       webServiceTest: (body) => post("/transformations/web_service/test", body),   // M33: Test API (one real request; nothing is saved)
       testSql: (n) => post(`/mappings/${mappingId}/preview`, { spec: M.toSpec(st.model), node_id: n.id, rows: SHOWN_ROWS, sample_rows: pv.sample }),   // M31: Test SQL = the Data Preview of this node
       engineMessages: (n) => (M.errorsByNode(st.live.errors)[n.id] || []),    // what the engine last said about this node (refreshed as you edit)
+      nameProblem: (value) => M.renameProblem(st.model, node.id, value),
     };
     if (M.isDbTarget(M.concreteType(st.model, node)) && node.config.connection && node.config.object && !st.targetCols[colKey(node)] && !st.colsTried[colKey(node)]) {
       loadTargetColumns(node, true).then(() => st.hooks.forEach((fn) => fn()));
@@ -511,14 +528,14 @@ export async function designerPage(root, routeParams) {
     const mine = node.type === "joiner" ? null : (M.errorsByNode(blockingAndValidation()))[node.id];   // the Joiner lists the engine's live messages itself
     const editing = node.type === "expression" && editorState(node).view === "expression";   // the Expression tab gets a compact header and more height
     return h("div", { class: `pnode${editing ? " editing" : ""}` },
-      h("div", { class: "phead" },
+      node.type === "normalizer" ? null : h("div", { class: "phead" },      // M40: the Normalizer's header is normalizerBar()
         h("h3", { "data-role": "node-title" }, nodeIcon(node.type, { info, size: 18, className: "lg" }), h("span", {}, info.label)),
         node.type === "lookup" || node.type === "sql_transform" || node.type === "rank" || node.type === "web_service" || node.type === "transaction_control" || node.type === "masking" || node.type === "normalizer" || node.type === "sequence_generator" || node.type === "stored_procedure" ? null : h("label", { class: "field idfield" }, h("span", { class: "flabel" }, "Node id"), idInput, h("small", { class: "help" }, "Appears in logs and run results.")),   // the Lookup shows it in its General card
         h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: deleteSelection } }, "Delete node")),
       mine ? h("ul", { class: "errors" }, mine.map((m) => h("li", {}, m))) : null,
       nodeForm(node, ctx),
-      node.type === "lookup" || node.type === "sql_transform" ? null : leavingSection(node, fields));      // the Lookup's sticky Output Fields summary replaces the list
+      node.type === "lookup" || node.type === "sql_transform" || node.type === "normalizer" ? null : leavingSection(node, fields));      // the Lookup's sticky Output Fields summary replaces the list
   }
 
   // ---------- actions ----------

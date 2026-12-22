@@ -172,12 +172,11 @@ test("save / load: a mapping with a Normalizer survives toSpec(fromSpec()) uncha
 });
 
 // ---- the panel
-test("the panel has the sections of the brief; the type is read-only", () => {
+test("the panel has the sections of the brief (M40: no repeated transformation-type field)", () => {
   const root = normalizerProperties(node({ groups: [skillGroup()] }), makeCtx().ctx);
   for (const r of ["normalizer-general-card", "normalizer-input-card", "normalizer-groups-card", "normalizer-output-card", "normalizer-options-card"]) assert.equal(role(root, r).length, 1, r);
-  const t = role(root, "normalizer-type")[0];
-  assert.equal(t.value, "Normalizer");
-  assert.ok(t.attrs.disabled !== undefined && t.attrs.disabled !== false);
+  assert.equal(role(root, "normalizer-type").length, 0);
+  assert.equal(role(root, "normalizer-description").length, 1);
 });
 
 test("input fields are listed with datatypes; repeating columns are marked, the others are carried over", () => {
@@ -221,6 +220,8 @@ test("add a group, add columns, set names, occurrence and type, remove a column 
   tick(role(root, "normalizer-column-enabled")[0], false);
   assert.equal(n.config.groups[0].columns[0].enabled, false);
   click(action(root, "normalizer-group-remove")[0]);
+  assert.equal(n.config.groups.length, 1, "a group with columns is not removed without asking");
+  click(action(document.body, "confirm-remove")[0]);
   assert.equal(n.config.groups.length, 0);
   assert.ok(state.touched >= 8, "every edit marks the mapping changed");
 });
@@ -270,10 +271,10 @@ test("validation messages: own checks and the engine's words are listed once, an
   const n = node({ ...L.normalizerDefaults(), groups: [] });
   const { ctx } = makeCtx(FIELDS, ["[nrm1] no repeating group is configured: add a group and choose its input columns", "[nrm1] something only the engine knows"]);
   const root = normalizerProperties(n, ctx);
-  const items = findAll(role(root, "normalizer-problems")[0], (e) => e.tagName === "li").map(text);
-  assert.deepEqual(items, ["no repeating group is configured: add a group and choose its input columns", "something only the engine knows"]);
+  const listed = (r) => role(r, "normalizer-problems").flatMap((ul) => findAll(ul, (e) => e.tagName === "li").map((li) => [ul.attrs["data-section"], text(li)]));
+  assert.deepEqual(listed(root), [["general", "something only the engine knows"], ["groups", "no repeating group is configured: add a group and choose its input columns"]]);
   const ok = normalizerProperties(node({ ...L.normalizerDefaults(), groups: [skillGroup()] }), makeCtx().ctx);
-  assert.equal(role(ok, "normalizer-problems")[0].hidden, true);
+  assert.ok(role(ok, "normalizer-problems").every((ul) => ul.hidden === true));
 });
 
 test("last run statistics are shown when the engine reported them", () => {
@@ -294,7 +295,7 @@ test("the stylesheet scopes every new class under nrm- (before the M35 section) 
   const start = css.indexOf("M36: Normalizer properties"), end = css.indexOf("M35: Masking transformation panel");
   assert.ok(start > 0 && start < end);
   let block = css.slice(start, end);
-  block = block.slice(block.indexOf("*/") + 2).replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "");
+  block = block.slice(block.indexOf("*/") + 2).replace(/\/\*[\s\S]*?\*\//g, "").replace(/@(media|container)[^{]*\{/g, "");
   const sel = [...block.matchAll(/([^{}]+)\{/g)].flatMap((x) => x[1].split(",")).map((x) => x.trim()).filter(Boolean);
   assert.ok(sel.length > 15);
   for (const x of sel) assert.match(x, /^\.nrm(-|\b)/, x);

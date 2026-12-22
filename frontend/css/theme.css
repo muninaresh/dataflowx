@@ -627,30 +627,66 @@ div.empty { display: flex; flex-direction: column; align-items: center; gap: 6px
 .seq-k { color: var(--text-2); } .seq-v { text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .seq-none { margin: 0; font-size: 12.5px; color: var(--text-2); } .seq-bad { margin: 0; font-size: 12.5px; color: var(--danger); }
 
-/* ---------- M36: Normalizer properties (normalizer_ui.js). All classes start with nrm-; the cards reuse the lkp- card look ---------- */
-.nrm-in, .nrm-out, .nrm-opts { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.nrm-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
-.nrm-gen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
-@media (max-width: 760px) { .nrm-row2, .nrm-gen { grid-template-columns: minmax(0, 1fr); } }
-.nrm-itr { grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1.2fr); }
-.nrm-ctr { grid-template-columns: 34px minmax(0, 1.6fr) minmax(0, 0.8fr) 84px 84px; }
-.nrm-otr { grid-template-columns: 30px minmax(0, 1.5fr) minmax(0, 0.8fr) minmax(0, 1.3fr); }
+/* ---------- M36: Normalizer properties (normalizer_ui.js), redesigned in M40. All classes start with nrm-; tables and fields reuse the lkp- look ---------- */
+.nrm-bar { position: sticky; top: 0; z-index: 3; background: var(--surface); margin-bottom: 4px; }
+.nrm-bar .tabs { position: static; margin-bottom: 0; padding-top: 0; }
+.nrm-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 4px; }
+.nrm-title h3 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 16px; }
+.nrm { display: flex; flex-direction: column; gap: 10px; min-width: 0; container-type: inline-size; }
+.nrm-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); min-width: 0; }
+.nrm-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--primary-soft); color: var(--primary); font: inherit; text-align: left; cursor: pointer; }
+.nrm-head:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.nrm-head h4 { margin: 0; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text-1); }
+.nrm-count, .nrm-bad { padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--primary-dark); font-size: 11.5px; line-height: 18px; }
+.nrm-bad { border-color: #F5B5B0; background: var(--danger-soft); color: var(--danger); }
+.nrm-count[hidden], .nrm-bad[hidden] { display: none; }
+.nrm-chevron { display: inline-flex; margin-left: auto; }
+.nrm-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; min-width: 0; }
+.nrm-body[hidden] { display: none; }
+.nrm-stack, .nrm-opts, .nrm-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.nrm-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 28px; align-items: start; }
+.nrm-namecell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.nrm input[type="text"], .nrm select, .nrm textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.nrm input[type="text"], .nrm select { height: 30px; padding-top: 3px; padding-bottom: 3px; }
+.nrm textarea { font: inherit; min-height: 30px; padding-top: 5px; padding-bottom: 5px; resize: vertical; }
+.nrm input:disabled, .nrm select:disabled { background: var(--surface-2); color: var(--text-2); }
+.nrm-error { color: var(--danger); font-size: 12px; }
+.nrm-error[hidden] { display: none; }
+.nrm .lkp-thead { height: 28px; }
+.nrm .lkp-tr { min-height: 30px; }
+.nrm .lkp-td.mono { line-height: 28px; }
+.nrm .lkp-iconbtn { width: 26px; height: 26px; }
+.nrm .lkp-btn { height: 30px; }
+.nrm-itr { grid-template-columns: 56px minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1.2fr); }
+.nrm-ctr { grid-template-columns: 34px minmax(0, 1.6fr) minmax(0, 0.8fr) 90px 84px; }
+.nrm-otr { grid-template-columns: 30px minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.6fr); }
 .nrm-itr.is-rep { background: color-mix(in srgb, #0891b2 7%, transparent); }
-.nrm-inlist, .nrm-outlist { max-height: 240px; overflow-y: auto; }
-.nrm-ctr select, .nrm-ctr input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
-.nrm-role { color: var(--text-2); font-size: 12px; }
+.nrm-inlist, .nrm-outlist { max-height: 220px; overflow-y: auto; }
+.nrm-role { color: var(--text-2); font-size: 12px; gap: 4px; }
 .nrm-tag { color: #0891b2; font-weight: 700; }
 .nrm-index { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 9px; background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; }
-.nrm-k-value { box-shadow: inset 3px 0 0 #0891b2; } .nrm-k-occurrence, .nrm-k-group, .nrm-k-source { box-shadow: inset 3px 0 0 #a855f7; }
-.nrm-groups { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.nrm-group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); min-width: 0; }
-.nrm-group.off { opacity: .7; }
-.nrm-ghead { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 30px; gap: 8px; align-items: end; }
-.nrm-ghead .lkp-field, .nrm-ghead select, .nrm-ghead input[type="text"] { min-width: 0; width: 100%; box-sizing: border-box; }
+.nrm-k-value { box-shadow: inset 3px 0 0 #0891b2; }
+.nrm-k-occurrence, .nrm-k-group, .nrm-k-source { box-shadow: inset 3px 0 0 #a855f7; }
+.nrm-group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
+.nrm-group.off .nrm-table { opacity: .6; }
+.nrm-ghead { display: grid; grid-template-columns: auto repeat(4, minmax(0, 1fr)) 26px; gap: 10px; align-items: end; }
+.nrm-enabled { display: flex; align-items: center; gap: 6px; height: 30px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .nrm-acts { gap: 0; justify-content: flex-end; }
-.nrm-semantics { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12.5px; line-height: 18px; }
+.nrm-order { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--warning); font-size: 12px; }
+.nrm-order[hidden] { display: none; }
+.nrm-gen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.nrm-wide { grid-column: span 2; }
+.nrm-set { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.nrm-set legend { padding: 0 0 4px; font-size: 12px; font-weight: 700; color: var(--primary-dark); }
+.nrm-set .nrm-opt { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; align-items: center; }
+.nrm-set .nrm-opt .lkp-label { font-weight: 500; white-space: normal; }
+.nrm-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--primary-dark); font-size: 12px; line-height: 17px; }
+.nrm-note svg { flex: none; margin-top: 1px; }
+.nrm-problems[hidden] { display: none; }
 .nrm-stats:empty { display: none; }
-@media (max-width: 760px) { .nrm-ghead { grid-template-columns: 24px minmax(0, 1fr) 30px; } }
+@container (max-width: 860px) { .nrm-ghead { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .nrm-ghead > .nrm-enabled { grid-column: 1; grid-row: 1; } .nrm-ghead > .lkp-iconbtn { grid-column: 2; grid-row: 1; justify-self: end; } }
+@container (max-width: 980px) { .nrm-set .nrm-opt { grid-template-columns: minmax(0, 1fr); gap: 3px; } }
+@container (max-width: 640px) { .nrm-pair, .nrm-gen { grid-template-columns: minmax(0, 1fr); } .nrm-wide { grid-column: auto; } .nrm-otr { grid-template-columns: 22px repeat(5, minmax(0, 1fr)); } }
 
 /* ---- M35: Masking transformation panel (reuses the lkp-* card look; only what is new is here) ---- */
 .msk-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; background: var(--surface-2, #f1f5f9); border: 1px solid var(--border); }

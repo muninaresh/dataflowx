@@ -223,3 +223,52 @@ export function suggestGroups(incoming, c) {
   }
   return out;
 }
+
+// ---- M40: helpers for the panel. None of them changes what the engine does or what is saved unless the user edits something.
+
+/** The occurrence number of a newly added column: one more than the highest in the list (counting blank numbers as their position), so it never collides. */
+export function nextOccurrence(columns) {
+  const used = (columns || []).map(colOf).map((x, i) => (x && !isBlank(x.occurrence) ? whole(x.occurrence) : i + 1)).filter((n) => Number.isInteger(n) && n > 0);
+  return used.length ? Math.max(...used) + 1 : 1;
+}
+
+/** True when the rows of a group are not listed in the order their values leave in (the engine sorts by occurrence number, not by row). */
+export function orderDiffers(columns) {
+  const occ = (columns || []).map(colOf).map((x, i) => (x && !isBlank(x.occurrence) ? whole(x.occurrence) : i + 1));
+  return occ.some((n, i) => i > 0 && Number.isInteger(n) && Number.isInteger(occ[i - 1]) && n < occ[i - 1]);
+}
+
+/** Numbers the columns 1, 2, 3 ... in the order they are listed. Mutates the list. */
+export function renumber(columns) { columns.forEach((x, i) => { x.occurrence = i + 1; }); }
+
+/** After an edit: a field that now repeats cannot also be in the explicit `keep` list (the engine refuses that). */
+export function pruneKeep(c) {
+  if (!Array.isArray(c.keep)) return;
+  const used = new Set(activeGroups(c).flatMap((g) => g.cols.map((x) => x.column)));
+  c.keep = c.keep.filter((f) => !used.has(f));
+}
+
+/** Names in `keep` that no longer arrive from upstream. Unknown (not connected) gives nothing. */
+export const staleKept = (c, incoming) => (Array.isArray(c.keep) && incoming.length ? c.keep.filter((f) => !incoming.includes(f)) : []);
+
+/** Where each output column comes from: the outputColumns() list plus, per column, the groups that feed it and their input columns. */
+export function outputDetails(incoming, types, c) {
+  return outputColumns(incoming, types, c).map((o) => {
+    if (o.kind === "kept") return { ...o, groups: [], sources: [o.name] };
+    if (o.kind !== "value") return { ...o, groups: [], sources: [] };
+    const feeding = activeGroups(c).filter((g) => (g.output || g.name) === o.name);
+    return { ...o, groups: feeding.map((g) => g.name), sources: feeding.flatMap((g) => g.cols.map((x) => x.column)) };
+  });
+}
+
+/** The part of the panel a problem belongs to, so it can be shown next to it: "group:<index>", "groups", "input", "output", "options" or "general". */
+export function problemPlace(message, c) {
+  const m = String(message);
+  const i = (c.groups || []).findIndex((g, n) => g && (g.name ? m.startsWith(`group '${g.name}'`) : m.startsWith(`group ${n + 1}`)));
+  if (i >= 0) return `group:${i}`;
+  if (/^kept field|config\.keep/.test(m)) return "input";
+  if (/used twice in the output|config\.(occurrence|group|source)_field|^(group|source)_field cannot/.test(m)) return "output";
+  if (/^no repeating group|^every repeating group|^group \d|^group '|assigned to both group|config\.groups/.test(m)) return "groups";
+  if (/^config\.|^occurrence_numbering/.test(m)) return "options";
+  return "general";
+}

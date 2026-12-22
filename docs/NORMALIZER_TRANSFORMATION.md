@@ -9,6 +9,9 @@ EMP_ID EMP_NAME SKILL_1 SKILL_2 SKILL_3          EMP_ID EMP_NAME SKILL  OCCURREN
                                                  101    John     SQL    3
 ```
 
+## Properties panel (redesigned in M40)
+Header with Delete (asks first) above the tabs; collapsible General, Input fields, Repeating groups, Output fields and Processing options; each problem is shown in its section. Moving a column row keeps its occurrence number, and **the output order follows the numbers, not the rows** (use *Number by row order* to make them match). Sample mappings: `samples/m36_normalizer_test_mapping.json`, `samples/m40_normalizer_test_mapping.json`.
+
 ## Configuration (`config`)
 | Setting | Meaning | Default |
 |---|---|---|

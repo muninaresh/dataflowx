@@ -73,6 +73,7 @@ const ICONS = {
   sliders: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
   scale: "M12 3v18M5 21h14M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z",
   bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
+  arrowRight: "M4 12h15M13 6l6 6-6 6",
   chevronUp: "M6 15l6-6 6 6",
   shieldCheck: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5",
   rank: "M3 21h18M5 21v-7h4v7M10 21V6h4v15M15 21v-10h4v10M12 2.5v.01",   // M32: a podium
