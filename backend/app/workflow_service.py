@@ -1,0 +1,264 @@
+"""Executes workflow runs in the background and keeps their durable state in the database.
+
+A run is claimed with a lease, so two processes never drive the same run. A run that only waits on timers releases its
+lease and holds no thread; the scheduler picks it up again when it is due. A run whose lease expired while 'running'
+(the process died) is recovered: activities that were in progress are not silently repeated (see Runtime.recover)."""
+import json
+import logging
+import os
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+
+from engine.connectors import mysql, postgres
+from engine.expression import to_text
+from engine.workflow import ActivityError, Runtime
+from engine.workflow.driver import drive
+
+from .db import connection
+from .deps import Ctx, audit, tenant_tx
+from .routes_connections import make_resolver
+
+log = logging.getLogger("dataflowx.workflow")
+DATA_ROOT = os.environ.get("DATAFLOWX_DATA_ROOT", "/data")
+LEASE_SECONDS = 30
+INSTANCE = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+_coordinators = ThreadPoolExecutor(max_workers=int(os.environ.get("DFX_WORKFLOW_RUNS", "8")), thread_name_prefix="wf-run")
+_activities = ThreadPoolExecutor(max_workers=int(os.environ.get("DFX_WORKFLOW_ACTIVITIES", "16")), thread_name_prefix="wf-step")
+_active, _lock = set(), threading.Lock()
+_stop = threading.Event()
+_scheduler = None
+
+
+class LeaseLost(Exception):
+    pass
+
+
+def jsonb(value):
+    return Jsonb(value, dumps=lambda o: json.dumps(o, default=to_text))
+
+
+def table_lister(ctx, workspace_id):
+    resolve = make_resolver(ctx, workspace_id)
+
+    def list_tables(name, schema):
+        from engine.workflow.sources import SourceError
+        try:
+            cfg = resolve(name)
+            module = mysql if cfg.get("type") == "mysql" else postgres if cfg.get("type") == "postgres" else None
+            if module is None:
+                raise SourceError(f"connection {name!r} is not a database connection")
+            schema = schema or (cfg.get("database") if module is mysql else "public")
+            return [r["name"] if isinstance(r, dict) else r for r in module.list_objects(cfg, schema)]
+        except SourceError:
+            raise
+        except KeyError:
+            raise SourceError(f"connection {name!r} does not exist")
+        except Exception as exc:
+            raise SourceError(f"cannot list the tables of {name!r}: {type(exc).__name__}")
+    return list_tables
+
+
+def context_for(org_id, user_id) -> Ctx:
+    """The starting user's CURRENT rights, checked again for every activity."""
+    with connection() as conn:
+        m = conn.execute("SELECT role_id FROM my_memberships(%s) WHERE organization_id = %s", (user_id, org_id)).fetchone()
+        if not m:
+            raise ActivityError("PERMISSION_DENIED", "the user who started the workflow is no longer a member of this organisation")
+        perms = {r["permission"] for r in conn.execute("SELECT permission FROM role_permissions WHERE role_id = %s", (m["role_id"],))}
+    return Ctx(user_id, "", org_id, m["role_id"], frozenset(perms))
+
+
+def run_session_activity(org_id, user_id, project_id, config) -> dict:
+    from .routes_mappings import execute_run
+    from .routes_sessions import _load, _version_row
+    ctx = context_for(org_id, user_id)
+    if "run.execute" not in ctx.permissions:
+        raise ActivityError("PERMISSION_DENIED", "the user who started the workflow may no longer run mappings")
+    try:
+        session_id = uuid.UUID(str(config.get("session_id")))
+        with tenant_tx(ctx) as conn:
+            task = _load(conn, ctx, session_id)
+            if task["project_id"] != project_id:
+                raise ActivityError("SESSION_NOT_FOUND", "the session is not part of this project")
+            row = _version_row(conn, ctx, task["mapping_id"], task["version_label"])
+    except (ValueError, HTTPException):
+        raise ActivityError("SESSION_NOT_FOUND", "the session does not exist any more")
+    if not row:
+        raise ActivityError("SESSION_NOT_PUBLISHED", f"the mapping of session {task['name']!r} has no published version")
+    override = {k: v for k, v in (("error_policy", task["error_policy"]), ("max_errors", task["max_errors"])) if v is not None}
+    out = execute_run(ctx, task["workspace_id"], task["mapping_id"], row, row["version_id"], row["label"], dict(task["params"]),
+                      task_id=session_id, settings_override=override or None)
+    result = out["result"]
+    summary = {"execution_id": str(out["execution_id"]), "status": out["status"], "rejected_total": result.get("rejected_total")}
+    if out["status"] == "failed":
+        why = result.get("error") or "; ".join(result.get("validation_errors") or []) or "the run failed"
+        raise ActivityError("SESSION_FAILED", f"session {task['name']!r} failed: {why}", summary)
+    return summary
+
+
+def _claim(run_id, org_id):
+    ctx = Ctx(None, "", org_id, "", frozenset())
+    with tenant_tx(ctx) as conn:
+        before = conn.execute("SELECT status, lease_owner FROM workflow_runs WHERE id = %s AND organization_id = %s FOR UPDATE",
+                              (run_id, org_id)).fetchone()
+        if not before:
+            return None
+        row = conn.execute(
+            "UPDATE workflow_runs SET lease_owner = %s, lease_until = now() + make_interval(secs => %s) "
+            "WHERE id = %s AND organization_id = %s AND status IN ('queued','running','waiting') "
+            "AND (lease_until IS NULL OR lease_until < now() OR lease_owner = %s) RETURNING *",
+            (INSTANCE, LEASE_SECONDS, run_id, org_id, INSTANCE)).fetchone()
+        if not row:
+            return None
+        meta = conn.execute("SELECT w.project_id, p.workspace_id, w.name, r.spec FROM workflows w "
+                            "JOIN projects p ON p.id = w.project_id AND p.organization_id = w.organization_id "
+                            "JOIN workflow_revisions r ON r.id = %s AND r.organization_id = w.organization_id "
+                            "WHERE w.id = %s AND w.organization_id = %s", (row["revision_id"], row["workflow_id"], org_id)).fetchone()
+    # still 'running' but somebody else's lease ran out: that process died
+    return {**row, **meta, "crashed": before["status"] == "running" and before["lease_owner"] is not None}
+
+
+def _drive_run(run_id, org_id):
+    try:
+        row = _claim(run_id, org_id)
+        if not row:
+            return
+        ctx = Ctx(row["started_by"], "", org_id, "", frozenset())
+        kw = {"execution_id": str(run_id), "data_root": DATA_ROOT, "list_tables": table_lister(ctx, row["workspace_id"])}
+        if row["state"] is None:
+            rt = Runtime(row["spec"], row["params"], **kw)
+        else:
+            rt = Runtime.from_state(row["spec"], row["state"], **kw)
+        _run(ctx, row, rt)
+    except LeaseLost:
+        log.warning("workflow run %s: lease lost, another process continues it", run_id)
+    except Exception as exc:
+        log.exception("workflow run %s failed in the service", run_id)
+        _mark_broken(run_id, org_id, f"{type(exc).__name__}: {exc}")
+    finally:
+        with _lock:
+            _active.discard(run_id)
+
+
+def _mark_broken(run_id, org_id, message):
+    """A defect in the service or an unreadable state must not leave a run 'running' forever."""
+    try:
+        with tenant_tx(Ctx(None, "", org_id, "", frozenset())) as conn:
+            conn.execute("UPDATE workflow_runs SET status = 'failed', result = %s, finished_at = now(), lease_until = NULL, lease_owner = NULL "
+                         "WHERE id = %s AND organization_id = %s AND status IN ('queued','running','waiting')",
+                         (jsonb({"status": "failed", "reason": f"INTERNAL_ERROR: {message}"[:500], "nodes": {}, "errors": [], "outputs": {}, "variables": {}}), run_id, org_id))
+    except Exception:
+        log.exception("could not record the failure of workflow run %s", run_id)
+
+
+def _run(ctx, row, rt):
+    run_id, org_id = row["id"], ctx.org_id
+    if row["state"] is None:
+        rt.start()
+    elif row["crashed"]:
+        rt.recover()
+    clock = {"beat": time.monotonic(), "cancel_checked": 0.0, "cancel": None}
+
+    def cancel_requested():
+        now = time.monotonic()
+        if now - clock["cancel_checked"] >= 0.5:
+            clock["cancel_checked"] = now
+            with tenant_tx(ctx) as conn:
+                r = conn.execute("SELECT cancel_requested FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, org_id)).fetchone()
+                if now - clock["beat"] > LEASE_SECONDS / 3:          # heartbeat during long activities
+                    conn.execute("UPDATE workflow_runs SET lease_until = now() + make_interval(secs => %s) WHERE id = %s AND lease_owner = %s",
+                                 (LEASE_SECONDS, run_id, INSTANCE))
+                    clock["beat"] = now
+            clock["cancel"] = "Cancelled by a user" if r["cancel_requested"] else None
+        return clock["cancel"]
+
+    def save(runtime, release=False):
+        summary = runtime.summary()
+        if runtime.finished:
+            status, release = runtime.status, True
+        elif release:
+            status = "waiting"
+        else:
+            status = "running"
+        wake = runtime.next_wake()
+        wake_at = datetime.fromtimestamp(wake, timezone.utc) if wake is not None else None
+        events = runtime.take_events()
+        with tenant_tx(ctx) as conn:
+            done = conn.execute(
+                "UPDATE workflow_runs SET status = %s, state = %s, result = %s, wake_at = %s, lease_owner = %s, "
+                "lease_until = CASE WHEN %s THEN NULL ELSE now() + make_interval(secs => %s) END, "
+                "finished_at = CASE WHEN %s THEN COALESCE(finished_at, now()) END WHERE id = %s AND organization_id = %s AND lease_owner = %s",
+                (status, jsonb(runtime.to_state()), jsonb(summary), wake_at, None if release else INSTANCE, release, LEASE_SECONDS,
+                 runtime.finished, run_id, org_id, INSTANCE))
+            if done.rowcount != 1:
+                raise LeaseLost()
+            if events:
+                with conn.cursor() as cur:
+                    cur.executemany("INSERT INTO workflow_run_events (organization_id, run_id, seq, at, frame, node, event, level, message, data) "
+                                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (run_id, seq) DO NOTHING",
+                                    [(org_id, run_id, e["seq"], e["at"], e["frame"], e["node"], e["event"], e["level"], e["message"],
+                                      jsonb(e["data"]) if e["data"] is not None else None) for e in events])
+            if runtime.finished:
+                audit(conn, org_id, row["started_by"], "workflow.run", "workflow_run", run_id,
+                      {"workflow_id": str(row["workflow_id"]), "status": status})
+
+    def execute(activity):
+        return run_session_activity(org_id, row["started_by"], row["project_id"], activity["config"])
+
+    saved = {"seq": None}
+
+    def save_step(runtime):
+        if not runtime.finished and runtime.seq != saved["seq"]:     # only when something happened
+            saved["seq"] = runtime.seq
+            save(runtime)
+
+    outcome = drive(rt, execute, _activities, save=save_step, cancel_requested=cancel_requested)
+    save(rt, release=outcome == "suspended")
+
+
+def submit(run_id, org_id):
+    with _lock:
+        if run_id in _active or _stop.is_set():
+            return
+        _active.add(run_id)
+    _coordinators.submit(_drive_run, run_id, org_id)
+
+
+def poll_once():
+    with connection() as conn:
+        due = conn.execute("SELECT run_id, organization_id FROM due_workflow_runs()").fetchall()
+    for r in due:
+        submit(r["run_id"], r["organization_id"])
+
+
+def _loop():
+    warned = False
+    while not _stop.wait(0.5):
+        try:
+            poll_once()
+            warned = False
+        except Exception as exc:                   # database not ready or not migrated yet: keep trying, say it once
+            if not warned:
+                log.warning("workflow scheduler cannot poll: %s", exc)
+                warned = True
+
+
+def start_scheduler():
+    global _scheduler
+    if os.environ.get("DFX_WORKFLOW_WORKER", "1") == "0" or not os.environ.get("DATABASE_URL"):
+        return
+    if _scheduler is None or not _scheduler.is_alive():
+        _stop.clear()
+        _scheduler = threading.Thread(target=_loop, name="wf-scheduler", daemon=True)
+        _scheduler.start()
+
+
+def stop_scheduler():
+    _stop.set()

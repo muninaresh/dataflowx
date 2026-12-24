@@ -101,14 +101,19 @@ def project_dependencies(conn, ctx, project_id) -> dict:
     mappings = conn.execute("SELECT id, name FROM mappings WHERE organization_id = %s AND project_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
     sessions = conn.execute("SELECT id, name FROM mapping_tasks WHERE organization_id = %s AND project_id = %s ORDER BY name", args).fetchall()
     removed = conn.execute("SELECT count(*) AS n FROM mappings WHERE organization_id = %s AND project_id = %s AND deleted_at IS NOT NULL", args).fetchone()["n"]
-    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "folder"), (mappings, "mapping"), (sessions, "session")) if rows]
+    workflows = conn.execute("SELECT id, name FROM workflows WHERE organization_id = %s AND project_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
+    removed_wf = conn.execute("SELECT count(*) AS n FROM workflows WHERE organization_id = %s AND project_id = %s AND deleted_at IS NOT NULL", args).fetchone()["n"]
+    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "folder"), (mappings, "mapping"), (sessions, "session"), (workflows, "workflow")) if rows]
     blockers = []
     if parts:
-        blockers.append(f"the project is not empty: it contains {', '.join(parts)}. Move or delete {'it' if sum(len(x) for x in (folders, mappings, sessions)) == 1 else 'them'} first")
+        blockers.append(f"the project is not empty: it contains {', '.join(parts)}. Move or delete {'it' if sum(len(x) for x in (folders, mappings, sessions, workflows)) == 1 else 'them'} first")
     if removed:
         blockers.append(f"{removed} mapping{'s' if removed != 1 else ''} deleted earlier {'keep' if removed != 1 else 'keeps'} their revisions and run history in this project, "
                         "so the project is kept as well (nothing is deleted behind your back)")
-    return {"folders": folders, "mappings": mappings, "sessions": sessions, "removed_mappings": removed, "blockers": blockers, "can_delete": not blockers}
+    if removed_wf:
+        blockers.append(f"{removed_wf} workflow{'s' if removed_wf != 1 else ''} deleted earlier {'keep' if removed_wf != 1 else 'keeps'} their revisions and run history in this project, "
+                        "so the project is kept as well")
+    return {"folders": folders, "mappings": mappings, "sessions": sessions, "workflows": workflows, "removed_mappings": removed, "blockers": blockers, "can_delete": not blockers}
 
 
 @router.get("/projects/{project_id}/dependencies")
@@ -180,9 +185,10 @@ def folder_dependencies(conn, ctx, project_id, folder_id) -> dict:
     folders = conn.execute("SELECT id, name FROM folders WHERE organization_id = %s AND project_id = %s AND parent_id = %s ORDER BY name", args).fetchall()
     mappings = conn.execute("SELECT id, name FROM mappings WHERE organization_id = %s AND project_id = %s AND folder_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
     sessions = conn.execute("SELECT id, name FROM mapping_tasks WHERE organization_id = %s AND project_id = %s AND folder_id = %s ORDER BY name", args).fetchall()
-    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "subfolder"), (mappings, "mapping"), (sessions, "session")) if rows]
-    blockers = [f"the folder is not empty: it contains {', '.join(parts)}. Move or delete {'them' if sum(len(x) for x in (folders, mappings, sessions)) != 1 else 'it'} first"] if parts else []
-    return {"folders": folders, "mappings": mappings, "sessions": sessions, "blockers": blockers, "can_delete": not blockers}
+    workflows = conn.execute("SELECT id, name FROM workflows WHERE organization_id = %s AND project_id = %s AND folder_id = %s AND deleted_at IS NULL ORDER BY name", args).fetchall()
+    parts = [f"{len(rows)} {noun}{'s' if len(rows) != 1 else ''}" for rows, noun in ((folders, "subfolder"), (mappings, "mapping"), (sessions, "session"), (workflows, "workflow")) if rows]
+    blockers = [f"the folder is not empty: it contains {', '.join(parts)}. Move or delete {'them' if sum(len(x) for x in (folders, mappings, sessions, workflows)) != 1 else 'it'} first"] if parts else []
+    return {"folders": folders, "mappings": mappings, "sessions": sessions, "workflows": workflows, "blockers": blockers, "can_delete": not blockers}
 
 
 @router.get("/projects/{project_id}/folders/{folder_id}/dependencies")

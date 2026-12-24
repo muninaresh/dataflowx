@@ -16,7 +16,7 @@ export function describeDependencies(noun, dep) {
     if (d.runs) keeps.push(`the run history (${plural(d.runs, "run")}) stays visible under Run history`);
     if (d.versions) keeps.push(`its ${plural(d.versions, "published version")} and ${plural(d.revisions || 0, "revision")} are kept, because past runs point at them`);
   }
-  if (noun === "session") keeps.push("its run history is kept");
+  if (noun === "session" || noun === "workflow") keeps.push("its run history is kept");
   return { blockers, keeps };
 }
 

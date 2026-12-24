@@ -1,5 +1,6 @@
 """DataFlowX control plane: health, authentication, workspaces, projects, folders, audit,
 connections, mappings (revisions, publish), runs, and the browser UI."""
+import contextlib
 import os
 from pathlib import Path
 
@@ -8,9 +9,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_assets, routes_auth, routes_connections, routes_lineage, routes_mappings, routes_sessions
+from . import routes_assets, routes_auth, routes_connections, routes_lineage, routes_mappings, routes_sessions, routes_workflows, workflow_service
 
-app = FastAPI(title="DataFlowX Control Plane", version="0.6.0")
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    workflow_service.start_scheduler()      # M41: resumes waiting workflow runs and recovers interrupted ones
+    yield
+    workflow_service.stop_scheduler()
+
+
+app = FastAPI(title="DataFlowX Control Plane", version="0.7.0", lifespan=lifespan)
 
 _API_PREFIXES = ("/api", "/docs", "/redoc", "/openapi.json")
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -43,6 +51,7 @@ app.include_router(routes_connections.router)
 app.include_router(routes_mappings.router)
 app.include_router(routes_lineage.router)
 app.include_router(routes_sessions.router)
+app.include_router(routes_workflows.router)
 
 
 @app.get("/api/v1/health")

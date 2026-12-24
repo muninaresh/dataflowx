@@ -4,6 +4,7 @@ import { api, session } from "./api.js";
 import { loginPage, explorePage, projectArea, connectionsPage, runsPage, sessionPage } from "./pages.js";
 import { designerPage } from "./designer.js";
 import { lineagePage } from "./lineage.js";
+import { workflowPage } from "./workflow_designer.js";
 import { icon, initials, errorState } from "./components.js";
 
 const ROUTES = [
@@ -15,6 +16,7 @@ const ROUTES = [
   [/^#\/lineage$/, lineagePage],
   [/^#\/mapping\/([A-Za-z0-9-]+)(?:\?node=([^&]+))?$/, designerPage],
   [/^#\/session\/([A-Za-z0-9-]+)$/, sessionPage],
+  [/^#\/workflow\/([A-Za-z0-9-]+)$/, workflowPage],
 ];
 
 let cleanup = null;
@@ -27,7 +29,7 @@ const saveCollapsed = (v) => { try { if (globalThis.localStorage) globalThis.loc
 
 // Existing destinations only: nothing here is a placeholder. `match` says which routes light the item up.
 const NAV = [
-  { key: "projects", label: "Projects", href: "#/explore", icon: "home", match: /^#\/(explore|project\/|mapping\/|session\/)/ },
+  { key: "projects", label: "Projects", href: "#/explore", icon: "home", match: /^#\/(explore|project\/|mapping\/|session\/|workflow\/)/ },
   { key: "connections", label: "Connections", href: "#/connections", icon: "plug", match: /^#\/connections/ },
   { key: "runs", label: "Run history", href: "#/runs", icon: "history", match: /^#\/runs/ },
   { key: "lineage", label: "Data Lineage", href: "#/lineage", icon: "lineage", match: /^#\/lineage/ },
@@ -88,7 +90,7 @@ export async function render() {
   const holder = h("div", { class: "pagehost" });
   try {
     if (!authed) { mount(root); await page(root, params, { onLogin: () => { window.location.hash = "#/explore"; render(); } }); return; }
-    mount(root, ...shell(holder, page === designerPage));
+    mount(root, ...shell(holder, page === designerPage || page === workflowPage));
     const result = await page(holder, params);
     if (mySeq !== seq) { if (result && result.cleanup) result.cleanup(); return; } // user navigated away meanwhile
     if (result && result.cleanup) cleanup = result.cleanup;

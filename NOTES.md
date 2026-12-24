@@ -1,5 +1,97 @@
 # DataFlowX – implementation notes
 
+## Version M41: Workflow orchestration components
+
+**Previous version:** M40. **Implemented:** 23 and 24 December 2026.
+
+### Overview
+M40 had no workflow engine or Workflow Designer ("Workflows" was a disabled placeholder), so M41 adds both as a new subsystem beside mappings and sessions: a designer, a validator, a background execution engine, storage and an API. A workflow can run published mappings through the existing session execution path. Reference: [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
+
+### The 16 components
+| # | Component | Status | Notes |
+|---|---|---|---|
+| 1 | Start | **Implemented and tested** | Single entry point; parameters and variables initialised |
+| 2 | End | **Implemented and tested** | Completion and recorded outputs |
+| 3 | Decision / If-Else | **Implemented and tested** | True / False paths from an expression |
+| 4 | Switch / Case | **Implemented and tested** | Cases and default, evaluated once, duplicates refused |
+| 5 | Parallel Paths | **Implemented and tested** | 2 to 10 concurrent branches; fail fast or wait all |
+| 6 | Merge / Join | **Implemented and tested** | All or any; failed and cancelled branches handled |
+| 7 | Wait / Delay | **Implemented and tested** | Seconds, minutes, hours; expression; persisted, holds no worker |
+| 8 | Jump / Go To | **Implemented and tested** | Forward and backward with a jump limit |
+| 9 | For Each | **Implemented and tested** | Arrays, lists, files, file records, tables; sequential or parallel; nested |
+| 10 | While | **Implemented and tested** | Checked before each iteration; maximum iterations |
+| 11 | Until | **Implemented and tested** | Checked after (default) or before; maximum iterations |
+| 12 | Break | **Implemented and tested** | Nearest loop |
+| 13 | Continue | **Implemented and tested** | Nearest loop |
+| 14 | Terminate / Abort | **Implemented and tested** | succeeded, failed, cancelled, aborted with a reason |
+| 15 | Throw Error | **Implemented and tested** | Code and dynamic message |
+| 16 | Catch Error | **Implemented and tested** | Scope, code filters, resume / stop path / fail; error details |
+
+Two supporting steps were added beyond the sixteen, both implemented and tested: **Set Variable** and **Run Session**.
+
+### Frontend
+- Workflows area in a project (list, folders, create empty or from a sample, delete, status filter).
+- Designer (`#/workflow/:id`): palette in categories with search and collapse, drag and drop or click, connectors, branch / loop / handler / error / termination styling, loop and handler boundaries, zoom, pan, fit, tidy, resizable properties panel with sections, Workflow tab (parameters, variables), Validation tab (click goes to the step), Run tab (parameters, cancel, status on the canvas, errors, outputs, log, recent runs).
+- New status labels Waiting and Aborted. The "Workflows: not built yet" placeholder is gone.
+
+### Backend
+- `backend/app/routes_workflows.py`, `workflow_service.py` (worker with leases; the scheduler starts with the application). Application version 0.7.0.
+- Deleting a session that a workflow uses is refused (409). Project and folder deletion now count workflows as dependencies.
+
+### Execution engine (`engine/workflow/`)
+Durable state machine: each connection is resolved once per frame (main flow, iteration, handler) as taken, skipped or failed, so joins are deterministic. Run Session steps run on a thread pool; Waits and retry delays suspend the run. Long loops hand control back every 500 steps so that cancel, heartbeat and saving happen. Limits and recovery rules are in docs/WORKFLOWS.md.
+
+### Database
+Migration `db/migrations/012_workflows.sql` (apply with `./db/migrate.sh`): tables `workflows`, `workflow_revisions` (immutable), `workflow_runs`, `workflow_run_events`, row-level security on all four, and the function `due_workflow_runs()`. No existing table or row is changed.
+
+### API (new, under `/api/v1`)
+`GET /workflow-components`; `GET`/`POST /projects/{id}/workflows`; `GET`/`PUT`/`DELETE /workflows/{id}`; `POST /workflows/{id}/validate` and `/run`; `GET /workflow-runs`, `GET /workflow-runs/{id}`, `POST /workflow-runs/{id}/cancel`. Changed existing answers: project / folder dependencies also carry a `workflows` entry; `DELETE /sessions/{id}` can answer 409.
+
+### Validation
+Missing or repeated Start, missing End (a Terminate also ends a workflow), bad or unconnected connections, unreachable steps, cycles, conditions and expressions, unknown names, switch cases, parallel without Merge, merge inputs, loop settings, Break / Continue outside a loop, connections across a loop boundary, jump targets, catch scope, missing session or connection; warnings for unhandled errors and shared variables.
+
+### Test workflows
+`samples/m41_orchestration_integration_test.json` (**DataFlowX Orchestration Integration Test**), `m41_orchestration_abort_test.json`, `m41_orchestration_failure_test.json`; data `samples/source_files/customer_batches/`. All three were run and give the documented results. Expected sequence and results: [docs/WORKFLOWS.md](docs/WORKFLOWS.md#test-workflows).
+
+### Tests executed
+- **Backend:** `tests/test_workflow_engine.py`, 62 passed (all components, invalid settings, combinations, cancellation, persistence, recovery, review regressions, samples). `tests/api_smoke_workflows.py` against PostgreSQL 16: 56 / 56. Server killed during a Wait, and during parallel loop iterations with nested Waits: both runs resumed and succeeded.
+- **Frontend:** `tests/ui/workflow_designer.test.js`, 20 passed. `tests/browser/m41_ui.py` in headless Chromium (1280x720, 1440x900, 1920x1080): 48 / 48.
+- **Upgrade:** mapping, session and run history created with M40, migration 012 applied, read back unchanged on M41; the M40 session ran again, also from a workflow.
+
+### Regression
+| Suite | M40 baseline | M41 |
+|---|---|---|
+| Python `pytest tests` | 1947 passed, 1 failed, 7 skipped | 2009 passed, 1 failed (same test), 7 skipped |
+| JavaScript `node --test` | 696 tests, 1 failed once (flaky) | 716 passed |
+
+API scripts, run on both versions with identical results: `api_smoke`, `designer`, `transforms`, `sessions`, `explore`, `mappings`, `delete` (on M41), `dedup_exists`, `flatten`, `preview`, `project_delete`, `validation`, `m33` all pass.
+
+**Failures that exist in M40 as well (not changed by M41):**
+- `tests/test_sample_paths.py::test_no_sample_file_is_left_outside_the_two_folders`: `samples/orders_json.csv` lies outside the two sample folders.
+- JavaScript "M10 Validate: a failing expression..." failed once in a full M40 run and passed 3 of 3 runs alone.
+- `api_smoke_pg` 22 / 7 and `api_smoke_mysql` 25 / 7: the scripts create connections `db_demo_pg` / `db_demo_mysql` while their mappings still name `demo_pg` / `demo_mysql`, and one check rejects the response field `has_password`.
+- `api_smoke_m12` (3 failed) and `api_smoke_reshape` (1 failed): the checks expect older error texts.
+
+Not run: the other manual browser scripts in `tests/browser/`, and the Docker Compose build (no Docker in the build environment; PostgreSQL and MariaDB ran directly).
+
+Two tests in `tests/ui/render.test.js` asserted the placeholder and were updated to assert the real Workflows area.
+
+### Bugs found and fixed (all in new M41 code)
+Before review: a failed error handler could be selected again; errors accepted by a Merge were not recorded as handled; step states after cancelled or trimmed frames; a Decision inside a loop was wrongly required to connect both paths; a long run log was cut at 1,000 entries in the designer.
+From an independent review: (1) a late Run Session result in a closed iteration crashed the run; (2) Merge "any" with "continue" ran the next steps and then failed; (3) Merge "any" did not cancel steps after a nested Merge; (4) "wait all" was ignored after a nested Merge; (5) cancel was ignored during a long loop; (6) NUL or NaN in input gave HTTP 500, now 422; (7) user data shaped like the saved-state tags was altered; (8) decimal overflow bypassed Catch Error.
+No M40 defect was changed.
+
+### Files
+**Created:** `backend/app/routes_workflows.py`, `backend/app/workflow_service.py`, `db/migrations/012_workflows.sql`, `docs/WORKFLOWS.md`, `engine/workflow/__init__.py`, `engine/workflow/catalog.py`, `engine/workflow/driver.py`, `engine/workflow/model.py`, `engine/workflow/runtime.py`, `engine/workflow/sources.py`, `engine/workflow/validate.py`, `engine/workflow/values.py`, `frontend/css/workflow.css`, `frontend/js/workflow_designer.js`, `frontend/js/workflow_model.js`, `frontend/js/workflow_props.js`, `frontend/js/workflow_templates.js`, `samples/m41_orchestration_abort_test.json`, `samples/m41_orchestration_failure_test.json`, `samples/m41_orchestration_integration_test.json`, `tests/api_smoke_workflows.py`, `tests/browser/m41_ui.py`, `tests/test_workflow_engine.py`, `tests/ui/workflow_designer.test.js`
+
+**Modified:** `NOTES.md`, `README.md`, `backend/app/main.py`, `backend/app/routes_assets.py`, `backend/app/routes_sessions.py`, `frontend/index.html`, `frontend/js/app.js`, `frontend/js/components.js`, `frontend/js/delete_ui.js`, `frontend/js/pages.js`, `tests/ui/render.test.js`
+
+### Backward compatibility
+No existing functionality was removed. Changes to existing files are additions, except: the Workflows placeholder was replaced, and the README sentences saying there is no workflow engine were corrected. M40 had no saved workflows, so none needed converting.
+
+### Known limitations and pending work
+No publish / version labels for workflows, no scheduling or triggers, no restart from a failed step, no sub-workflows, no undo or multi-select in the designer. Cancel and Terminate do not interrupt a mapping already running. The records source reads delimited files, not database queries. Parallel branches writing the same target or variable are not coordinated. Full list and limits: [docs/WORKFLOWS.md](docs/WORKFLOWS.md#limitations).
+
 ## Version M40: Normalizer UI/UX redesign
 
 **Baseline:** M39. Designer (frontend) change only. **No change to `engine/`, `backend/`, `db/`, the saved configuration or any default.** Existing Normalizer mappings load, save and run as before.

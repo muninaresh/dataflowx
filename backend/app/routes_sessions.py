@@ -157,6 +157,15 @@ def delete_session(session_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     require(ctx, "asset.delete")
     with tenant_tx(ctx) as conn:
         t = _load(conn, ctx, session_id)
+        used = conn.execute(                      # M41: a workflow that runs this session would be left with nothing to run
+            "SELECT w.name FROM workflows w JOIN LATERAL (SELECT spec FROM workflow_revisions r WHERE r.workflow_id = w.id "
+            "AND r.organization_id = w.organization_id ORDER BY revision DESC LIMIT 1) latest ON true "
+            "WHERE w.organization_id = %s AND w.project_id = %s AND w.deleted_at IS NULL "
+            "AND jsonb_path_exists(latest.spec, '$.nodes[*].config.session_id ? (@ == $sid)', jsonb_build_object('sid', %s::text)) ORDER BY w.name",
+            (ctx.org_id, t["project_id"], str(session_id))).fetchall()
+        if used:
+            raise HTTPException(409, {"message": "this session cannot be deleted yet",
+                                      "errors": [f"it is run by workflow {', '.join(w['name'] for w in used[:5])}: change the workflow first"]})
         conn.execute("DELETE FROM mapping_tasks WHERE id = %s AND organization_id = %s", (session_id, ctx.org_id))  # run history is kept
         audit(conn, ctx.org_id, ctx.user_id, "session.delete", "session", session_id, {"name": t["name"]})
 

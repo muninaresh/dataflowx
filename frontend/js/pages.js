@@ -7,6 +7,7 @@ import { delimiterInput } from "./delimiters.js";
 import { badge, executionDetail, runResult } from "./results.js";
 import { icon, button, iconButton, statusBadge, pageHeader, breadcrumbs, summaryCard, card, emptyState, errorState, searchInput, filterSelect, filterBar, dataTable, pageOf, pager } from "./components.js";
 import { TEMPLATES } from "./templates.js";
+import { WORKFLOW_TEMPLATES } from "./workflow_templates.js";
 import { standardizeSpec } from "./endpoint.js";
 import { CONNECTION_TYPES, CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
 
@@ -48,7 +49,7 @@ const projectNav = (project, active) => [
   { key: "back", label: "← All projects", href: "#/explore" },
   { key: "mappings", label: "Mappings", href: `#/project/${project.id}/mappings`, active: active === "mappings" },
   { key: "sessions", label: "Sessions", href: `#/project/${project.id}/sessions`, active: active === "sessions" },
-  { key: "workflows", label: "Workflows", href: `#/project/${project.id}/workflows`, active: active === "workflows", soon: true },
+  { key: "workflows", label: "Workflows", href: `#/project/${project.id}/workflows`, active: active === "workflows" },
   { key: "connections", label: "Connections", href: `#/project/${project.id}/connections`, active: active === "connections" },
   { key: "runs", label: "Run history", href: `#/project/${project.id}/runs`, active: active === "runs" },
 ];
@@ -185,7 +186,7 @@ export async function projectArea(root, [projectId, area = "mappings", sub]) {
   const { current } = await currentWorkspace();
   const project = (await get(`/projects?workspace_id=${current.id}`)).find((p) => p.id === projectId);
   if (!project) { mount(root, h("div", { class: "content" }, h("p", {}, "Project not found in this workspace."), h("a", { href: "#/explore" }, "← All projects"))); return; }
-  const builders = { mappings: (a) => folderArea({ ...a, kind: "mappings" }), sessions: (a) => folderArea({ ...a, kind: "sessions" }), workflows: soonArea, connections: connectionsArea, runs: runsArea };
+  const builders = { mappings: (a) => folderArea({ ...a, kind: "mappings" }), sessions: (a) => folderArea({ ...a, kind: "sessions" }), workflows: (a) => folderArea({ ...a, kind: "workflows" }), connections: connectionsArea, runs: runsArea };
   const key = builders[area] ? area : "mappings";
   const part = await builders[key]({ project, workspace: current, sub, area: key });
   mount(root, workArea({ nav: projectNav(project, key), crumbs: part.crumbs, title: part.title, description: part.description, actions: part.actions, body: part.body }));
@@ -215,6 +216,16 @@ const KINDS = {
     description: "A session runs a published mapping with its own parameter values.",
     statusOf: (t) => t.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["running", "Running"]],
     empty: "No sessions yet. A session runs a published mapping with its own parameter values. Use New to create one.", newKey: "session", newLabel: "New session",
+  },
+  workflows: {
+    title: "Workflows", list: (project) => get(`/projects/${project.id}/workflows`),
+    headers: ["Type", "Name", "Revision", "Last run", "Updated", ""],
+    folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at), ""],
+    row: (w) => ["Workflow", h("a", { href: `#/workflow/${w.id}`, "data-workflow": w.id }, w.name), w.latest_revision,
+      w.last_status ? [statusBadge(w.last_status), " ", fmtTime(w.last_run_at)] : "—", fmtTime(w.updated_at), ""],
+    description: "Orchestrate steps with branches, parallel paths, loops, waits and error handling.",
+    statusOf: (w) => w.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["waiting", "Waiting"], ["running", "Running"], ["cancelled", "Cancelled"], ["aborted", "Aborted"]],
+    empty: "No workflows yet. Use New to create one, or start from a sample.", newKey: "workflow", newLabel: "New workflow",
   },
 };
 
@@ -268,13 +279,23 @@ async function folderArea({ project, sub, kind }) {
         }) } }, "Create session"), cancel))
         : h("div", {}, h("p", {}, "This project has no mappings yet. Create a mapping first."), cancel)));
   };
-  const menu = [{ key: cfg.newKey, label: cfg.newLabel, onClick: kind === "mappings" ? newMapping : newSession }, { key: "folder", label: "New folder", onClick: newFolder }];
+  const newWorkflow = () => {
+    const f = { name: "", template: "blank" };
+    mount(panel, h("div", { class: "newpanel" }, h("h3", {}, "New workflow"), h("div", { class: "form" },
+      field("Name", textInput("", (v) => { f.name = v; }, { placeholder: "e.g. Nightly orchestration" })),
+      field("Start from", selectInput("blank", Object.entries(WORKFLOW_TEMPLATES).map(([k, t]) => [k, t.label]), (v) => { f.template = v; })),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", "data-action": "create-workflow", on: { click: guarded(async () => {
+        const w = await post(`/projects/${project.id}/workflows`, { name: f.name, folder_id: here, spec: WORKFLOW_TEMPLATES[f.template].spec });
+        go(`#/workflow/${w.id}`);
+      }) } }, "Create workflow"), cancel))));
+  };
+  const menu = [{ key: cfg.newKey, label: cfg.newLabel, onClick: { mappings: newMapping, sessions: newSession, workflows: newWorkflow }[kind] }, { key: "folder", label: "New folder", onClick: newFolder }];
   const st = { q: "", status: "", page: 1 };
   const listBox = h("div", {});
   const here_items = items.filter((i) => (i.folder_id || null) === here);
   const here_folders = folders.filter((f) => (f.parent_id || null) === here);
   // Delete buttons go in the last cell of a row, and only for users who hold asset.delete (the server checks again).
-  const noun = kind === "mappings" ? "mapping" : "session";
+  const noun = { mappings: "mapping", sessions: "session", workflows: "workflow" }[kind];
   const deleteButton = (what, item, path, depsPath) => h("button", { class: "btn small danger", type: "button", "data-action": `delete-${what}`, "data-id": item.id, title: `Delete ${what} ${item.name}`,
     on: { click: () => confirmDelete({ noun: what, name: item.name, dependenciesPath: depsPath, deletePath: path, onDeleted: reload }) } }, icon("trash", 12), "Delete");
   const withAction = (row, btn) => { if (!canDelete) return row; const last = row[row.length - 1]; return [...row.slice(0, -1), last === "" || last === null || last === undefined ? btn : [last, " ", btn]]; };
@@ -287,12 +308,12 @@ async function folderArea({ project, sub, kind }) {
         deleteButton("folder", f, `/projects/${project.id}/folders/${f.id}`, `/projects/${project.id}/folders/${f.id}/dependencies`)))),
       ...shown.map((i) => withAction(cfg.row(i), noun === "mapping"
         ? deleteButton("mapping", i, `/mappings/${i.id}`, `/mappings/${i.id}/dependencies`)
-        : deleteButton("session", i, `/sessions/${i.id}`, null))),
+        : deleteButton(noun, i, `/${kind}/${i.id}`, null))),
     ];
     const pg = pageOf(rows, st.page, 12); st.page = pg.page;
     mount(listBox, rows.length
       ? [dataTable(cfg.headers, pg.items), pager(pg, (n) => { st.page = n; paint(); })]
-      : emptyState({ title: filtering ? "Nothing matches" : (folder ? "This folder is empty" : "Nothing here yet"), text: filtering ? `No ${kind} match the filters.` : (folder ? "This folder is empty." : cfg.empty), icon: filtering ? "search" : (kind === "mappings" ? "flow" : "list") }));
+      : emptyState({ title: filtering ? "Nothing matches" : (folder ? "This folder is empty" : "Nothing here yet"), text: filtering ? `No ${kind} match the filters.` : (folder ? "This folder is empty." : cfg.empty), icon: filtering ? "search" : (kind === "mappings" ? "flow" : kind === "workflows" ? "branch" : "list") }));
   };
   paint();
   const searchEl = searchInput("", (v) => { st.q = v; st.page = 1; paint(); }, `Search ${kind}…`, "search-list");
@@ -308,16 +329,6 @@ async function folderArea({ project, sub, kind }) {
     title: folder ? folder.name : cfg.title, description: folder ? null : cfg.description, actions: [newMenu(menu)],
     body: [card({ role: "list", body: [bar, listBox] }), h("div", { class: "panelslot" }, panel)],   // the form sits first on screen (CSS order) and last in the page, so the list filters come first for keyboard users
 
-  };
-}
-
-function soonArea() {
-  return {
-    title: "Workflows",
-    actions: [h("button", { class: "btn primary", type: "button", disabled: true, "data-action": "new-disabled", title: "Not built yet" }, "New ▾")],
-    body: h("div", { class: "newpanel" }, h("h3", {}, "Not built yet"),
-      h("p", {}, "A workflow chains sessions together with success and failure branches, waits and notifications. Workflows come after schedules for sessions."),
-      h("p", { class: "help" }, "Until then, run a session from the Sessions area, or a mapping from the designer.")),
   };
 }
 

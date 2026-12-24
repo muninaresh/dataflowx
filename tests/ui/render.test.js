@@ -163,7 +163,7 @@ test("inside a project the left panel offers Mappings, Sessions, Workflows, Conn
   assert.deepEqual(navLabels(), ["back", "mappings", "sessions", "workflows", "connections", "runs"]);
   assert.ok(allByClass(root(), "side").find((a) => a.attrs["data-nav"] === "mappings").classList.contains("active"));
   assert.doesNotMatch(text(find(root(), (e) => e.attrs["data-nav"] === "sessions")), /not built yet/);
-  assert.match(text(find(root(), (e) => e.attrs["data-nav"] === "workflows")), /not built yet/);
+  assert.doesNotMatch(text(find(root(), (e) => e.attrs["data-nav"] === "workflows")), /not built yet/);   // built in M41
   // top level shows the folder and the top-level mapping, not the mapping that lives inside the folder
   assert.ok(byAttr(root(), "data-folder", "f1"));
   assert.ok(byAttr(root(), "data-mapping", "m1"));
@@ -237,10 +237,16 @@ test("New folder creates it inside the folder you are in", async () => {
   assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === "/projects/p1/folders").body, { name: "Weekly", parent_id: "f1" });
 });
 
-test("Workflows is an honest placeholder with a disabled New button", async () => {
+test("Workflows lists the project's workflows with a New menu (the M40 placeholder was replaced in M41)", async () => {
   await setup("#/project/p1/workflows");
-  await until(() => text(root()).includes("Not built yet"), "workflows placeholder");
-  assert.ok(byAttr(root(), "data-action", "new-disabled").hasAttribute("disabled"));
+  overrides["GET /projects/p1/workflows"] = [{ id: "wf1", folder_id: null, name: "Nightly orchestration", latest_revision: 2, last_status: "waiting", last_run_at: "2026-12-23T01:00:00Z", updated_at: "2026-12-23T01:00:00Z" }];
+  dom.win.location.hash = "#/project/p1/mappings"; await until(() => byAttr(root(), "data-mapping", "m1"), "mappings");
+  dom.win.location.hash = "#/project/p1/workflows";
+  await until(() => byAttr(root(), "data-workflow", "wf1"), "workflow row");
+  assert.match(text(root()), /Nightly orchestration/);
+  assert.match(text(root()), /Waiting/);
+  click(byAttr(root(), "data-action", "new"));
+  assert.ok(find(root(), (e) => e.attrs["data-new"] === "workflow") && find(root(), (e) => e.attrs["data-new"] === "folder"));
 });
 
 test("connections: listed inside a project and at workspace level, New opens the form, Test and Preview work", async () => {

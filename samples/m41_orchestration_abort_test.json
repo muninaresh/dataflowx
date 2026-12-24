@@ -1,0 +1,175 @@
+{
+ "workflow_version": "1.0",
+ "description": "Terminate / Abort while another branch is still waiting. Expected: aborted; the slow branch is cancelled.",
+ "parameters": [],
+ "variables": [
+  {
+   "name": "late",
+   "type": "boolean",
+   "default": false
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "fork",
+   "type": "parallel",
+   "name": "Parallel work",
+   "config": {
+    "branches": 2
+   }
+  },
+  {
+   "id": "slow",
+   "type": "wait",
+   "name": "Slow job",
+   "config": {
+    "duration": "60",
+    "unit": "seconds"
+   }
+  },
+  {
+   "id": "late_step",
+   "type": "set_variable",
+   "name": "Must not run",
+   "config": {
+    "assignments": [
+     {
+      "name": "late",
+      "expression": "TRUE"
+     }
+    ]
+   }
+  },
+  {
+   "id": "guard",
+   "type": "wait",
+   "name": "Guard timer",
+   "config": {
+    "duration": "1",
+    "unit": "seconds"
+   }
+  },
+  {
+   "id": "stop",
+   "type": "terminate",
+   "name": "Abort",
+   "config": {
+    "status": "aborted",
+    "reason": "Guard condition hit in ${execution_id}"
+   }
+  },
+  {
+   "id": "check",
+   "type": "decision",
+   "name": "Still running?",
+   "config": {
+    "condition": "$late = FALSE"
+   }
+  },
+  {
+   "id": "join",
+   "type": "merge",
+   "name": "Join",
+   "config": {
+    "policy": "all"
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {}
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "fork"
+  },
+  {
+   "from": "fork",
+   "port": "b1",
+   "to": "slow"
+  },
+  {
+   "from": "slow",
+   "port": "out",
+   "to": "late_step"
+  },
+  {
+   "from": "late_step",
+   "port": "out",
+   "to": "join"
+  },
+  {
+   "from": "fork",
+   "port": "b2",
+   "to": "guard"
+  },
+  {
+   "from": "guard",
+   "port": "out",
+   "to": "check"
+  },
+  {
+   "from": "check",
+   "port": "true",
+   "to": "stop"
+  },
+  {
+   "from": "check",
+   "port": "false",
+   "to": "join"
+  },
+  {
+   "from": "join",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 0,
+   "y": 100
+  },
+  "fork": {
+   "x": 240,
+   "y": 100
+  },
+  "slow": {
+   "x": 480,
+   "y": 30
+  },
+  "late_step": {
+   "x": 720,
+   "y": 30
+  },
+  "guard": {
+   "x": 480,
+   "y": 170
+  },
+  "stop": {
+   "x": 720,
+   "y": 170
+  },
+  "check": {
+   "x": 600,
+   "y": 170
+  },
+  "join": {
+   "x": 960,
+   "y": 100
+  },
+  "finish": {
+   "x": 1200,
+   "y": 100
+  }
+ }
+}

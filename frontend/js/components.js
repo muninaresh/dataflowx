@@ -112,6 +112,7 @@ const STATUS = {
   succeeded_with_warnings: ["Succeeded with warnings", "warn"], warning: ["Warning", "warn"], attention: ["Attention", "warn"],
   failed: ["Failed", "bad"], error: ["Error", "bad"],
   running: ["Running", "info"], queued: ["Queued", "info"],
+  waiting: ["Waiting", "info"], aborted: ["Aborted", "bad"],
   draft: ["Draft", "neutral"], cancelled: ["Cancelled", "neutral"], canceled: ["Cancelled", "neutral"],
 };
 const STATUS_ICON = { ok: "checkCircle", warn: "alert", bad: "xCircle", info: "clock", neutral: "clock" };

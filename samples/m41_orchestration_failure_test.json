@@ -1,0 +1,61 @@
+{
+ "workflow_version": "1.0",
+ "description": "An error nobody handles. Expected: failed with NO_STOCK; End is never reached.",
+ "parameters": [
+  {
+   "name": "sku",
+   "type": "string",
+   "default": "A-100"
+  }
+ ],
+ "variables": [],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "boom",
+   "type": "throw_error",
+   "name": "Raise error",
+   "config": {
+    "code": "NO_STOCK",
+    "message": "No stock for ${sku}"
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {}
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "boom"
+  },
+  {
+   "from": "boom",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 0,
+   "y": 100
+  },
+  "boom": {
+   "x": 240,
+   "y": 100
+  },
+  "finish": {
+   "x": 480,
+   "y": 100
+  }
+ }
+}
