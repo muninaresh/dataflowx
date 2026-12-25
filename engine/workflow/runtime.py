@@ -578,6 +578,9 @@ class Runtime:
                 ns["status"], ns["wake_at"] = WAITING, self.clock() + 2
                 return
             ns["open_call"] = False
+            if error is not None and error.code == "CANCELLED":      # Stop arrived while the child was being started: a stop, not a failure
+                self.cancel("Stopped by a user")
+                return
             if error is None:
                 ns["output"] = plain(output)
                 try:
@@ -812,7 +815,8 @@ class Runtime:
                 f["status"] = "completed" if status.startswith("succeeded") else status
         self.queue.clear()
         self.activities = []
-        self._log(None, None, "workflow_finished", f"Workflow {status}" + (f": {reason}" if reason else ""),
+        shown = "stopped" if reason and reason.startswith("Stopped by a user") else status
+        self._log(None, None, "workflow_finished", f"Workflow {shown}" + (f": {reason}" if reason else ""),
                   level="error" if status in ("failed", "aborted", "terminated") else "info")
 
     def summary(self):

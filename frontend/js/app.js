@@ -16,7 +16,7 @@ const ROUTES = [
   [/^#\/lineage$/, lineagePage],
   [/^#\/mapping\/([A-Za-z0-9-]+)(?:\?node=([^&]+))?$/, designerPage],
   [/^#\/session\/([A-Za-z0-9-]+)$/, sessionPage],
-  [/^#\/workflow\/([A-Za-z0-9-]+)$/, workflowPage],
+  [/^#\/workflow\/([A-Za-z0-9-]+)(?:\/run\/([A-Za-z0-9-]+))?$/, workflowPage],
 ];
 
 let cleanup = null;

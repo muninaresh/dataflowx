@@ -120,7 +120,7 @@ def call_workflow_activity(org_id, user_id, project_id, run_id, activity) -> dic
         if not child:
             parent = conn.execute("SELECT depth, cancel_requested FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, org_id)).fetchone()
             if parent["cancel_requested"]:
-                raise ActivityError("CANCELLED", "the parent run is being cancelled")
+                raise ActivityError("CANCELLED", "the parent run is being stopped")
             if parent["depth"] + 1 > MAX_DEPTH:
                 raise ActivityError("CHILD_DEPTH_LIMIT", f"workflows may be nested at most {MAX_DEPTH} levels deep")
             try:
@@ -155,7 +155,8 @@ def call_workflow_activity(org_id, user_id, project_id, run_id, activity) -> dic
         return {**out, "pending": True}
     result = child["result"] or {}
     if not child["status"].startswith("succeeded"):
-        raise ActivityError("CHILD_FAILED", f"child workflow {child['status']}: {result.get('reason') or ''}", out)
+        how = "was stopped" if child["status"] == "cancelled" else child["status"]
+        raise ActivityError("CHILD_FAILED", f"child workflow {how}: {result.get('reason') or ''}", out)
     return {**out, "outputs": result.get("outputs") or {}}
 
 
@@ -247,7 +248,7 @@ def _run(ctx, row, rt):
                 if r["cancel_requested"]:
                     terminate = r["terminate_requested"]
                     open_children = stop_children(conn, org_id, run_id, terminate)
-                    reason = "Terminated by a user" if terminate else "Cancelled by a user"
+                    reason = "Terminated by a user" if terminate else "Stopped by a user"
                     if terminate and clock["interrupted"]:
                         reason += "; a mapping that was already running could not be interrupted and ran to its end"
                     clock["cancel"] = (reason, "terminated" if terminate else "cancelled", bool(open_children))

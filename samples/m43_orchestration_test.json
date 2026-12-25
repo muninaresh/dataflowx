@@ -1,0 +1,185 @@
+{
+ "workflow_version": "1.0",
+ "description": "M43 test: Assignment, Decision and Call Workflow. Choose the published child (samples/m43_child_test.json) in the Call Workflow step.",
+ "parameters": [
+  {
+   "name": "use_child",
+   "type": "boolean",
+   "default": true
+  },
+  {
+   "name": "delay",
+   "type": "integer",
+   "default": 1
+  },
+  {
+   "name": "fail_child",
+   "type": "boolean",
+   "default": false
+  }
+ ],
+ "variables": [
+  {
+   "name": "route",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "child_rows",
+   "type": "integer",
+   "default": 0
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "assign",
+   "type": "set_variable",
+   "name": "Assignment",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'assigned'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "route",
+   "type": "decision",
+   "name": "Call the child?",
+   "config": {
+    "condition": "$use_child"
+   }
+  },
+  {
+   "id": "local",
+   "type": "set_variable",
+   "name": "Local branch",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'local'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "child",
+   "type": "call_workflow",
+   "name": "Call child workflow",
+   "config": {
+    "workflow_id": "",
+    "version": "latest",
+    "wait": true,
+    "params": [
+     {
+      "name": "delay",
+      "expression": "$delay"
+     },
+     {
+      "name": "fail_child",
+      "expression": "$fail_child"
+     }
+    ],
+    "outputs": [
+     {
+      "name": "child_rows",
+      "from": "rows"
+     }
+    ]
+   }
+  },
+  {
+   "id": "end_child",
+   "type": "end",
+   "name": "End (child)",
+   "config": {
+    "outputs": [
+     "route",
+     "child_rows"
+    ]
+   }
+  },
+  {
+   "id": "end_local",
+   "type": "end",
+   "name": "End (local)",
+   "config": {
+    "outputs": [
+     "route",
+     "child_rows"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "assign"
+  },
+  {
+   "from": "assign",
+   "port": "out",
+   "to": "route"
+  },
+  {
+   "from": "route",
+   "port": "true",
+   "to": "child"
+  },
+  {
+   "from": "route",
+   "port": "false",
+   "to": "local"
+  },
+  {
+   "from": "child",
+   "port": "out",
+   "to": "end_child"
+  },
+  {
+   "from": "local",
+   "port": "out",
+   "to": "end_local"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 80
+  },
+  "assign": {
+   "x": 280,
+   "y": 80
+  },
+  "route": {
+   "x": 520,
+   "y": 80
+  },
+  "local": {
+   "x": 780,
+   "y": 360
+  },
+  "child": {
+   "x": 780,
+   "y": 220
+  },
+  "end_child": {
+   "x": 1040,
+   "y": 220
+  },
+  "end_local": {
+   "x": 1040,
+   "y": 360
+  }
+ }
+}
