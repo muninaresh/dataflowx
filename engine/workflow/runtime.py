@@ -23,7 +23,7 @@ from .values import cast, decode, encode, plain, render
 PENDING, QUEUED, RUNNING, WAITING = "pending", "queued", "running", "waiting"
 COMPLETED, FAILED, SKIPPED, CANCELLED, ABORTED = "completed", "failed", "skipped", "cancelled", "aborted"
 ACTIVE = (QUEUED, RUNNING, WAITING)
-DONE_STATUSES = ("succeeded", "succeeded_with_warnings", "failed", "cancelled", "aborted")
+DONE_STATUSES = ("succeeded", "succeeded_with_warnings", "failed", "cancelled", "aborted", "terminated")
 MAX_STEPS = 200_000
 MAX_EVENTS = 5_000
 STEP_BUDGET = 500          # steps per advance(): a long loop hands control back, so cancel, heartbeat and saving happen
@@ -46,6 +46,7 @@ class Runtime:
         self.execution_id = str(execution_id)
         self.events, self.new_events = [], []
         self.queue = deque()
+        self.stopping = False              # cancel / terminate asked: finish what runs, start nothing
         self.frames, self.next_frame, self.status, self.reason = {}, 1, None, None
         self.errors, self.steps, self.seq, self.outputs, self.jumps, self.activities = [], 0, 0, {}, {}, []
         self.seen = {}                      # last status of steps whose iteration frame has been trimmed
@@ -88,11 +89,11 @@ class Runtime:
     def recover(self):
         """After a restart: an activity that was running is not repeated blindly (it may already have written data)."""
         lost = [(fid, nid) for fid, f in self.frames.items() if f["status"] == "active"
-                for nid, ns in f["nodes"].items() if ns["status"] == RUNNING and self.d.type(nid) == "run_session"]
+                for nid, ns in f["nodes"].items() if ns["status"] == RUNNING and self.d.type(nid) in ("run_session", "call_workflow")]
         for fid, nid in lost:
             if self.finished or self.frames[fid]["nodes"][nid]["status"] != RUNNING:
                 continue
-            if self.d.config(nid).get("rerun_if_interrupted"):
+            if self.d.type(nid) == "call_workflow" or self.d.config(nid).get("rerun_if_interrupted"):   # a child is started only once per call
                 self._log(fid, nid, "node_requeued", "Running again after a service restart")
                 self._queue(fid, nid)
             else:
@@ -194,6 +195,8 @@ class Runtime:
     # ------------------------------------------------------------------ main loop
     def advance(self):
         self.activities = []
+        if self.stopping:
+            return []
         now = self.clock()
         due = sorted(((ns["wake_at"], fid, nid) for fid, f in self.frames.items() if f["status"] == "active"
                       for nid, ns in f["nodes"].items() if ns["status"] == WAITING and ns.get("wake_at") is not None and ns["wake_at"] <= now),
@@ -204,6 +207,10 @@ class Runtime:
                 continue
             if self.d.type(nid) == "run_session":          # retry delay over
                 self._queue(fid, nid)
+            elif self.d.type(nid) == "call_workflow":      # look at the child run again
+                ns["status"] = RUNNING
+                ns.pop("wake_at", None)
+                self._call_activity(fid, nid)
             else:
                 self._complete(fid, nid, ["out"])
         stop_at = self.steps + STEP_BUDGET
@@ -541,14 +548,50 @@ class Runtime:
         ns["attempt"] = ns.get("attempt", 0) + 1
         self.activities.append({"frame": fid, "node": nid, "attempt": ns["attempt"], "type": "run_session", "config": dict(cfg)})
 
+    def _do_call_workflow(self, fid, nid, cfg):
+        ns = self.frames[fid]["nodes"][nid]
+        if not ns.get("open_call"):
+            ns["call"] = ns.get("call", 0) + 1
+            ns["call_params"] = plain({r["name"]: self.eval(fid, r["expression"]) for r in cfg.get("params") or []})
+            ns["open_call"] = True
+        self._call_activity(fid, nid)
+
+    def _call_activity(self, fid, nid):
+        ns = self.frames[fid]["nodes"][nid]
+        self.activities.append({"frame": fid, "node": nid, "attempt": ns["call"], "type": "call_workflow", "config": dict(self.d.config(nid)),
+                                "params": ns["call_params"], "key": f"{fid}:{nid}:{ns['call']}"})
+
     def complete_activity(self, activity, output=None, error=None):
         """Report the result of an activity. A result for a step that was cancelled meanwhile is recorded, not acted on."""
         fid, nid = activity["frame"], activity["node"]
         ns = self.frames[fid]["nodes"][nid] if fid in self.frames else None      # None: the iteration was already closed
-        if ns is None or self.finished or ns["status"] != RUNNING or ns.get("attempt") != activity["attempt"]:
+        if ns is None or self.finished or ns["status"] != RUNNING or ns.get("call" if activity.get("type") == "call_workflow" else "attempt") != activity["attempt"]:
+            if ns is not None and error is None and not (output or {}).get("pending"):
+                ns["late_success"] = True              # it did run: a restart must not repeat it
             self._log(fid, nid, "activity_ignored", "A step finished after it had been cancelled", plain(output or {"error": str(error)}), level="warn")
             return
         cfg = self.d.config(nid)
+        if activity.get("type") == "call_workflow":
+            if output and output.get("child_run_id"):
+                ns["child_run_id"] = output["child_run_id"]
+            if error is None and output.get("pending"):
+                ns["status"], ns["wake_at"] = WAITING, self.clock() + 2
+                return
+            ns["open_call"] = False
+            if error is None:
+                ns["output"] = plain(output)
+                try:
+                    for row in cfg.get("outputs") or []:
+                        if cfg.get("wait", True):
+                            name = row["name"]
+                            self.variables[name] = cast((output.get("outputs") or {}).get(row["from"]), self.types[name], name)
+                except ValueError as exc:
+                    self._fail(fid, nid, "VALUE_ERROR", str(exc))
+                    return
+                self._complete(fid, nid, ["out"])
+            else:
+                self._fail(fid, nid, error.code, error.message, error.details)
+            return
         status_var = cfg.get("status_variable")
         if status_var:
             self.variables[status_var] = (output or {}).get("status") if error is None else "failed"
@@ -672,7 +715,7 @@ class Runtime:
             frame = self.frames.pop(fid)
             for nid, ns in frame["nodes"].items():
                 if ns["status"] != SKIPPED or nid not in self.seen:
-                    self.seen[nid] = {"status": ns["status"], "runs": ns.get("runs", 0), **{k: ns[k] for k in ("error", "handled", "chosen", "output") if k in ns}}
+                    self.seen[nid] = {"status": ns["status"], "runs": ns.get("runs", 0), **{k: ns[k] for k in ("error", "handled", "chosen", "output", "child_run_id") if k in ns}}
 
     def _nearest_iteration(self, fid):
         while fid is not None and self.frames[fid]["kind"] != "iteration":
@@ -708,9 +751,56 @@ class Runtime:
         self._leave_iteration(fid, nid, "Continue")
 
     # ------------------------------------------------------------------ finishing
-    def cancel(self, reason="Cancelled by a user"):
+    def cancel(self, reason="Cancelled by a user", status="cancelled"):
         if not self.finished:
-            self._finish("cancelled", reason)
+            self._finish(status, reason)
+
+    # ------------------------------------------------------------------ restart from the failed step
+    @classmethod
+    def resume(cls, spec, state, **kw):
+        """A new runtime that keeps the completed steps of a failed run and runs everything else again.
+        Returns (runtime, plan). plan["risks"] lists work that would be repeated; the caller must have it confirmed."""
+        old = decode(state)
+        rt = cls(spec, **kw)
+        d, root = rt.d, old["frames"]["f1"]
+        rt.variables.update({k: v for k, v in old["variables"].items() if k not in rt.variables})
+        rt.types, rt.outputs = old["types"], dict(old["outputs"])
+        keep = {n: ns for n, ns in root["nodes"].items()
+                if (ns["status"] == COMPLETED or ns.get("late_success")) and d.type(n) != "terminate"}
+        risks = []
+        for n, ns in root["nodes"].items():
+            if n in keep:
+                continue
+            name, t = d.nodes[n]["name"], d.type(n)
+            code = (ns.get("error") or {}).get("code")
+            if t in LOOPS and (ns.get("loop") or {}).get("done") and any(d.type(x) in ("run_session", "call_workflow") for x in d.owned.get(n, ())):
+                risks.append(f"'{name}' runs again from its first item, including iterations that already completed.")
+            if code == "ACTIVITY_INTERRUPTED":
+                risks.append(f"'{name}' was interrupted and may have written data already.")
+            if t == "call_workflow" and ns.get("child_run_id"):
+                risks.append(f"'{name}' starts its child workflow again from the beginning.")
+        fid = "f1"
+        rt.frames[fid] = {**root, "status": "active", "edges": {}, "deferred": [], "open_handlers": 0,
+                          "nodes": {n: ({k: v for k, v in keep[n].items() if k in ("runs", "chosen", "output", "call", "child_run_id")} | {"status": COMPLETED})
+                                    if n in keep else {"status": PENDING, "runs": 0} for n in root["nodes"]}}
+        rt.next_frame = old["next_frame"]
+        for n, ns in keep.items():
+            t = d.type(n)
+            ports = [ns.get("chosen")] if t in ("decision", "switch") else ["done"] if t in LOOPS else ports_of(d.nodes[n])
+            if t == "jump" and n not in d.back_jumps:
+                ports = ["jump"]
+            for edge in d.all_out[n]:
+                if edge[2] in root["nodes"]:
+                    rt.frames[fid]["edges"][_key(edge)] = "taken" if edge[1] in ports else "skipped"
+        for n in d.entries(None):
+            if n not in keep:
+                rt._queue(fid, n)
+        for n in root["nodes"]:
+            if n not in keep and d.all_in[n]:
+                rt._consider(fid, n)
+        reused = [d.nodes[n]["name"] for n in keep]
+        rt._log(None, None, "workflow_resumed", "Restarted from the failed step", {"reused": reused})
+        return rt, {"reused": reused, "rerun_from": [d.nodes[n]["name"] for _, n in rt.queue], "risks": risks}
 
     def _finish(self, status, reason=None, node_status=CANCELLED):
         if self.finished:
@@ -723,7 +813,7 @@ class Runtime:
         self.queue.clear()
         self.activities = []
         self._log(None, None, "workflow_finished", f"Workflow {status}" + (f": {reason}" if reason else ""),
-                  level="error" if status in ("failed", "aborted") else "info")
+                  level="error" if status in ("failed", "aborted", "terminated") else "info")
 
     def summary(self):
         """Latest status of every step (for the canvas), the variables, errors and outputs."""
@@ -736,7 +826,7 @@ class Runtime:
                 if ns["status"] == SKIPPED and old.get("runs") and old.get("status") != SKIPPED:
                     continue                      # skipped in a later iteration, but it did run: keep what happened
                 nodes[nid] = {"status": ns["status"], "runs": max(old.get("runs", 0), ns.get("runs", 0)),
-                              **{k: ns[k] for k in ("error", "handled", "chosen", "output") if k in ns}}
+                              **{k: ns[k] for k in ("error", "handled", "chosen", "output", "child_run_id") if k in ns}}
                 if "loop" in ns:
                     nodes[nid]["iterations"] = ns["loop"]["next"]
         return {"status": self.status, "reason": self.reason, "nodes": nodes, "errors": plain(self.errors), "outputs": self.outputs,

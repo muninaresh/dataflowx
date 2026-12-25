@@ -1,4 +1,4 @@
-"""M41 Workflows: save (revisions), validate, run, cancel and monitor. Permissions are the ones mappings use."""
+"""Workflows: save (revisions), validate, publish (M42), run, restart, cancel / terminate and monitor. Permissions are the ones mappings use."""
 import json
 import math
 import uuid
@@ -41,6 +41,53 @@ class WorkflowValidateIn(BaseModel):
 class WorkflowRunIn(BaseModel):
     params: dict = Field(default_factory=dict)
     revision: int | None = Field(default=None, ge=1)
+    version: int | str | None = None          # a published version number or "latest"; neither = the latest saved revision
+
+
+class WorkflowPublishIn(BaseModel):
+    revision: int | None = Field(default=None, ge=1)
+    note: str | None = Field(default=None, max_length=200)
+
+
+class WorkflowRestartIn(BaseModel):
+    mode: str = Field(pattern="^(start|failed|recover)$")
+    reason: str | None = Field(default=None, max_length=300)
+    confirm: bool = False
+
+
+def _published(conn, ctx, workflow_id, version="latest"):
+    if version != "latest" and not (isinstance(version, int) and 0 < version < 2**31):
+        raise HTTPException(422, "version must be a published version number or 'latest'")
+    n = None if version == "latest" else version
+    row = conn.execute("SELECT v.version, v.note, v.published_at, v.published_by, v.revision_id AS id, r.revision, r.spec FROM workflow_versions v "
+                       "JOIN workflow_revisions r ON r.id = v.revision_id WHERE v.workflow_id = %s AND v.organization_id = %s "
+                       "AND (%s::int IS NULL OR v.version = %s) ORDER BY v.version DESC LIMIT 1", (workflow_id, ctx.org_id, n, n)).fetchone()
+    if not row:
+        raise HTTPException(404, "published version not found")
+    return row
+
+
+def _cycle(conn, ctx, workflow_id, spec):
+    """The chain of names if publishing this definition would let a workflow call itself."""
+    def calls(s):
+        return [(str(n.get("config", {}).get("workflow_id")), n.get("config", {}).get("version", "latest"))
+                for n in s.get("nodes", []) if n.get("type") == "call_workflow"]
+    todo, seen = [(c, [str(workflow_id)]) for c in calls(spec)], set()
+    while todo:
+        (target, version), path = todo.pop()
+        if target in path:
+            ids = path[path.index(target):] + [target]
+            names = {str(r["id"]): r["name"] for r in conn.execute("SELECT id, name FROM workflows WHERE organization_id = %s", (ctx.org_id,))}
+            return " -> ".join(names.get(i, i) for i in ids)
+        if (target, version) in seen:
+            continue
+        seen.add((target, version))
+        try:
+            child = _published(conn, ctx, uuid.UUID(target), version if version == "latest" else int(version))
+        except (HTTPException, ValueError):
+            continue
+        todo.extend((c, path + [target]) for c in calls(child["spec"]))
+    return None
 
 
 def _storable(value, what):
@@ -92,8 +139,15 @@ def _validation(conn, ctx, w, spec):
                                                   (w["project_id"], ctx.org_id)).fetchall()}
     conns = {r["name"] for r in conn.execute("SELECT name FROM connections WHERE workspace_id = %s AND organization_id = %s",
                                             (w["workspace_id"], ctx.org_id)).fetchall()}
+    published = {str(r["id"]) for r in conn.execute("SELECT w.id FROM workflows w WHERE w.project_id = %s AND w.organization_id = %s AND w.deleted_at IS NULL "
+                                                   "AND EXISTS (SELECT 1 FROM workflow_versions v WHERE v.workflow_id = w.id)",
+                                                   (w["project_id"], ctx.org_id)).fetchall()}
     try:
-        return validate(spec, sessions=sessions, connections=conns)
+        check = validate(spec, sessions=sessions, connections=conns, workflows=published)
+        chain = _cycle(conn, ctx, w["id"], spec)
+        if chain:
+            check["errors"].append({"node": None, "code": "CIRCULAR_CALL", "message": f"Workflows would call each other in a circle: {chain}."})
+        return check
     except Exception as exc:      # a malformed saved document must give a message, not a server error
         return {"errors": [{"node": None, "code": "STRUCTURE", "message": f"The workflow definition is malformed ({type(exc).__name__})."}], "warnings": []}
 
@@ -134,6 +188,7 @@ def list_workflows(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
         return conn.execute(
             "SELECT w.id, w.folder_id, w.name, w.description, w.updated_at, "
             "(SELECT max(revision) FROM workflow_revisions r WHERE r.workflow_id = w.id AND r.organization_id = w.organization_id) AS latest_revision, "
+            "(SELECT max(version) FROM workflow_versions v WHERE v.workflow_id = w.id AND v.organization_id = w.organization_id) AS published_version, "
             "(SELECT e.status FROM workflow_runs e WHERE e.workflow_id = w.id AND e.organization_id = w.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_status, "
             "(SELECT e.started_at FROM workflow_runs e WHERE e.workflow_id = w.id AND e.organization_id = w.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_run_at "
             "FROM workflows w WHERE w.project_id = %s AND w.organization_id = %s AND w.deleted_at IS NULL ORDER BY w.name",
@@ -146,7 +201,9 @@ def get_workflow(workflow_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     with tenant_tx(ctx) as conn:
         w = _workflow(conn, ctx, workflow_id)
         rev = _revision(conn, ctx, workflow_id)
-    return {**w, "revision": rev["revision"], "spec": rev["spec"]}
+        latest = conn.execute("SELECT max(version) AS v FROM workflow_versions WHERE workflow_id = %s AND organization_id = %s",
+                              (workflow_id, ctx.org_id)).fetchone()["v"]
+    return {**w, "revision": rev["revision"], "spec": rev["spec"], "published_version": latest}
 
 
 @router.put("/workflows/{workflow_id}")
@@ -178,6 +235,44 @@ def validate_workflow(workflow_id: uuid.UUID, body: WorkflowValidateIn, ctx: Ctx
         return _validation(conn, ctx, w, body.spec)
 
 
+@router.post("/workflows/{workflow_id}/publish", status_code=201)
+def publish_workflow(workflow_id: uuid.UUID, body: WorkflowPublishIn, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")
+    _storable(body.note, "the note")
+    with tenant_tx(ctx) as conn:
+        w = _workflow(conn, ctx, workflow_id)
+        conn.execute("SELECT 1 FROM workflows WHERE id = %s AND organization_id = %s FOR UPDATE", (workflow_id, ctx.org_id))
+        rev = _revision(conn, ctx, workflow_id, body.revision)
+        check = _validation(conn, ctx, w, rev["spec"])
+        if check["errors"]:
+            raise HTTPException(422, {"message": "the workflow cannot be published", "errors": [e["message"] for e in check["errors"]], "issues": check["errors"]})
+        number = conn.execute("SELECT COALESCE(max(version), 0) + 1 AS n FROM workflow_versions WHERE workflow_id = %s AND organization_id = %s",
+                              (workflow_id, ctx.org_id)).fetchone()["n"]
+        conn.execute("INSERT INTO workflow_versions (organization_id, workflow_id, version, revision_id, note, published_by) VALUES (%s,%s,%s,%s,%s,%s)",
+                     (ctx.org_id, workflow_id, number, rev["id"], body.note, ctx.user_id))
+        audit(conn, ctx.org_id, ctx.user_id, "workflow.publish", "workflow", workflow_id, {"version": number, "revision": rev["revision"]})
+    return {"id": workflow_id, "version": number, "revision": rev["revision"]}
+
+
+@router.get("/workflows/{workflow_id}/versions")
+def list_versions(workflow_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _workflow(conn, ctx, workflow_id)
+        return conn.execute("SELECT v.version, r.revision, v.note, v.published_at, u.email AS published_by FROM workflow_versions v "
+                            "JOIN workflow_revisions r ON r.id = v.revision_id JOIN users u ON u.id = v.published_by "
+                            "WHERE v.workflow_id = %s AND v.organization_id = %s ORDER BY v.version DESC", (workflow_id, ctx.org_id)).fetchall()
+
+
+@router.get("/workflows/{workflow_id}/versions/{version}")
+def get_version(workflow_id: uuid.UUID, version: int, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.read")
+    with tenant_tx(ctx) as conn:
+        _workflow(conn, ctx, workflow_id)
+        v = _published(conn, ctx, workflow_id, version)
+    return {k: v[k] for k in ("version", "revision", "note", "published_at", "spec")}
+
+
 @router.delete("/workflows/{workflow_id}", status_code=204)
 def delete_workflow(workflow_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     """Soft delete: revisions and run history are kept. Refused while a run is open."""
@@ -202,7 +297,9 @@ def run_workflow(workflow_id: uuid.UUID, body: WorkflowRunIn, ctx: Ctx = Depends
         raise HTTPException(422, "parameter values are too large")
     with tenant_tx(ctx) as conn:
         w = _workflow(conn, ctx, workflow_id)
-        rev = _revision(conn, ctx, workflow_id, body.revision)
+        if body.version is not None and body.revision is not None:
+            raise HTTPException(422, "give either a revision or a published version")
+        rev = _published(conn, ctx, workflow_id, body.version) if body.version is not None else _revision(conn, ctx, workflow_id, body.revision)
         check = _validation(conn, ctx, w, rev["spec"])
         if check["errors"]:
             raise HTTPException(422, {"message": "the workflow is not valid", "errors": [e["message"] for e in check["errors"]], "issues": check["errors"]})
@@ -210,16 +307,17 @@ def run_workflow(workflow_id: uuid.UUID, body: WorkflowRunIn, ctx: Ctx = Depends
             Runtime(rev["spec"], body.params).start()        # parameter names and types
         except (ValueError, WorkflowError) as exc:
             raise HTTPException(422, str(exc))
-        run = conn.execute("INSERT INTO workflow_runs (organization_id, workflow_id, revision_id, status, params, started_by) "
-                           "VALUES (%s,%s,%s,'queued',%s,%s) RETURNING id, status, started_at",
-                           (ctx.org_id, workflow_id, rev["id"], Jsonb(body.params), ctx.user_id)).fetchone()
+        run = conn.execute("INSERT INTO workflow_runs (organization_id, workflow_id, revision_id, version_no, status, params, started_by) "
+                           "VALUES (%s,%s,%s,%s,'queued',%s,%s) RETURNING id, status, started_at",
+                           (ctx.org_id, workflow_id, rev["id"], rev.get("version"), Jsonb(body.params), ctx.user_id)).fetchone()
         audit(conn, ctx.org_id, ctx.user_id, "workflow.start", "workflow_run", run["id"], {"workflow_id": str(workflow_id), "revision": rev["revision"]})
     workflow_service.submit(run["id"], ctx.org_id)
     return {"run_id": run["id"], "status": run["status"], "revision": rev["revision"]}
 
 
 _RUN_COLS = ("e.id, e.workflow_id, w.name AS workflow_name, w.project_id, r.revision, e.status, e.cancel_requested, "
-             "e.started_by, e.started_at, e.finished_at, e.wake_at")
+             "e.started_by, e.started_at, e.finished_at, e.wake_at, e.version_no, e.terminate_requested, e.parent_run_id, e.parent_node, "
+             "e.restart_of, e.restart_type, e.restart_reason, e.recovery_count")
 _RUN_FROM = (" FROM workflow_runs e JOIN workflows w ON w.id = e.workflow_id AND w.organization_id = e.organization_id "
              "JOIN workflow_revisions r ON r.id = e.revision_id AND r.organization_id = e.organization_id WHERE e.organization_id = %s")
 
@@ -249,20 +347,86 @@ def get_run(run_id: uuid.UUID, after: int = Query(default=0, ge=0), ctx: Ctx = D
             raise HTTPException(404, "run not found")
         events = conn.execute("SELECT seq, at, frame, node, event, level, message, data FROM workflow_run_events "
                               "WHERE run_id = %s AND organization_id = %s AND seq > %s ORDER BY seq LIMIT 1000", (run_id, ctx.org_id, after)).fetchall()
-    return {**row, "events": events}
+        children = conn.execute("SELECT c.id, c.parent_node, c.status, c.version_no, w.name AS workflow_name FROM workflow_runs c "
+                                "JOIN workflows w ON w.id = c.workflow_id WHERE c.parent_run_id = %s AND c.organization_id = %s ORDER BY c.started_at",
+                                (run_id, ctx.org_id)).fetchall()
+    return {**row, "events": events, "children": children, **_derived(row)}
+
+
+def _derived(row):
+    """What can be done with a run now, decided by the server so the screen never guesses."""
+    open_, result = row["status"] in OPEN, row["result"] or {}
+    failed = [n for n, s in (result.get("nodes") or {}).items() if s.get("status") == "failed" and not s.get("handled")]
+    interrupted = any(e.get("code") == "ACTIVITY_INTERRUPTED" and not e.get("handled") for e in result.get("errors") or [])
+    child = row["parent_run_id"] is not None
+    phase = ("terminating" if row["terminate_requested"] else "cancelling") if open_ and row["cancel_requested"] else None
+    return {"phase": phase, "failed_steps": failed,
+            "actions": {"cancel": open_ and not row["cancel_requested"], "terminate": open_ and not row["terminate_requested"],
+                        "restart_start": not open_ and not child,
+                        "restart_failed": row["status"] == "failed" and bool(failed) and not child and not interrupted,
+                        "recover": row["status"] == "failed" and interrupted and not child}}
+
+
+@router.post("/workflow-runs/{run_id}/restart", status_code=202)
+def restart_run(run_id: uuid.UUID, body: WorkflowRestartIn, ctx: Ctx = Depends(current_ctx)):
+    """A new run linked to the original, on the same revision. 'start' runs everything; 'failed' and 'recover' keep completed steps."""
+    require(ctx, "run.execute")
+    _storable(body.reason, "the reason")
+    with tenant_tx(ctx) as conn:
+        old = conn.execute("SELECT e.*, r.spec, w.project_id, p.workspace_id, w.id AS wid FROM workflow_runs e "
+                           "JOIN workflow_revisions r ON r.id = e.revision_id JOIN workflows w ON w.id = e.workflow_id AND w.deleted_at IS NULL "
+                           "JOIN projects p ON p.id = w.project_id WHERE e.id = %s AND e.organization_id = %s FOR UPDATE OF e", (run_id, ctx.org_id)).fetchone()
+        if not old:
+            raise HTTPException(404, "run not found")
+        allowed = _derived(old)["actions"]["restart_" + body.mode if body.mode != "recover" else "recover"]
+        if not allowed:
+            raise HTTPException(409, "this run is not eligible for that operation")
+        if body.mode != "start" and conn.execute("SELECT 1 FROM workflow_runs WHERE restart_of = %s AND organization_id = %s AND status = ANY(%s)",
+                                                 (run_id, ctx.org_id, list(OPEN))).fetchone():
+            raise HTTPException(409, "a restart of this run is already in progress")
+        check = _validation(conn, ctx, {"id": old["wid"], "project_id": old["project_id"], "workspace_id": old["workspace_id"]}, old["spec"])
+        if check["errors"]:
+            raise HTTPException(422, {"message": "that version can no longer run", "errors": [e["message"] for e in check["errors"]]})
+        new_id, state, events = uuid.uuid4(), None, []
+        if body.mode != "start":
+            rt, plan = Runtime.resume(old["spec"], old["state"], params=old["params"], execution_id=str(new_id), data_root=workflow_service.DATA_ROOT)
+            if plan["risks"] and not body.confirm:
+                raise HTTPException(409, {"message": "confirm before work is repeated", "confirm_required": True, "errors": plan["risks"]})
+            state, events = workflow_service.jsonb(rt.to_state()), rt.take_events()
+        conn.execute("INSERT INTO workflow_runs (id, organization_id, workflow_id, revision_id, version_no, status, params, state, started_by, "
+                     "restart_of, restart_type, restart_reason) VALUES (%s,%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s)",
+                     (new_id, ctx.org_id, old["workflow_id"], old["revision_id"], old["version_no"], Jsonb(old["params"]), state,
+                      ctx.user_id, run_id, body.mode, body.reason))
+        for e in events:
+            conn.execute("INSERT INTO workflow_run_events (organization_id, run_id, seq, at, event, level, message, data) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                         (ctx.org_id, new_id, e["seq"], e["at"], e["event"], e["level"], e["message"], Jsonb(e["data"])))
+        audit(conn, ctx.org_id, ctx.user_id, "workflow.restart", "workflow_run", new_id, {"original": str(run_id), "mode": body.mode})
+    workflow_service.submit(new_id, ctx.org_id)
+    return {"run_id": new_id, "restart_type": body.mode}
+
+
+@router.post("/workflow-runs/{run_id}/terminate", status_code=202)
+def terminate_run(run_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """Stops as strongly as is safe. A running mapping cannot be interrupted: the run ends only after it has."""
+    return _stop_run(run_id, ctx, True)
 
 
 @router.post("/workflow-runs/{run_id}/cancel", status_code=202)
 def cancel_run(run_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
     """Asks the worker to stop the run. A mapping already running finishes; nothing new is started."""
+    return _stop_run(run_id, ctx, False)
+
+
+def _stop_run(run_id, ctx, terminate):
     require(ctx, "run.execute")
     with tenant_tx(ctx) as conn:
-        row = conn.execute("UPDATE workflow_runs SET cancel_requested = true WHERE id = %s AND organization_id = %s AND status = ANY(%s) RETURNING id",
-                           (run_id, ctx.org_id, list(OPEN))).fetchone()
+        row = conn.execute("UPDATE workflow_runs SET cancel_requested = true, terminate_requested = terminate_requested OR %s "
+                           "WHERE id = %s AND organization_id = %s AND status = ANY(%s) RETURNING id",
+                           (terminate, run_id, ctx.org_id, list(OPEN))).fetchone()
         if not row:
             if conn.execute("SELECT 1 FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, ctx.org_id)).fetchone():
                 raise HTTPException(409, "this run has already finished")
             raise HTTPException(404, "run not found")
-        audit(conn, ctx.org_id, ctx.user_id, "workflow.cancel", "workflow_run", run_id, {})
+        audit(conn, ctx.org_id, ctx.user_id, "workflow.terminate" if terminate else "workflow.cancel", "workflow_run", run_id, {})
     workflow_service.submit(run_id, ctx.org_id)
-    return {"run_id": run_id, "cancel_requested": True}
+    return {"run_id": run_id, "cancel_requested": True, "terminate_requested": terminate}

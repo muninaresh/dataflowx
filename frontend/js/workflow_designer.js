@@ -19,12 +19,14 @@ export async function workflowPage(root, routeParams) {
   await loadPermissions();
   const [data, catalogue] = await Promise.all([get(`/workflows/${id}`), get("/workflow-components")]);
   const types = W.byType(catalogue);
-  let sessions = [], connections = [];
+  let sessions = [], connections = [], workflows = [], versions = [];
+  try { workflows = (await get(`/projects/${data.project_id}/workflows`)).filter((w) => w.id !== data.id && w.published_version); } catch { /* none to call */ }
+  try { versions = await get(`/workflows/${id}/versions`); } catch { versions = []; }
   try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { /* without the list a session cannot be picked */ }
   try { connections = (await get(`/connections?workspace_id=${data.workspace_id}`)).filter((c) => c.type !== "file").map((c) => c.name); } catch { /* viewers may not list connections */ }
 
   const st = { model: W.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", check: null, busy: false, drag: null,
-    search: "", collapsed: new Set(), run: null, events: [], runs: null, runParams: {}, ratio: loadRatio() };
+    search: "", collapsed: new Set(), run: null, events: [], runs: null, runParams: {}, runVersion: "", published: data.published_version || null, viewing: null, ratio: loadRatio() };
   const view = { tx: 20, ty: 20, k: 1 };
   let disposed = false, pollTimer = null;
   const listHref = `#/project/${data.project_id}/workflows${data.folder_id ? `/${data.folder_id}` : ""}`;
@@ -260,7 +262,7 @@ export async function workflowPage(root, routeParams) {
     }
     const node = W.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That step no longer exists.");
-    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id] });
+    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id] });
   }
   function validationBody() {
     if (!st.check) return h("p", { class: "help" }, "Press Validate to check the workflow. Validation also runs before every run.");
@@ -281,12 +283,17 @@ export async function workflowPage(root, routeParams) {
       h("div", { class: "wf-run-start" },
         params.length ? h("div", { class: "wf-params" }, params.map((p) => h("label", { class: "field" }, h("span", { class: "flabel" }, `${p.name} (${p.type || "string"})`),
           h("input", { type: "text", value: st.runParams[p.name] || "", placeholder: `default: ${typeof p.default === "object" ? JSON.stringify(p.default) : p.default ?? ""}`, "data-param": p.name, on: { input: (e) => { st.runParams[p.name] = e.target.value; } } })))) : null,
+        h("label", { class: "field" }, h("span", { class: "flabel" }, "Version to run"),
+          h("select", { "data-role": "run-version", on: { change: (e) => { st.runVersion = e.target.value; } } },
+            [["", "Latest saved draft"], ...(versions.length ? [["latest", "Latest published"]] : []), ...versions.map((v) => [String(v.version), `Published v${v.version}`])]
+              .map(([value, label]) => h("option", { value, selected: value === st.runVersion }, label)))),
         h("div", { class: "row" },
           can("run.execute") ? h("button", { class: "btn go", type: "button", "data-action": "start-run", disabled: st.busy || active(), on: { click: () => guard(startRun) } }, "Run workflow") : null,
-          active() && can("run.execute") ? h("button", { class: "btn danger", type: "button", "data-action": "cancel-run", on: { click: () => guard(cancelRun) } }, "Cancel run") : null)),
+          runActions())),
       st.run ? h("div", { "data-role": "run-detail" },
-        h("p", { class: "wf-run-head" }, statusBadge(st.run.status), ` revision ${st.run.revision} · started ${fmtTime(st.run.started_at)}${st.run.finished_at ? ` · took ${fmtDuration(st.run.started_at, st.run.finished_at)}` : ""}`,
+        h("p", { class: "wf-run-head" }, statusBadge(st.run.status), ` ${st.run.version_no ? `v${st.run.version_no} · ` : ""}revision ${st.run.revision} · started ${fmtTime(st.run.started_at)}${st.run.finished_at ? ` · took ${fmtDuration(st.run.started_at, st.run.finished_at)}` : ""}`,
           st.run.status === "waiting" && st.run.wake_at ? ` · resumes ${fmtTime(st.run.wake_at)}` : ""),
+        runFacts(),
         result && result.reason ? h("p", { "data-role": "run-reason" }, result.reason) : null,
         result && result.errors && result.errors.length ? [h("h4", {}, "Errors"), h("table", { class: "grid", "data-role": "run-errors" },
           h("thead", {}, h("tr", {}, ["Code", "Step", "Where", "Handled", "Message"].map((x) => h("th", {}, x)))),
@@ -298,7 +305,39 @@ export async function workflowPage(root, routeParams) {
           h("tbody", {}, st.events.map((e) => h("tr", { class: e.level }, [e.seq, fmtTime(e.at).slice(11), e.frame || "", e.node || "", e.message].map((x) => h("td", {}, x))))))) : null,
       st.runs && st.runs.length ? [h("h4", {}, "Recent runs"), h("table", { class: "grid", "data-role": "recent-runs" }, h("tbody", {}, st.runs.map((r) => h("tr", {},
         h("td", {}, h("button", { class: "linkbtn", type: "button", "data-run": r.id, on: { click: () => guard(() => openRun(r.id)) } }, fmtTime(r.started_at))),
-        h("td", {}, statusBadge(r.status)), h("td", {}, `revision ${r.revision}`)))))] : null);
+        h("td", {}, statusBadge(r.status)), h("td", {}, `revision ${r.revision}${r.restart_type ? ` · restart (${r.restart_type})` : ""}${r.parent_run_id ? " · child run" : ""}`)))))] : null,
+      versionHistory());
+  }
+  function runActions() {
+    if (!st.run || !can("run.execute")) return null;
+    // an older server sends no "actions": fall back to Cancel for an open run
+    const a = st.run.actions || { cancel: active() };
+    return [["cancel", "cancel-run", "Cancel run", "danger", cancelRun], ["terminate", "terminate-run", "Terminate", "danger", terminateRun],
+      ["restart_failed", "restart-failed", "Restart from failed step", "primary", () => restart("failed")],
+      ["restart_start", "restart-start", "Restart from start", "", () => restart("start")], ["recover", "recover-run", "Recover workflow", "primary", () => restart("recover")]]
+      .filter(([key]) => a[key]).map(([, action, label, cls, fn]) => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: () => guard(fn) } }, label));
+  }
+  function runFacts() {
+    const r = st.run;
+    const link = (runId, label) => h("button", { class: "linkbtn", type: "button", "data-open-run": runId, on: { click: () => guard(() => openRun(runId)) } }, label);
+    return h("div", { "data-role": "run-facts" },
+      h("p", { class: "help" }, `Execution ID ${r.id}`),
+      r.phase ? h("p", { "data-role": "run-phase" }, `${r.phase === "terminating" ? "Terminating" : "Cancelling"}: waiting for running work to stop. A mapping that has started cannot be interrupted.`) : null,
+      r.parent_run_id ? h("p", {}, "Called by run ", link(r.parent_run_id, r.parent_run_id), ` (step ${r.parent_node})`) : null,
+      r.restart_of ? h("p", {}, `Restart (${r.restart_type}) of `, link(r.restart_of, r.restart_of), r.restart_reason ? ` · ${r.restart_reason}` : "") : null,
+      r.recovery_count ? h("p", {}, `Recovered ${r.recovery_count} time(s) after a worker stopped`) : null,
+      r.failed_steps && r.failed_steps.length ? h("p", { "data-role": "failed-steps" }, `Failed step: ${r.failed_steps.map((n) => (W.getNode(st.model, n) || { name: n }).name).join(", ")}`) : null,
+      r.children && r.children.length ? [h("h4", {}, "Child workflows"), h("table", { class: "grid", "data-role": "child-runs" }, h("tbody", {}, r.children.map((c) => h("tr", {},
+        h("td", {}, link(c.id, c.workflow_name)), h("td", {}, c.version_no ? `v${c.version_no}` : ""), h("td", {}, statusBadge(c.status))))))] : null);
+  }
+  function versionHistory() {
+    if (!versions.length) return h("p", { class: "help", "data-role": "no-versions" }, "Not published yet.");
+    return [h("h4", {}, "Published versions"), h("table", { class: "grid", "data-role": "versions" },
+      h("thead", {}, h("tr", {}, ["Version", "Revision", "Published", "By", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, versions.map((v) => h("tr", {}, [`v${v.version}`, v.revision, fmtTime(v.published_at), v.published_by].map((x) => h("td", {}, x)),
+        h("td", {}, h("button", { class: "linkbtn", type: "button", "data-view-version": v.version, on: { click: () => guard(async () => { st.viewing = await get(`/workflows/${id}/versions/${v.version}`); }) } }, "View")))))),
+      st.viewing ? h("div", { "data-role": "version-detail" }, h("h4", {}, `Version ${st.viewing.version} (read only)`),
+        h("table", { class: "grid" }, h("tbody", {}, st.viewing.spec.nodes.map((n) => h("tr", {}, h("td", {}, n.name || n.id), h("td", {}, n.type), h("td", {}, JSON.stringify(n.config || {}))))))) : null];
   }
   async function loadRuns() {
     if (!can("run.view")) return;
@@ -345,12 +384,41 @@ export async function workflowPage(root, routeParams) {
     st.check = await post(`/workflows/${id}/validate`, { spec: W.toSpec(st.model) });
     if (st.check.errors.length) { st.tab = "validation"; renderCanvas(); renderPanel(); toast("Fix the validation errors first", "error"); return; }
     const params = Object.fromEntries(Object.entries(st.runParams).filter(([k, v]) => v !== "" && st.model.parameters.some((p) => p.name === k)));
-    const r = await post(`/workflows/${id}/run`, { params });
+    const version = st.runVersion === "" ? undefined : st.runVersion === "latest" ? "latest" : Number(st.runVersion);
+    const r = await post(`/workflows/${id}/run`, { params, version });
     st.tab = "run";
     await openRun(r.run_id);
     loadRuns();
   }
-  async function cancelRun() { await post(`/workflow-runs/${st.run.id}/cancel`); toast("Cancelling…", "info"); schedulePoll(); }
+  async function cancelRun() {
+    if (!window.confirm("Cancel this run? Nothing new starts; a mapping already running finishes first.")) return;
+    await post(`/workflow-runs/${st.run.id}/cancel`); toast("Cancelling…", "info"); await openRun(st.run.id);
+  }
+  async function terminateRun() {
+    if (!window.confirm("Terminate this run? A mapping already running cannot be interrupted; the run ends after it stops.")) return;
+    await post(`/workflow-runs/${st.run.id}/terminate`); toast("Terminating…", "info"); await openRun(st.run.id);
+  }
+  async function restart(mode, confirmed) {
+    const what = { failed: "Restart from the failed step? Completed steps are not run again. Check that the data they wrote is still there.",
+      start: "Restart from the start? Every step runs again.", recover: "Recover this run? Completed steps are not run again." };
+    if (!confirmed && !window.confirm(what[mode])) return;
+    let r;
+    try { r = await post(`/workflow-runs/${st.run.id}/restart`, { mode, confirm: !!confirmed }); }
+    catch (e) {
+      const d = e.data && e.data.detail;
+      if (!confirmed && d && d.confirm_required && window.confirm(`${d.errors.join("\n")}\n\nContinue?`)) return restart(mode, true);
+      if (d && d.confirm_required) return;
+      throw e;
+    }
+    await openRun(r.run_id); loadRuns();
+  }
+  async function publish() {
+    if (!window.confirm("Publish the current workflow as a new version?")) return;
+    if (st.dirty) await save();
+    const r = await post(`/workflows/${id}/publish`, { revision: st.rev });
+    st.published = r.version; versions = await get(`/workflows/${id}/versions`);
+    toast(`Published version ${r.version}`, "ok");
+  }
 
   // ---------- toolbar and actions ----------
   async function guard(fn) {
@@ -380,9 +448,10 @@ export async function workflowPage(root, routeParams) {
       h("div", { class: "dhead" },
         h("div", { class: "breadcrumbs" }, h("a", { class: "back", href: listHref, on: { click: (e) => { if (st.dirty && !window.confirm("You have unsaved changes. Leave anyway?")) e.preventDefault(); } } }, icon("chevronLeft", 14), "Workflows")),
         h("div", { class: "dtitle" }, h("span", { class: "micon" }, icon("branch", 18)), h("strong", { class: "mname" }, data.name),
-          h("span", { class: "status", "data-role": "status" }, `revision ${st.rev}${st.dirty ? " · unsaved changes" : ""}`))),
+          h("span", { class: "status", "data-role": "status" }, `revision ${st.rev} · ${st.published ? `published v${st.published}` : "not published"}${st.dirty ? " · unsaved changes" : ""}`))),
       h("span", { class: "spacer" }),
       can("asset.write") ? button("Save", "save", () => guard(save), st.dirty ? "primary" : "", "save") : null,
+      can("asset.write") ? button("Publish", "publish", () => guard(publish), "", "rocket") : null,
       button("Validate", "validate", () => guard(validate), "", "checkCircle"),
       can("run.execute") ? button("Run", "run", () => { st.tab = "run"; renderPanel(); guard(startRun); }, "go", "play") : null,
       can("asset.delete") ? button("Delete…", "delete-workflow", () => confirmDelete({ noun: "workflow", name: data.name, deletePath: `/workflows/${id}`, onDeleted: () => { st.dirty = false; window.location.hash = listHref; } }), "danger") : null);

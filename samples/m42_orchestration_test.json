@@ -1,0 +1,164 @@
+{
+ "workflow_version": "1.0",
+ "parameters": [
+  {
+   "name": "delay",
+   "type": "integer",
+   "default": 1
+  },
+  {
+   "name": "fail_child",
+   "type": "boolean",
+   "default": false
+  }
+ ],
+ "variables": [
+  {
+   "name": "done",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "child_rows",
+   "type": "integer",
+   "default": 0
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "m1",
+   "type": "set_variable",
+   "name": "Mapping_01",
+   "config": {
+    "assignments": [
+     {
+      "name": "done",
+      "expression": "$done + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "m2",
+   "type": "set_variable",
+   "name": "Mapping_02",
+   "config": {
+    "assignments": [
+     {
+      "name": "done",
+      "expression": "$done + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "child",
+   "type": "call_workflow",
+   "name": "Child_Workflow",
+   "config": {
+    "workflow_id": "",
+    "version": "latest",
+    "wait": true,
+    "params": [
+     {
+      "name": "delay",
+      "expression": "$delay"
+     },
+     {
+      "name": "fail_child",
+      "expression": "$fail_child"
+     }
+    ],
+    "outputs": [
+     {
+      "name": "child_rows",
+      "from": "rows"
+     }
+    ]
+   }
+  },
+  {
+   "id": "m3",
+   "type": "set_variable",
+   "name": "Mapping_03",
+   "config": {
+    "assignments": [
+     {
+      "name": "done",
+      "expression": "$done + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "end",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "done",
+     "child_rows"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "m1"
+  },
+  {
+   "from": "m1",
+   "port": "out",
+   "to": "m2"
+  },
+  {
+   "from": "m2",
+   "port": "out",
+   "to": "child"
+  },
+  {
+   "from": "child",
+   "port": "out",
+   "to": "m3"
+  },
+  {
+   "from": "m3",
+   "port": "out",
+   "to": "end"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 120
+  },
+  "m1": {
+   "x": 260,
+   "y": 120
+  },
+  "m2": {
+   "x": 480,
+   "y": 120
+  },
+  "child": {
+   "x": 700,
+   "y": 120
+  },
+  "m3": {
+   "x": 920,
+   "y": 120
+  },
+  "end": {
+   "x": 1140,
+   "y": 120
+  }
+ }
+}

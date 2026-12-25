@@ -1,5 +1,36 @@
 # DataFlowX – implementation notes
 
+## M42 – Workflow orchestration enhancements
+
+### Added
+- **Publishing:** Publish in the designer creates version N, a read-only pointer to an immutable revision. Run can use the latest draft (as before), the latest published version or a given version. A run keeps the version it started with.
+- **Restart:** "from start" runs everything again; "from failed step" keeps completed steps. Both create a new run linked to the original, on the same revision. Repeating work (a loop with completed iterations, an interrupted mapping, a child workflow) needs confirmation.
+- **Recovery:** runs whose worker stopped are picked up automatically and counted. A mapping that was running is not repeated (`ACTIVITY_INTERRUPTED`); "Recover workflow" runs it again after confirmation.
+- **Call Workflow step:** calls a published workflow of the same project, waits or not, with parameter and output mapping. One child per call, even after a crash. Circular calls are refused at validation and publish; depth limit `DFX_WORKFLOW_MAX_DEPTH` (5).
+- **Cancel / Terminate:** the run stays open (shown as cancelling / terminating) until running mappings have stopped. Both are passed to children the run waits for. Terminate ends with status `terminated`.
+
+### Database, API, UI
+- Migration `013_workflow_m42.sql`: table `workflow_versions`; new nullable / defaulted columns on `workflow_runs`; status `terminated`.
+- New: `POST /workflows/{id}/publish`, `GET /workflows/{id}/versions[/{n}]`, `POST /workflow-runs/{id}/restart`, `POST /workflow-runs/{id}/terminate`. Changed: `run` accepts `version`; run detail returns `actions`, `phase`, `failed_steps`, `children`.
+- Designer: Publish, version selector and history, run actions, child runs, Call Workflow settings.
+
+### Tests
+`tests/test_workflow_m42.py`, `tests/ui/workflow_m42.test.js`, `tests/api_smoke_workflows_m42.py`; samples `samples/m42_orchestration_test.json` and `m42_child_test.json` (their steps stand in for mappings with Set Variable and Wait). One M41 test was changed to exclude the new component from its component list.
+
+Results (PostgreSQL 16): M42 end to end 22/22; M41 end to end 56/56; UI 721/721; Python 1,894 passed, 131 skipped; `test_no_sample_file_is_left_outside_the_two_folders` fails as it does on unchanged M41, and `test_a_damaged_file_is_replaced` fails in some runs, before and after M42. Backend kill and restart mid-run: one child, no repeated step. Not run: Docker, a real browser, MySQL.
+
+### Limitations
+- Terminate cannot interrupt a mapping that has started; the run says so and ends after it.
+- For Each over records reads delimited files only. Database query results are not supported (future source type).
+- Restart cannot check that data written by completed steps still exists, and child runs are restarted only through their parent.
+- Restart from failed step keeps variable values as they were when the run failed.
+- A crash-recovered or restarted loop repeats as described above. Cancel does not reach children started without waiting.
+- No scheduling, pause, or retries on the Call Workflow step.
+
+### Upgrade
+    ./db/migrate.sh
+    docker compose up -d --build backend
+
 ## Version M41: Workflow orchestration components
 
 **Previous version:** M40. **Implemented:** 23 and 24 December 2026.

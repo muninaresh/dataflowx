@@ -103,6 +103,70 @@ def run_session_activity(org_id, user_id, project_id, config) -> dict:
     return summary
 
 
+MAX_DEPTH = int(os.environ.get("DFX_WORKFLOW_MAX_DEPTH", "5"))
+
+
+def call_workflow_activity(org_id, user_id, project_id, run_id, activity) -> dict:
+    """Starts the child run once (unique parent_key), then reports its state on every later call."""
+    ctx = context_for(org_id, user_id)
+    if "run.execute" not in ctx.permissions:
+        raise ActivityError("PERMISSION_DENIED", "the user who started the workflow may no longer run workflows")
+    cfg, key = activity["config"], activity["key"]
+    wait = cfg.get("wait", True)
+    created = None
+    with tenant_tx(ctx) as conn:
+        child = conn.execute("SELECT id, status, result FROM workflow_runs WHERE parent_run_id = %s AND parent_key = %s AND organization_id = %s",
+                             (run_id, key, org_id)).fetchone()
+        if not child:
+            parent = conn.execute("SELECT depth, cancel_requested FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, org_id)).fetchone()
+            if parent["cancel_requested"]:
+                raise ActivityError("CANCELLED", "the parent run is being cancelled")
+            if parent["depth"] + 1 > MAX_DEPTH:
+                raise ActivityError("CHILD_DEPTH_LIMIT", f"workflows may be nested at most {MAX_DEPTH} levels deep")
+            try:
+                wid = uuid.UUID(str(cfg.get("workflow_id")))
+                wanted = None if cfg.get("version", "latest") == "latest" else int(cfg["version"])
+            except ValueError:
+                raise ActivityError("CHILD_NOT_FOUND", "the child workflow reference is not valid")
+            v = conn.execute("SELECT v.version, v.revision_id, r.spec FROM workflow_versions v "
+                             "JOIN workflow_revisions r ON r.id = v.revision_id "
+                             "JOIN workflows w ON w.id = v.workflow_id AND w.organization_id = v.organization_id "
+                             "WHERE v.workflow_id = %s AND v.organization_id = %s AND w.project_id = %s AND w.deleted_at IS NULL "
+                             "AND (%s::int IS NULL OR v.version = %s) ORDER BY v.version DESC LIMIT 1",
+                             (wid, org_id, project_id, wanted, wanted)).fetchone()
+            if not v:
+                raise ActivityError("CHILD_NOT_FOUND", "the child workflow has no such published version in this project")
+            try:
+                Runtime(v["spec"], activity["params"]).start()
+            except Exception as exc:
+                raise ActivityError("CHILD_PARAMETERS", str(exc))
+            child = conn.execute(
+                "INSERT INTO workflow_runs (organization_id, workflow_id, revision_id, version_no, status, params, started_by, "
+                "parent_run_id, parent_node, parent_key, parent_wait, depth) VALUES (%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s,%s) RETURNING id, status, result",
+                (org_id, wid, v["revision_id"], v["version"], jsonb(activity["params"]), user_id, run_id, activity["node"], key, wait, parent["depth"] + 1)).fetchone()
+            audit(conn, org_id, user_id, "workflow.child_start", "workflow_run", child["id"], {"parent_run_id": str(run_id)})
+            created = child["id"]
+    if created:
+        submit(created, org_id)
+    out = {"child_run_id": str(child["id"]), "status": child["status"]}
+    if not wait:
+        return out
+    if child["status"] in ("queued", "running", "waiting"):
+        return {**out, "pending": True}
+    result = child["result"] or {}
+    if not child["status"].startswith("succeeded"):
+        raise ActivityError("CHILD_FAILED", f"child workflow {child['status']}: {result.get('reason') or ''}", out)
+    return {**out, "outputs": result.get("outputs") or {}}
+
+
+def stop_children(conn, org_id, run_id, terminate):
+    """Passes a cancel / terminate on to the children this run waits for. Returns how many are still open."""
+    rows = conn.execute("UPDATE workflow_runs SET cancel_requested = true, terminate_requested = terminate_requested OR %s "
+                        "WHERE parent_run_id = %s AND organization_id = %s AND parent_wait AND status IN ('queued','running','waiting') RETURNING id",
+                        (terminate, run_id, org_id)).fetchall()
+    return len(rows)
+
+
 def _claim(run_id, org_id):
     ctx = Ctx(None, "", org_id, "", frozenset())
     with tenant_tx(ctx) as conn:
@@ -163,20 +227,30 @@ def _run(ctx, row, rt):
     if row["state"] is None:
         rt.start()
     elif row["crashed"]:
+        rt._log(None, None, "workflow_recovered", "Recovered after the worker stopped unexpectedly", level="warn")
         rt.recover()
-    clock = {"beat": time.monotonic(), "cancel_checked": 0.0, "cancel": None}
+        with tenant_tx(ctx) as conn:
+            conn.execute("UPDATE workflow_runs SET recovery_count = recovery_count + 1 WHERE id = %s AND organization_id = %s", (run_id, org_id))
+            audit(conn, org_id, row["started_by"], "workflow.recover", "workflow_run", run_id, {})
+    clock = {"beat": time.monotonic(), "cancel_checked": 0.0, "cancel": None, "interrupted": False}
 
     def cancel_requested():
         now = time.monotonic()
         if now - clock["cancel_checked"] >= 0.5:
             clock["cancel_checked"] = now
             with tenant_tx(ctx) as conn:
-                r = conn.execute("SELECT cancel_requested FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, org_id)).fetchone()
+                r = conn.execute("SELECT cancel_requested, terminate_requested FROM workflow_runs WHERE id = %s AND organization_id = %s", (run_id, org_id)).fetchone()
                 if now - clock["beat"] > LEASE_SECONDS / 3:          # heartbeat during long activities
                     conn.execute("UPDATE workflow_runs SET lease_until = now() + make_interval(secs => %s) WHERE id = %s AND lease_owner = %s",
                                  (LEASE_SECONDS, run_id, INSTANCE))
                     clock["beat"] = now
-            clock["cancel"] = "Cancelled by a user" if r["cancel_requested"] else None
+                if r["cancel_requested"]:
+                    terminate = r["terminate_requested"]
+                    open_children = stop_children(conn, org_id, run_id, terminate)
+                    reason = "Terminated by a user" if terminate else "Cancelled by a user"
+                    if terminate and clock["interrupted"]:
+                        reason += "; a mapping that was already running could not be interrupted and ran to its end"
+                    clock["cancel"] = (reason, "terminated" if terminate else "cancelled", bool(open_children))
         return clock["cancel"]
 
     def save(runtime, release=False):
@@ -210,6 +284,9 @@ def _run(ctx, row, rt):
                       {"workflow_id": str(row["workflow_id"]), "status": status})
 
     def execute(activity):
+        if activity["type"] == "call_workflow":
+            return call_workflow_activity(org_id, row["started_by"], row["project_id"], run_id, activity)
+        clock["interrupted"] = True               # a mapping cannot be stopped part way
         return run_session_activity(org_id, row["started_by"], row["project_id"], activity["config"])
 
     saved = {"seq": None}

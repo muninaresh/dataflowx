@@ -7,10 +7,10 @@ from .values import NAME, cast, template_names
 
 SYSTEM_NAMES = ("execution_id", "RUN_START", "RUN_DATE")
 ERROR_NAMES = ("error_code", "error_message", "error_node", "error_details")
-RESUMABLE = ("throw_error", "set_variable", "run_session", "wait", "merge") + LOOPS
+RESUMABLE = ("throw_error", "set_variable", "run_session", "call_workflow", "wait", "merge") + LOOPS
 
 
-def validate(spec, sessions=None, connections=None):
+def validate(spec, sessions=None, connections=None, workflows=None):
     """sessions: ids of the sessions that exist in the project (None = cannot be checked here)."""
     errors, warnings = [], []
 
@@ -334,6 +334,21 @@ def validate(spec, sessions=None, connections=None):
                 if a.get("name") not in variables:
                     err(n, "UNKNOWN_NAME", f"'{label(n)}': '{a.get('name')}' is not a declared workflow variable.")
                 check_expr(n, a.get("expression"), f"the value of '{a.get('name')}'")
+        elif t == "call_workflow":
+            if not c.get("workflow_id"):
+                err(n, "MISSING", f"'{label(n)}': choose a workflow.")
+            elif workflows is not None and str(c.get("workflow_id")) not in workflows:
+                err(n, "BAD_REFERENCE", f"'{label(n)}': the workflow does not exist in this project or has no published version.")
+            v = c.get("version", "latest")
+            if v != "latest":
+                int_in(n, v, 1, 1_000_000, "the version")
+            for row in c.get("params") or []:
+                if not row.get("name"):
+                    err(n, "MISSING", f"'{label(n)}': a parameter mapping has no parameter name.")
+                check_expr(n, row.get("expression"), f"the value of parameter '{row.get('name')}'")
+            for row in c.get("outputs") or []:
+                if row.get("name") not in variables or not row.get("from"):
+                    err(n, "UNKNOWN_NAME", f"'{label(n)}': each output mapping needs a child output and a declared variable.")
         elif t == "run_session":
             if not c.get("session_id"):
                 err(n, "MISSING", f"'{label(n)}': choose a session.")
