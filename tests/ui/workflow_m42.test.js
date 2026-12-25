@@ -20,7 +20,10 @@ let dom, calls, overrides, saved;
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const until = async (fn, label, ms = 5000) => { const end = Date.now() + ms; for (;;) { if (fn()) return; if (Date.now() > end) throw new Error(`timed out waiting for: ${label}`); await new Promise((r) => setTimeout(r, 2)); } };
 function route(method, p, body) {
-  if (p === "/projects/p1/workflows") return [{ id: "c1", name: "Child", published_version: 2 }, { id: "d1", name: "Draft only", published_version: null }];
+  if (p === "/projects/p1/folders") return [{ id: "f1", parent_id: null, name: "Finance" }, { id: "f2", parent_id: "f1", name: "Daily" }, { id: "f3", parent_id: null, name: "Empty" }];
+  if (p === "/workflows/c1/versions") return [{ version: 2 }, { version: 1 }];
+  if (p === "/projects/p1/workflows" && overrides.noChild) return [];
+  if (p === "/projects/p1/workflows") return [{ id: "c1", name: "Child", folder_id: "f2", published_version: 2 }, { id: "d1", name: "Draft only", published_version: null }];
   if (p === "/workflows/wf1/versions") return overrides.versions || [];
   if (p === "/workflows/wf1/versions/1") return { version: 1, spec: WORKFLOW_TEMPLATES.blank.spec };
   if (p === "/workflows/wf1/publish") { overrides.versions = [{ version: 1, revision: 1, published_at: "2026-12-25T10:00:00Z", published_by: "a@b.c" }]; return { version: 1 }; }
@@ -116,8 +119,86 @@ test("terminate asks first, and a stopping run says what it waits for", async ()
 test("Call Workflow offers published workflows and parameter mapping", async () => {
   await open();
   click(q("data-add", "call_workflow"));
-  const list = q("data-prop", "workflow_id");
-  assert.ok(text(list).includes("Child") && !text(list).includes("Draft only"));
+  click(q("data-action", "choose-workflow"));
+  const picker = () => byAttr(document.body, "data-role", "workflow-picker");
+  await until(() => byAttr(document.body, "data-picker-folder", "f1"), "folders");
+  assert.ok(!text(picker()).includes("Draft only"));
+  click(byAttr(document.body, "data-action", "picker-cancel"));
+  assert.ok(!picker() && q("data-role", "call-none"));
   click(q("data-action", "add-params"));
   assert.ok(q("data-map", "expression"));
+});
+
+// ---------- M43 ----------
+const anywhere = (k, v) => byAttr(document.body, k, v);
+const openPicker = async (extra) => {
+  await open(extra);
+  click(q("data-add", "call_workflow"));
+  click(q("data-action", "choose-workflow"));
+  await until(() => anywhere("data-crumb", "root"), "picker");
+};
+
+test("M43: folders, nesting, breadcrumb, empty folder, selection and persistence", async () => {
+  await openPicker();
+  assert.ok(anywhere("data-action", "picker-select").disabled);
+  click(anywhere("data-picker-folder", "f3"));
+  assert.ok(anywhere("data-role", "picker-empty"));
+  click(anywhere("data-crumb", "root"));
+  click(anywhere("data-picker-folder", "f1"));
+  click(anywhere("data-picker-folder", "f2"));
+  assert.ok(text(anywhere("data-role", "picker-breadcrumb")).includes("Daily"));
+  click(anywhere("data-picker-row", "c1"));
+  click(anywhere("data-crumb", "f1"));                       // the selection survives navigation
+  assert.ok(text(anywhere("data-role", "picker-selected")).includes("Child"));
+  await until(() => text(anywhere("data-role", "picker-version")).includes("v1"), "versions");
+  click(anywhere("data-action", "picker-select"));
+  assert.ok(text(q("data-role", "call-target")).includes("Workflows / Finance / Daily"));
+  click(q("data-action", "save"));
+  await until(() => saved, "save");
+  const config = saved.spec.nodes.find((n) => n.type === "call_workflow").config;
+  assert.deepEqual([config.workflow_id, config.workflow_name, config.folder_id, config.version], ["c1", "Child", "f2", "latest"]);
+});
+
+test("M43: a chosen child that is gone is reported", async () => {
+  const spec = { workflow_version: "1.0", nodes: [{ id: "k", type: "call_workflow", name: "K", config: { workflow_id: "c1", workflow_name: "Old child" } }], edges: [], layout: { k: { x: 0, y: 0 } } };
+  await open({ spec, noChild: true });
+  select("k");
+  assert.ok(q("data-role", "call-unavailable"));
+});
+
+test("M43: Stop replaces Cancel run, posts the cancel request and shows Stopping then Stopped", async () => {
+  await runIt({ status: "running", actions: { cancel: true } });
+  assert.equal(text(q("data-action", "cancel-run")), "Stop");
+  click(q("data-action", "cancel-run"));
+  await until(() => posted("/cancel").length === 1, "stop request");
+  await runIt({ status: "running", cancel_requested: true, actions: {} });
+  assert.ok(q("data-action", "stopping-run").attrs.disabled !== undefined && text(root()).includes("Stopping"));
+  await runIt({ status: "cancelled", cancel_requested: true, actions: {} });
+  assert.ok(!q("data-action", "cancel-run") && !q("data-action", "stopping-run") && text(q("data-role", "run-detail")).includes("Stopped"));
+});
+
+test("M43: run states shown to the user", async () => {
+  const { runState } = await import("../../frontend/js/run_status.js");
+  const of = (status, cancel_requested) => runState({ status, cancel_requested });
+  assert.deepEqual([of("queued"), of("running"), of("running", true), of("cancelled", true), of("cancelled", false), of("succeeded", true), of("failed")],
+    ["pending", "running", "stopping", "stopped", "cancelled", "succeeded", "failed"]);
+});
+
+test("M43: Run history lists workflow runs with their status and a link to the run", async () => {
+  dom = installDom(); calls = [];
+  const rows = [{ id: "r9", workflow_id: "wf1", workflow_name: "Orchestration", status: "cancelled", cancel_requested: true, revision: 1, started_at: "2026-12-25T10:00:00Z", finished_at: "2026-12-25T10:00:02Z" }];
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(rows) });
+  const { workflowRunsCard } = await import("../../frontend/js/pages.js");
+  const card = await workflowRunsCard("limit=50");
+  assert.ok(text(card.el).includes("Stopped") && text(card.el).includes("r9"));
+  assert.equal(byAttr(card.el, "data-workflow-run", "r9").attrs.href, "#/workflow/wf1/run/r9");
+  card.cleanup();
+});
+
+test("M43: every component is drawn with its own icon in the palette", async () => {
+  await open();
+  const drawn = findAll(root(), (e) => e.attrs["data-wf-icon"] && e.classList.contains("wf-icon"));
+  const paths = new Map(drawn.map((e) => [e.attrs["data-wf-icon"], find(e, (x) => x.tagName === "path").attrs.d]));
+  assert.equal(paths.size, CATALOGUE.components.length);
+  assert.equal(new Set(paths.values()).size, paths.size);
 });

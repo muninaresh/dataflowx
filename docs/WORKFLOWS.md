@@ -9,7 +9,7 @@ A workflow is a graph of steps inside a project: branches, parallel paths, loops
 
 ## Use it
 
-Project > **Workflows** > New (empty, or one of the three test workflows). In the designer, click or drag a component from the left palette, drag from a dot on a step to another step to connect them, and click a step to configure it. The panel below has **Properties**, **Workflow** (parameters and variables), **Validation** (click a message to go to the step) and **Run** (parameter values, start, cancel, status colours, errors, outputs, log, recent runs). Save creates a new revision; Run saves first and runs the latest revision.
+Project > **Workflows** > New (empty, or one of the three test workflows). In the designer, click or drag a component from the left palette, drag from a dot on a step to another step to connect them, and click a step to configure it. The panel below has **Properties**, **Workflow** (parameters and variables), **Validation** (click a message to go to the step) and **Run** (parameter values, start, Stop, status colours, errors, outputs, log, recent runs). Save creates a new revision; Run saves first and runs the latest revision.
 
 A step's input is on its left. A single output is on its right; several outputs (True / False, cases, branches, body / done) are underneath. An output holds one connection: connecting it again moves the link.
 
@@ -35,6 +35,7 @@ A step's input is on its left. A single output is on its right; several outputs 
 | Catch Error | `catch` | scope, codes, recovery | Has no input; its path handles errors. Recovery: `resume`, `stop_path`, `fail`. |
 | Set Variable | `set_variable` | assignments | Supporting step (not one of the sixteen). |
 | Run Session | `run_session` | session, status variable, retries, interval | Supporting step: runs a session's published mapping. |
+| Call Workflow | `call_workflow` | workflow, version, wait, parameters, outputs | Supporting step: runs a published workflow of the project. |
 
 Loop bodies start at the `body` output and the handler path at the Catch output; the designer draws a boundary around each. Steps inside a boundary cannot be connected to steps outside it; a path inside simply ends, and the loop continues from `done`.
 
@@ -53,6 +54,12 @@ Error codes from the engine: `EXPRESSION_ERROR`, `VALUE_ERROR`, `COLLECTION_ERRO
 ## Call Workflow (M42)
 
 `call_workflow`: `workflow_id`, `version` (`latest` or a number), `wait`, `params` (child parameter and expression), `outputs` (variable and child output). Error codes: `CHILD_FAILED`, `CHILD_NOT_FOUND`, `CHILD_PARAMETERS`, `CHILD_DEPTH_LIMIT`.
+
+Choose the child with **Choose a Published Workflow**: folders, breadcrumb, then the published workflows of that folder. The step keeps `workflow_id` (what runs) and, for display, `workflow_name`, `folder_id`, `folder_path`. Validation refuses a child that is deleted or unpublished, a version that was never published, and circular calls.
+
+## Stop and Run history (M43)
+
+**Stop** is the cancel request. The stored status stays `cancelled`; screens show **Stopping** (open and `cancel_requested`) and **Stopped** (`cancelled` and `cancel_requested`), and **Pending** for `queued`. **Run history** lists workflow runs above mapping runs.
 
 ## States
 
@@ -74,7 +81,7 @@ Settings: `DFX_WORKFLOW_WORKER=0` (no worker in this process), `DFX_WORKFLOW_RUN
 | `POST /workflows/{id}/validate` | validate a definition | asset.read |
 | `POST /workflows/{id}/run` | start (202) | run.execute |
 | `GET /workflow-runs`, `GET /workflow-runs/{id}?after=n` | history, status and log | run.view |
-| `POST /workflow-runs/{id}/cancel` | cancel | run.execute |
+| `POST /workflow-runs/{id}/cancel` | Stop | run.execute |
 
 ## Test workflows
 
@@ -106,7 +113,7 @@ Expected: `succeeded_with_warnings` in about 3 seconds. Outputs: route `bulk`, l
 ## Limitations
 
 - No scheduling or triggers. See M42 in `NOTES.md` for publishing, restart, child workflows and their limits.
-- Cancel and Terminate cannot interrupt a mapping that has started; the run stays open until it stops.
+- Stop and Terminate cannot interrupt a mapping that has started; the run stays open until it stops.
 - The records source reads delimited files only, not database queries. File sources see the server's data folder only.
 - Parallel branches that write the same target or variable are not coordinated.
 - Limits: 300 steps, 10 parallel branches, 1,000,000 characters per text variable, 10,000 items per collection, 200,000 step executions per run, 5,000 log entries (failures and the final line are still recorded).

@@ -1,5 +1,51 @@
 # DataFlowX – implementation notes
 
+## Version M43: Workflow Orchestration Enhancements
+
+**Previous version:** M42. **Implemented:** 26 December 2026. No migration, no new API endpoint, no new status value, no new workflow component.
+
+### What was wrong
+- **Call Workflow:** the list of published workflows was read once, when the designer opened. A child published afterwards was missing until a reload, a failed read showed as an empty list, and there were no folders. Execution itself worked (M42 live checks passed on the unchanged code).
+- **Run history:** listed mapping runs only; workflow runs were visible only inside the designer.
+- **Icons:** generic glyphs at 16 px in the palette; Call Workflow and Decision used the same one.
+
+### Implemented and tested
+| Change | Files |
+|---|---|
+| Cancel run renamed **Stop**; same request (`POST /workflow-runs/{id}/cancel`). Disabled "Stopping…" while it takes effect; a refused Stop reloads the run | `frontend/js/workflow_designer.js` |
+| "Stopping" / "Stopped" / "Pending" shown from the stored `status` + `cancel_requested`; "Cancelled" is kept for runs ended by a Terminate / Abort step | `frontend/js/run_status.js` (new), `components.js` |
+| Stop arriving while a child is being started ends the run cancelled, not failed; log and reason say "stopped" | `engine/workflow/runtime.py`, `backend/app/workflow_service.py` |
+| A child that was stopped by itself fails the parent with "child workflow was stopped" (code `CHILD_FAILED` unchanged) | `backend/app/workflow_service.py` |
+| One icon registry, a distinct glyph for each of the 19 components: 30 px palette, 32 px canvas, 26 px properties header, 20 px version view. Node size is unchanged. The catalogue's `icon` field is kept but the screens no longer draw it | `frontend/js/workflow_icons.js` (new), `workflow_designer.js`, `workflow_props.js`, `frontend/css/workflow.css` |
+| **Workflow runs** card on both Run history pages: status, filter, times, duration, revision, version, execution ID, failure reason, link to the run. Reloads every 2 s only while a listed run is open | `frontend/js/pages.js` |
+| Address `#/workflow/{id}/run/{runId}` opens a run | `frontend/js/app.js`, `workflow_designer.js` |
+| Published workflow selector: project folders (nested), breadcrumb, description, version choice, loaded each time it opens, with error and retry | `frontend/js/workflow_picker.js` (new), `workflow_props.js`, `workflow_designer.js` |
+| The step stores `workflow_id` (what runs) plus `workflow_name`, `folder_id`, `folder_path` (for display, as at selection) and `version`. Older definitions with only `workflow_id` work unchanged; a deleted child is reported on the step | `workflow_props.js`, `workflow_model.js` |
+| Validation refuses a pinned version that was never published | `backend/app/routes_workflows.py` |
+| `GET /workflow-runs` also returns `reason`, `workflow_deleted`; the workflow list returns `last_cancel_requested`; child entries return `cancel_requested` | `backend/app/routes_workflows.py` |
+
+Child-parent linking, output mapping, circular-call and depth checks are the M42 implementation, unchanged.
+
+### Tests and test workflow
+- Test workflow: `samples/m43_orchestration_test.json` with child `samples/m43_child_test.json` (Start, Assignment, Decision, Call Workflow or a local branch). Create both, publish the child, then choose it in the Call Workflow step. The live test replaces the local branch with a Run Session of a real mapping.
+- Added: `tests/test_workflow_m43.py`, `tests/api_smoke_workflows_m43.py`, `tests/browser/m43_ui.py`; six tests in `tests/ui/workflow_m42.test.js`.
+- Changed: the M42 UI test "Call Workflow offers published workflows..." now opens the selector instead of reading a drop-down.
+
+Results (PostgreSQL 16, Chromium at 1912 x 927): UI 727/727; Python 1,902 passed, 131 skipped, 1 failed (`test_no_sample_file_is_left_outside_the_two_folders`, which fails the same way on unchanged M42); tests in `test_lookup_m30.py` `Persistent` also fail intermittently (7 of 40 runs of that file on unchanged M42; Lookup code is not changed by M43); live M43 27/27, M42 22/22, M41 56/56; sessions, mappings, delete, project delete and base API smoke checks passed (project delete skips 3); browser M43 16/16, M41 48/48.
+
+### Not verified
+- The 131 skipped Python tests, MySQL / MariaDB, and the other browser scripts in `tests/browser/` were not run.
+- Docker Compose was not used; the backend ran directly against a local PostgreSQL.
+
+### Limitations
+- Stop cannot interrupt a mapping that has started; the run shows "Stopping" until it ends.
+- Run history shows the latest 50 workflow runs.
+- Call Workflow is limited to published workflows of the same project.
+- Seen, not changed: the Content-Security-Policy refuses inline `style` attributes, which `node_icons.js` (mapping designer) uses for its tint.
+
+### Upgrade
+    docker compose up -d --build backend
+
 ## M42 – Workflow orchestration enhancements
 
 ### Added

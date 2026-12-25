@@ -2,24 +2,26 @@
 import { h, s, mount, toast, fmtTime, fmtDuration } from "./ui.js";
 import { get, post, put, ApiError, loadPermissions, can } from "./api.js";
 import { confirmDelete } from "./delete_ui.js";
-import { icon, iconPath, statusBadge, tabBar } from "./components.js";
+import { icon, tabBar } from "./components.js";
 import { SPLIT, clampRatio, ratioFromPointer, loadRatio, saveRatio } from "./layout.js";
 import * as W from "./workflow_model.js";
+import { workflowIcon, workflowLook } from "./workflow_icons.js";
+import { runBadge, runState, isOpen } from "./run_status.js";
 import { nodeProperties, workflowSettings } from "./workflow_props.js";
+import { openWorkflowPicker } from "./workflow_picker.js";
 
 const DRAG_TYPE = "application/x-dataflowx-workflow";
 const Wd = W.NODE_W, Ht = W.NODE_H;
-const COLORS = { lifecycle: "#16A34A", routing: "#B45309", parallel: "#7C3AED", looping: "#0F766E", control: "#2563EB", errors: "#DC2626", activities: "#475569" };
-const OPEN = ["queued", "running", "waiting"];
 const clip = (t, n) => (String(t).length > n ? `${String(t).slice(0, n - 1)}…` : String(t));
 const closest = (el, cls) => { for (let e = el; e; e = e.parentNode) if (e.classList && e.classList.contains(cls)) return e; return null; };
 
 export async function workflowPage(root, routeParams) {
   const id = Array.isArray(routeParams) ? routeParams[0] : routeParams;
+  const linkedRun = Array.isArray(routeParams) ? routeParams[1] : undefined;      // M43: opened from Run history
   await loadPermissions();
   const [data, catalogue] = await Promise.all([get(`/workflows/${id}`), get("/workflow-components")]);
   const types = W.byType(catalogue);
-  let sessions = [], connections = [], workflows = [], versions = [];
+  let sessions = [], connections = [], workflows = null, versions = [];      // workflows stays null if the list cannot be read
   try { workflows = (await get(`/projects/${data.project_id}/workflows`)).filter((w) => w.id !== data.id && w.published_version); } catch { /* none to call */ }
   try { versions = await get(`/workflows/${id}/versions`); } catch { versions = []; }
   try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { /* without the list a session cannot be picked */ }
@@ -81,16 +83,16 @@ export async function workflowPage(root, routeParams) {
     const issues = W.issuesByNode(st.check);
     for (const n of st.model.nodes) {
       const info = types[n.type] || { label: n.type, icon: "info", category: "activities" };
-      const color = COLORS[info.category] || "#475569", width = widthOf(n);
+      const [color, glyph] = workflowLook(n.type, info.category), width = widthOf(n);
       const bad = issues[n.id], stat = statusOf(n.id);
       const selected = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const worst = bad ? (bad.some((i) => i.level === "error") ? "err" : "warn") : "";
       const g = s("g", { class: `node wf-node type-${n.type}${selected ? " selected" : ""} ${worst}${stat ? ` st-${stat.status}` : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width, height: Ht, rx: n.type === "start" || n.type === "end" ? 28 : 10 }),
-        s("circle", { class: "nicon-bg", cx: 26, cy: Ht / 2, r: 13, fill: color }),
-        s("g", { transform: `translate(19.5 ${Ht / 2 - 8.5}) scale(.72)` }, s("path", { class: "nicon", d: iconPath(info.icon), stroke: color })),
-        s("text", { class: "t1", x: 48, y: 26 }, clip(n.name, Math.floor((width - 70) / 7))),
-        s("text", { class: "t2", x: 48, y: 45 }, clip(stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types), Math.floor((width - 60) / 6))),
+        s("circle", { class: "nicon-bg", cx: 27, cy: Ht / 2, r: 20, fill: color }),
+        s("g", { transform: `translate(11 ${Ht / 2 - 16}) scale(1.3333)`, "data-wf-icon": n.type }, s("path", { class: "nicon", d: glyph, stroke: color })),
+        s("text", { class: "t1", x: 54, y: 26 }, clip(n.name, Math.floor((width - 66) / 7))),
+        s("text", { class: "t2", x: 54, y: 45 }, clip(stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types), Math.floor((width - 62) / 6))),
         bad ? s("circle", { class: "vmark bad", cx: width - 12, cy: 12, r: 6 }) : null,
         s("title", {}, [info.label, ...(bad || []).map((i) => i.message), stat && stat.error ? `${stat.error.code}: ${stat.error.message}` : ""].filter(Boolean).join("\n")));
       if (W.hasInput(n)) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: Ht / 2, r: 6, "data-node": n.id }));
@@ -220,7 +222,7 @@ export async function workflowPage(root, routeParams) {
         open ? items.map((c) => h("button", { class: "pal wf-pal", type: "button", "data-add": c.type, draggable: "true", title: c.description, on: {
           click: () => addComponent(c.type),
           dragstart: (ev) => { if (ev.dataTransfer) { ev.dataTransfer.setData(DRAG_TYPE, c.type); ev.dataTransfer.setData("text/plain", c.type); ev.dataTransfer.effectAllowed = "copy"; } } } },
-          h("span", { class: "wf-picon" }, icon(c.icon, 16)),
+          h("span", { class: "wf-picon" }, workflowIcon(c.type, { size: 30, category: c.category })),
           h("span", { class: "wf-ptext" }, h("strong", {}, c.label), h("small", {}, c.description)))) : null);
     }).filter(Boolean);
     mount(paletteList, groups.length ? groups : h("p", { class: "help", "data-role": "no-components" }, "No component matches."));
@@ -262,7 +264,9 @@ export async function workflowPage(root, routeParams) {
     }
     const node = W.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That step no longer exists.");
-    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id] });
+    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id],
+      chooseWorkflow: () => openWorkflowPicker({ projectId: data.project_id, excludeId: data.id, value: node.config.workflow_id, version: node.config.version,
+        onSelect: (ref, published) => { workflows = published; Object.assign(node.config, ref); changed(); renderPanel(); } }) });
   }
   function validationBody() {
     if (!st.check) return h("p", { class: "help" }, "Press Validate to check the workflow. Validation also runs before every run.");
@@ -275,7 +279,7 @@ export async function workflowPage(root, routeParams) {
   }
 
   // ---------- run tab ----------
-  const active = () => st.run && OPEN.includes(st.run.status);
+  const active = () => st.run && isOpen(st.run.status);
   function runBody() {
     const params = st.model.parameters;
     const result = st.run && st.run.result;
@@ -291,7 +295,7 @@ export async function workflowPage(root, routeParams) {
           can("run.execute") ? h("button", { class: "btn go", type: "button", "data-action": "start-run", disabled: st.busy || active(), on: { click: () => guard(startRun) } }, "Run workflow") : null,
           runActions())),
       st.run ? h("div", { "data-role": "run-detail" },
-        h("p", { class: "wf-run-head" }, statusBadge(st.run.status), ` ${st.run.version_no ? `v${st.run.version_no} · ` : ""}revision ${st.run.revision} · started ${fmtTime(st.run.started_at)}${st.run.finished_at ? ` · took ${fmtDuration(st.run.started_at, st.run.finished_at)}` : ""}`,
+        h("p", { class: "wf-run-head" }, runBadge(st.run), ` ${st.run.version_no ? `v${st.run.version_no} · ` : ""}revision ${st.run.revision} · started ${fmtTime(st.run.started_at)}${st.run.finished_at ? ` · took ${fmtDuration(st.run.started_at, st.run.finished_at)}` : ""}`,
           st.run.status === "waiting" && st.run.wake_at ? ` · resumes ${fmtTime(st.run.wake_at)}` : ""),
         runFacts(),
         result && result.reason ? h("p", { "data-role": "run-reason" }, result.reason) : null,
@@ -305,30 +309,33 @@ export async function workflowPage(root, routeParams) {
           h("tbody", {}, st.events.map((e) => h("tr", { class: e.level }, [e.seq, fmtTime(e.at).slice(11), e.frame || "", e.node || "", e.message].map((x) => h("td", {}, x))))))) : null,
       st.runs && st.runs.length ? [h("h4", {}, "Recent runs"), h("table", { class: "grid", "data-role": "recent-runs" }, h("tbody", {}, st.runs.map((r) => h("tr", {},
         h("td", {}, h("button", { class: "linkbtn", type: "button", "data-run": r.id, on: { click: () => guard(() => openRun(r.id)) } }, fmtTime(r.started_at))),
-        h("td", {}, statusBadge(r.status)), h("td", {}, `revision ${r.revision}${r.restart_type ? ` · restart (${r.restart_type})` : ""}${r.parent_run_id ? " · child run" : ""}`)))))] : null,
+        h("td", {}, runBadge(r)), h("td", {}, `revision ${r.revision}${r.restart_type ? ` · restart (${r.restart_type})` : ""}${r.parent_run_id ? " · child run" : ""}`)))))] : null,
       versionHistory());
   }
   function runActions() {
     if (!st.run || !can("run.execute")) return null;
     // an older server sends no "actions": fall back to Cancel for an open run
     const a = st.run.actions || { cancel: active() };
-    return [["cancel", "cancel-run", "Cancel run", "danger", cancelRun], ["terminate", "terminate-run", "Terminate", "danger", terminateRun],
+    const stopping = runState(st.run) === "stopping" ? h("button", { class: "btn danger", type: "button", "data-action": "stopping-run", disabled: true }, "Stopping…") : null;
+    const buttons = [["cancel", "cancel-run", "Stop", "danger", stopRun, "Start nothing new; a mapping already running finishes first"],
+      ["terminate", "terminate-run", "Terminate", "danger", terminateRun, "Like Stop, and recorded as terminated"],
       ["restart_failed", "restart-failed", "Restart from failed step", "primary", () => restart("failed")],
       ["restart_start", "restart-start", "Restart from start", "", () => restart("start")], ["recover", "recover-run", "Recover workflow", "primary", () => restart("recover")]]
-      .filter(([key]) => a[key]).map(([, action, label, cls, fn]) => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, disabled: st.busy, on: { click: () => guard(fn) } }, label));
+      .filter(([key]) => a[key]).map(([, action, label, cls, fn, tip]) => h("button", { class: `btn ${cls}`, type: "button", "data-action": action, title: tip || null, disabled: st.busy, on: { click: () => guard(fn) } }, label));
+    return [stopping, ...buttons];
   }
   function runFacts() {
     const r = st.run;
     const link = (runId, label) => h("button", { class: "linkbtn", type: "button", "data-open-run": runId, on: { click: () => guard(() => openRun(runId)) } }, label);
     return h("div", { "data-role": "run-facts" },
       h("p", { class: "help" }, `Execution ID ${r.id}`),
-      r.phase ? h("p", { "data-role": "run-phase" }, `${r.phase === "terminating" ? "Terminating" : "Cancelling"}: waiting for running work to stop. A mapping that has started cannot be interrupted.`) : null,
+      r.phase ? h("p", { "data-role": "run-phase" }, `${r.phase === "terminating" ? "Terminating" : "Stopping"}: waiting for running work to stop. A mapping that has started cannot be interrupted.`) : null,
       r.parent_run_id ? h("p", {}, "Called by run ", link(r.parent_run_id, r.parent_run_id), ` (step ${r.parent_node})`) : null,
       r.restart_of ? h("p", {}, `Restart (${r.restart_type}) of `, link(r.restart_of, r.restart_of), r.restart_reason ? ` · ${r.restart_reason}` : "") : null,
       r.recovery_count ? h("p", {}, `Recovered ${r.recovery_count} time(s) after a worker stopped`) : null,
       r.failed_steps && r.failed_steps.length ? h("p", { "data-role": "failed-steps" }, `Failed step: ${r.failed_steps.map((n) => (W.getNode(st.model, n) || { name: n }).name).join(", ")}`) : null,
       r.children && r.children.length ? [h("h4", {}, "Child workflows"), h("table", { class: "grid", "data-role": "child-runs" }, h("tbody", {}, r.children.map((c) => h("tr", {},
-        h("td", {}, link(c.id, c.workflow_name)), h("td", {}, c.version_no ? `v${c.version_no}` : ""), h("td", {}, statusBadge(c.status))))))] : null);
+        h("td", {}, link(c.id, c.workflow_name)), h("td", {}, c.version_no ? `v${c.version_no}` : ""), h("td", {}, runBadge(c))))))] : null);
   }
   function versionHistory() {
     if (!versions.length) return h("p", { class: "help", "data-role": "no-versions" }, "Not published yet.");
@@ -337,7 +344,7 @@ export async function workflowPage(root, routeParams) {
       h("tbody", {}, versions.map((v) => h("tr", {}, [`v${v.version}`, v.revision, fmtTime(v.published_at), v.published_by].map((x) => h("td", {}, x)),
         h("td", {}, h("button", { class: "linkbtn", type: "button", "data-view-version": v.version, on: { click: () => guard(async () => { st.viewing = await get(`/workflows/${id}/versions/${v.version}`); }) } }, "View")))))),
       st.viewing ? h("div", { "data-role": "version-detail" }, h("h4", {}, `Version ${st.viewing.version} (read only)`),
-        h("table", { class: "grid" }, h("tbody", {}, st.viewing.spec.nodes.map((n) => h("tr", {}, h("td", {}, n.name || n.id), h("td", {}, n.type), h("td", {}, JSON.stringify(n.config || {}))))))) : null];
+        h("table", { class: "grid" }, h("tbody", {}, st.viewing.spec.nodes.map((n) => h("tr", {}, h("td", {}, workflowIcon(n.type, { size: 20 })), h("td", {}, n.name || n.id), h("td", {}, n.type), h("td", {}, JSON.stringify(n.config || {}))))))) : null];
   }
   async function loadRuns() {
     if (!can("run.view")) return;
@@ -372,10 +379,10 @@ export async function workflowPage(root, routeParams) {
     try {
       const r = await fetchRun(runId, after);
       if (disposed || !st.run || st.run.id !== runId) return;
-      const same = r.status === st.run.status && !(r.events || []).length;
+      const same = r.status === st.run.status && r.cancel_requested === st.run.cancel_requested && !(r.events || []).length;
       st.run = r; st.events = st.events.concat(r.events || []);
       if (!same) { renderCanvas(); if (st.tab === "run") renderPanel(); }
-      if (!OPEN.includes(r.status)) { toast(`Run ${r.status.replace(/_/g, " ")}`, r.status.startsWith("succeeded") ? "ok" : "error"); loadRuns(); }
+      if (!isOpen(r.status)) { toast(`Run ${runState(r).replace(/_/g, " ")}`, r.status.startsWith("succeeded") ? "ok" : "error"); loadRuns(); }
     } catch { /* try again */ }
     schedulePoll();
   }
@@ -390,9 +397,12 @@ export async function workflowPage(root, routeParams) {
     await openRun(r.run_id);
     loadRuns();
   }
-  async function cancelRun() {
-    if (!window.confirm("Cancel this run? Nothing new starts; a mapping already running finishes first.")) return;
-    await post(`/workflow-runs/${st.run.id}/cancel`); toast("Cancelling…", "info"); await openRun(st.run.id);
+  // Stop is the existing cancel request: POST /workflow-runs/{id}/cancel
+  async function stopRun() {
+    if (!window.confirm("Stop this run? Nothing new starts; a mapping already running finishes first.")) return;
+    try { await post(`/workflow-runs/${st.run.id}/cancel`); }
+    catch (e) { await openRun(st.run.id); throw e; }             // e.g. it finished meanwhile: show how
+    toast("Stopping…", "info"); await openRun(st.run.id); loadRuns();
   }
   async function terminateRun() {
     if (!window.confirm("Terminate this run? A mapping already running cannot be interrupted; the run ends after it stops.")) return;
@@ -472,6 +482,7 @@ export async function workflowPage(root, routeParams) {
   mount(root, h("div", { class: "designer wf-designer" }, toolbar, h("div", { class: "dbody" }, palette, workspace)));
   setRatio(st.ratio);
   applyView(); renderPalette(); renderToolbar(); renderCanvas(); renderPanel();
+  if (linkedRun) { st.tab = "run"; loadRuns(); renderPanel(); guard(() => openRun(linkedRun)); }
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => { if (!disposed) fit(); });
 
   return { cleanup() {

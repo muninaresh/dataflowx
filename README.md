@@ -3,20 +3,30 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M41** (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m41)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M43** (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
-## Workflow orchestration (M42)
+## Workflow orchestration (M43)
 
 | Capability | Status |
 |---|---|
 | Designer, branches, parallel paths, loops, error handling | Implemented |
 | Publishing and version history | Implemented |
 | Restart from start / from failed step, recovery | Implemented (see limitations) |
-| Call Workflow (nested workflows) | Implemented |
-| Cancel | Implemented; a running mapping finishes first |
+| Call Workflow (nested workflows) | Implemented; published workflows of the same project |
+| Folder-based selector for published workflows | Implemented |
+| Workflow runs and their status in Run history | Implemented; latest 50 |
+| Stop (called Cancel before M43) | Implemented; a running mapping finishes first |
 | Terminate | Partial: cannot interrupt a running mapping |
 | For Each over records | Delimited files only; database queries not supported |
 | Scheduling, triggers, pause | Not implemented |
+
+- **Call Workflow:** press **Choose a Published Workflow**, browse the project's folders, pick a workflow and "Latest published" or a fixed version. Drafts are not listed. The parent waits for the child (unless told not to), receives its outputs and fails if the child fails.
+- **Stop:** on the Run tab. The run shows **Stopping** while running work finishes, then **Stopped**. Children the run waits for are stopped too.
+- **Run history:** **Workflow runs** lists Pending, Running, Waiting, Stopping, Stopped, Succeeded, With warnings, Failed, Cancelled, Aborted and Terminated runs with duration, execution ID and failure reason; a name opens the run and its log.
+- **Icons:** every component has its own icon in the palette, canvas and properties.
+- **Test workflow:** [samples/m43_orchestration_test.json](samples/m43_orchestration_test.json) with [samples/m43_child_test.json](samples/m43_child_test.json).
+
+**Upgrading from M42:** no migration; `docker compose up -d --build backend`.
 
 **Upgrading from M41:** run `./db/migrate.sh` (adds `013_workflow_m42`), then `docker compose up -d --build backend`. Details: `docs/WORKFLOWS.md` and `NOTES.md`.
 
@@ -26,6 +36,8 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M43 | **Workflow orchestration enhancements**: Stop, component icons, workflow runs in Run history, folder-based published workflow selector | [NOTES.md](NOTES.md#version-m43-workflow-orchestration-enhancements), samples `samples/m43_orchestration_test.json`, `samples/m43_child_test.json` |
+| M42 | Workflow publishing, restart and recovery, Call Workflow, Cancel / Terminate | [NOTES.md](NOTES.md#m42--workflow-orchestration-enhancements) |
 | M41 | **Workflow orchestration**: Workflow Designer, background execution engine, 16 control-flow components, validation, error handling, three test workflows | [NOTES.md](NOTES.md#version-m41-workflow-orchestration-components), [docs/WORKFLOWS.md](docs/WORKFLOWS.md), sample `samples/m41_orchestration_integration_test.json` |
 | M40 | **Normalizer UI/UX redesign**: header with a confirmed Delete above the tabs; collapsible General, Input fields, Repeating groups, Output fields and Processing options; problems shown in their section; output fields with group and source columns; fixes for lost focus, duplicate occurrence numbers and a stuck kept-field error; test mapping `M40_Normalizer_Test_Mapping` | [NOTES.md](NOTES.md#version-m40-normalizer-uiux-redesign), [docs/NORMALIZER_TRANSFORMATION.md](docs/NORMALIZER_TRANSFORMATION.md), sample `samples/m40_normalizer_test_mapping.json` |
 | M39 | **UI/UX refinements and project folder deletion with privilege-based access** (Log out / back link sizing, Window panel alignment, Router default group last) | [NOTES.md](NOTES.md#version-m39-ui-refinements-and-project-folder-deletion) |
@@ -67,14 +79,14 @@ Projects now have **Workflows**: graphs that control what runs, in what order, a
 | Error Handling | Throw Error | Raises an error with a code and a dynamic message |
 | | Catch Error | Handles errors by scope and code; resume, stop the path, or fail |
 
-Two supporting steps, **Set Variable** and **Run Session** (runs a session's published mapping, with retries), are under Activities.
+Supporting steps under Activities: **Set Variable**, **Run Session** (runs a session's published mapping, with retries) and, since M42, **Call Workflow** (runs a published workflow).
 
 - **Designer:** searchable, collapsible palette; drag and drop; connectors; loop and error-handler boundaries; distinct line styles for True / False, cases, parallel, loop, error and termination paths; zoom, pan, tidy layout; grouped properties; validation that jumps to the step; run status on the canvas, errors, outputs and log.
 - **Engine:** validation before every run, concurrent branches and iterations, deterministic joins, iteration and jump limits, variables with loop and handler scope, cancellation, retry, recovery after a restart.
 - **Error handling:** handled and unhandled errors are told apart; a run with handled errors ends `succeeded_with_warnings`.
 - **Test workflows:** the *DataFlowX Orchestration Integration Test*, an abort test and a failure test, under New workflow; expected results in [docs/WORKFLOWS.md](docs/WORKFLOWS.md#test-workflows).
 - **Testing:** `python3 -m pytest tests/test_workflow_engine.py`, `node --test tests/ui/workflow_designer.test.js`, and against a running stack `python3 tests/api_smoke_workflows.py`.
-- **Not included:** scheduling and triggers, workflow publish / version labels, restart from a failed step, sub-workflows, interrupting a mapping that is already running.
+- **Not included:** scheduling and triggers, interrupting a mapping that is already running. (Publishing, restart and child workflows were added in M42.)
 
 ## Transformation inventory
 
@@ -691,7 +703,7 @@ How it is organised (like IICS Explore):
 - Click a project. Its **left panel** has Mappings, Sessions, Workflows, Connections and Run history. Each area is a list with its own **New** button.
 - **Mappings** shows folders and mappings. New offers *New mapping* and *New folder*; click a folder to go inside it.
 - **Sessions** run a published mapping with their own parameter values, a pinned version (or always the latest) and error-handling overrides. Open one to edit it, run it and see its history. Sessions live in the same folders as mappings.
-- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m41)).
+- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m43)).
 - **Connections** belong to the workspace and are shared by all its projects. They are also in the Explore left panel.
 - Open a mapping to get the canvas designer: Save, Validate, Run draft, Publish, Run published.
 

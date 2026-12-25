@@ -1,6 +1,8 @@
 // M41: the properties of one workflow component, in logical sections. Only what applies to the component is shown.
 import { h } from "./ui.js";
 import * as W from "./workflow_model.js";
+import { workflowIcon } from "./workflow_icons.js";
+import { ROOT_LABEL } from "./workflow_picker.js";
 
 const input = (value, onInput, attrs = {}) => h("input", { type: "text", value: value === undefined || value === null ? "" : String(value), ...attrs, on: { input: (e) => onInput(e.target.value) } });
 const select = (value, options, onChange, attrs = {}) => h("select", { value: value === undefined || value === null ? "" : String(value), ...attrs, on: { change: (e) => onChange(e.target.value) } },
@@ -153,7 +155,7 @@ export function nodeProperties(ctx) {
       h("button", { class: "add", type: "button", "data-action": `add-${key}`, on: { click: () => { list.push({ name: "", [second]: "" }); ctx.changed(); ctx.redraw(); } } }, first));
     const text = (a, field, hint) => input(a[field], (v) => { a[field] = v; ctx.changed(); }, { placeholder: hint, "data-map": field, "aria-label": hint });
     out.push(section("Configuration",
-      row("Workflow", select(c.workflow_id, [["", "Choose a published workflow…"], ...(ctx.workflows || []).map((w) => [w.id, w.name])], set("workflow_id"), { "data-prop": "workflow_id" })),
+      callTarget(ctx, c),
       row("Version", input(c.version, (v) => { c.version = v === "" || v === "latest" ? "latest" : Number(v) || v; ctx.changed(); }, { "data-prop": "version" }), "latest, or a published version number."),
       checkbox(c.wait !== false, "Wait for the child to finish", (on) => { c.wait = on; ctx.changed(); }, { "data-prop": "wait" })),
       section("Parameter mapping", mapping(params, "params", "+ parameter", "expression", (a) => [text(a, "name", "child parameter"), text(a, "expression", "expression")])),
@@ -168,10 +170,24 @@ export function nodeProperties(ctx) {
 
   const mine = ctx.issues || [];
   return h("div", { class: "wf-props", "data-node-props": node.id },
-    h("div", { class: "phead" }, h("h3", { "data-role": "node-title" }, info.label), h("span", { class: "spacer" }),
+    h("div", { class: "phead" }, workflowIcon(node.type, { size: 26, category: info.category }), h("h3", { "data-role": "node-title" }, info.label), h("span", { class: "spacer" }),
       h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: ctx.remove } }, "Delete")),
     mine.length ? h("ul", { class: "errors" }, mine.map((i) => h("li", { class: i.level }, i.message))) : null,
     h("div", { class: "wf-sections" }, out));
+}
+
+/** The chosen child workflow and the button that opens the folder-based selector. */
+function callTarget(ctx, c) {
+  const known = ctx.workflows ? ctx.workflows.find((w) => w.id === c.workflow_id) : null;
+  const missing = !!c.workflow_id && !!ctx.workflows && !known;
+  const name = (known && known.name) || c.workflow_name || c.workflow_id;
+  return h("div", { class: "field wf-call", "data-prop": "workflow_id" },
+    h("span", { class: "flabel" }, "Workflow"),
+    c.workflow_id ? h("div", { class: "wf-call-target", "data-role": "call-target" }, workflowIcon("call_workflow", { size: 26 }),
+      h("span", {}, h("strong", {}, name), h("small", { class: "help" }, `${c.folder_path || ROOT_LABEL} · ${c.version === undefined || c.version === "latest" ? "latest published version" : `version ${c.version}`}`)))
+      : h("small", { class: "help", "data-role": "call-none" }, "No workflow selected."),
+    missing ? h("small", { class: "bad", "data-role": "call-unavailable" }, "This workflow is deleted or has no published version any more. Choose another one.") : null,
+    h("button", { class: "btn", type: "button", "data-action": "choose-workflow", on: { click: () => ctx.chooseWorkflow && ctx.chooseWorkflow() } }, c.workflow_id ? "Change workflow…" : "Choose a Published Workflow"));
 }
 
 /** The workflow's own settings: parameters and variables. */

@@ -134,6 +134,20 @@ def _revision(conn, ctx, workflow_id, revision=None):
     return row
 
 
+def _missing_versions(conn, ctx, spec, published):
+    """M43: a Call Workflow pinned to a version number that was never published must fail now, not in the middle of a run."""
+    out = []
+    for n in spec.get("nodes", []):
+        cfg = n.get("config") or {}
+        wid, version = str(cfg.get("workflow_id")), cfg.get("version", "latest")
+        if n.get("type") != "call_workflow" or wid not in published or type(version) is not int or not 0 < version < 2**31:
+            continue
+        if not conn.execute("SELECT 1 FROM workflow_versions WHERE workflow_id = %s AND organization_id = %s AND version = %s",
+                            (uuid.UUID(wid), ctx.org_id, version)).fetchone():
+            out.append({"node": n.get("id"), "code": "BAD_REFERENCE", "message": f"'{n.get('name') or n.get('id')}': version {version} of the called workflow is not published."})
+    return out
+
+
 def _validation(conn, ctx, w, spec):
     sessions = {str(r["id"]) for r in conn.execute("SELECT id FROM mapping_tasks WHERE project_id = %s AND organization_id = %s",
                                                   (w["project_id"], ctx.org_id)).fetchall()}
@@ -144,6 +158,7 @@ def _validation(conn, ctx, w, spec):
                                                    (w["project_id"], ctx.org_id)).fetchall()}
     try:
         check = validate(spec, sessions=sessions, connections=conns, workflows=published)
+        check["errors"].extend(_missing_versions(conn, ctx, spec, published))
         chain = _cycle(conn, ctx, w["id"], spec)
         if chain:
             check["errors"].append({"node": None, "code": "CIRCULAR_CALL", "message": f"Workflows would call each other in a circle: {chain}."})
@@ -190,6 +205,7 @@ def list_workflows(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
             "(SELECT max(revision) FROM workflow_revisions r WHERE r.workflow_id = w.id AND r.organization_id = w.organization_id) AS latest_revision, "
             "(SELECT max(version) FROM workflow_versions v WHERE v.workflow_id = w.id AND v.organization_id = w.organization_id) AS published_version, "
             "(SELECT e.status FROM workflow_runs e WHERE e.workflow_id = w.id AND e.organization_id = w.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_status, "
+            "(SELECT e.cancel_requested FROM workflow_runs e WHERE e.workflow_id = w.id AND e.organization_id = w.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_cancel_requested, "
             "(SELECT e.started_at FROM workflow_runs e WHERE e.workflow_id = w.id AND e.organization_id = w.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_run_at "
             "FROM workflows w WHERE w.project_id = %s AND w.organization_id = %s AND w.deleted_at IS NULL ORDER BY w.name",
             (project_id, ctx.org_id)).fetchall()
@@ -282,7 +298,7 @@ def delete_workflow(workflow_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
         conn.execute("SELECT 1 FROM workflows WHERE id = %s AND organization_id = %s FOR UPDATE", (workflow_id, ctx.org_id))
         if conn.execute("SELECT 1 FROM workflow_runs WHERE workflow_id = %s AND organization_id = %s AND status = ANY(%s)",
                         (workflow_id, ctx.org_id, list(OPEN))).fetchone():
-            raise HTTPException(409, {"message": "this workflow cannot be deleted yet", "errors": ["a run is in progress: wait for it or cancel it"]})
+            raise HTTPException(409, {"message": "this workflow cannot be deleted yet", "errors": ["a run is in progress: wait for it or stop it"]})
         conn.execute("UPDATE workflows SET deleted_at = now(), deleted_by = %s, folder_id = NULL WHERE id = %s AND organization_id = %s",
                      (ctx.user_id, workflow_id, ctx.org_id))
         audit(conn, ctx.org_id, ctx.user_id, "workflow.delete", "workflow", workflow_id, {"name": w["name"]})
@@ -326,7 +342,7 @@ _RUN_FROM = (" FROM workflow_runs e JOIN workflows w ON w.id = e.workflow_id AND
 def list_runs(workflow_id: uuid.UUID | None = Query(default=None), project_id: uuid.UUID | None = Query(default=None),
               limit: int = Query(default=50, ge=1, le=200), ctx: Ctx = Depends(current_ctx)):
     require(ctx, "run.view")
-    sql, args = "SELECT " + _RUN_COLS + _RUN_FROM, [ctx.org_id]
+    sql, args = "SELECT " + _RUN_COLS + ", e.result->>'reason' AS reason, (w.deleted_at IS NOT NULL) AS workflow_deleted" + _RUN_FROM, [ctx.org_id]
     if workflow_id:
         sql += " AND e.workflow_id = %s"
         args.append(workflow_id)
@@ -347,7 +363,7 @@ def get_run(run_id: uuid.UUID, after: int = Query(default=0, ge=0), ctx: Ctx = D
             raise HTTPException(404, "run not found")
         events = conn.execute("SELECT seq, at, frame, node, event, level, message, data FROM workflow_run_events "
                               "WHERE run_id = %s AND organization_id = %s AND seq > %s ORDER BY seq LIMIT 1000", (run_id, ctx.org_id, after)).fetchall()
-        children = conn.execute("SELECT c.id, c.parent_node, c.status, c.version_no, w.name AS workflow_name FROM workflow_runs c "
+        children = conn.execute("SELECT c.id, c.parent_node, c.status, c.cancel_requested, c.version_no, w.name AS workflow_name FROM workflow_runs c "
                                 "JOIN workflows w ON w.id = c.workflow_id WHERE c.parent_run_id = %s AND c.organization_id = %s ORDER BY c.started_at",
                                 (run_id, ctx.org_id)).fetchall()
     return {**row, "events": events, "children": children, **_derived(row)}

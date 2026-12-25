@@ -65,3 +65,24 @@
 .wf-designer .errors li.clickable, .wf-designer .warnings li.clickable { cursor: pointer; text-decoration: underline dotted; }
 .wf-designer .linkbtn { border: 0; background: none; color: var(--primary); cursor: pointer; padding: 0; font: inherit; }
 @media (max-width: 1100px) { .wf-designer .sidebar.wf-palette { width: 200px; } .wf-ptext small { display: none; } }
+
+/* M43: component icons, the published workflow selector and Call Workflow. */
+.wf-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; padding: 3px; border-radius: 8px; background: color-mix(in srgb, var(--nc) 12%, transparent); }
+.wf-designer .pal.wf-pal { align-items: center; }
+.wf-node .nicon { stroke-width: 1.7; }
+.wf-picker h4 { margin: 14px 0 6px; }
+.wf-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wf-picker .linkbtn { border: 0; background: none; color: var(--primary); cursor: pointer; padding: 0; font: inherit; }
+.wf-picker .linkbtn[aria-current] { color: var(--text-1); font-weight: 700; }
+.wf-folders { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; max-height: 160px; overflow: auto; }
+.wf-folders button { width: 100%; display: flex; flex-direction: column; text-align: left; font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; }
+.wf-folders button:hover { border-color: var(--primary); }
+.wf-folders small { color: var(--text-2); }
+.wf-picklist { max-height: 260px; overflow: auto; }
+.wf-picklist tbody tr { cursor: pointer; }
+.wf-picklist tbody tr.selected td { background: var(--primary-soft); }
+.wf-pickname { display: inline-flex; gap: 8px; align-items: center; }
+.wf-picked { margin-top: 12px; }
+.wf-call-target { display: flex; gap: 10px; align-items: center; }
+.wf-call-target > span:last-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.wf-call .btn { align-self: flex-start; }

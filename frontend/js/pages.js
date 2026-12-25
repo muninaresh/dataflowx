@@ -8,6 +8,7 @@ import { badge, executionDetail, runResult } from "./results.js";
 import { icon, button, iconButton, statusBadge, pageHeader, breadcrumbs, summaryCard, card, emptyState, errorState, searchInput, filterSelect, filterBar, dataTable, pageOf, pager } from "./components.js";
 import { TEMPLATES } from "./templates.js";
 import { WORKFLOW_TEMPLATES } from "./workflow_templates.js";
+import { runBadge, runState, isOpen, RUN_STATE_OPTIONS } from "./run_status.js";
 import { standardizeSpec } from "./endpoint.js";
 import { CONNECTION_TYPES, CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
 
@@ -190,6 +191,7 @@ export async function projectArea(root, [projectId, area = "mappings", sub]) {
   const key = builders[area] ? area : "mappings";
   const part = await builders[key]({ project, workspace: current, sub, area: key });
   mount(root, workArea({ nav: projectNav(project, key), crumbs: part.crumbs, title: part.title, description: part.description, actions: part.actions, body: part.body }));
+  return part.cleanup ? { cleanup: part.cleanup } : undefined;
 }
 
 // Folders are shared by all asset types of a project; each area shows its own kind of asset.
@@ -222,9 +224,9 @@ const KINDS = {
     headers: ["Type", "Name", "Revision", "Last run", "Updated", ""],
     folderRow: (f, link) => ["Folder", link, "", "", fmtTime(f.created_at), ""],
     row: (w) => ["Workflow", h("a", { href: `#/workflow/${w.id}`, "data-workflow": w.id }, w.name), w.latest_revision,
-      w.last_status ? [statusBadge(w.last_status), " ", fmtTime(w.last_run_at)] : "—", fmtTime(w.updated_at), ""],
+      w.last_status ? [runBadge({ status: w.last_status, cancel_requested: w.last_cancel_requested }), " ", fmtTime(w.last_run_at)] : "—", fmtTime(w.updated_at), ""],
     description: "Orchestrate steps with branches, parallel paths, loops, waits and error handling.",
-    statusOf: (w) => w.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["waiting", "Waiting"], ["running", "Running"], ["cancelled", "Cancelled"], ["aborted", "Aborted"], ["terminated", "Terminated"]],
+    statusOf: (w) => runState({ status: w.last_status, cancel_requested: w.last_cancel_requested }), statusOptions: RUN_STATE_OPTIONS,
     empty: "No workflows yet. Use New to create one, or start from a sample.", newKey: "workflow", newLabel: "New workflow",
   },
 };
@@ -441,8 +443,9 @@ async function runsArea({ project, sub }) {
     const ex = await get(`/executions/${sub}`);
     return { crumbs: [h("a", { href: `#/project/${project.id}/runs` }, "Run history")], title: "Run detail", body: executionDetail(ex) };
   }
-  const rows = await get(`/executions?project_id=${project.id}&limit=50`);
-  return { title: "Run history", description: "View and monitor your mapping execution history.", body: runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`) };
+  const [rows, workflowRuns] = await Promise.all([get(`/executions?project_id=${project.id}&limit=50`), workflowRunsCard(`project_id=${project.id}&limit=50`)]);
+  return { title: "Run history", description: "View and monitor your workflow and mapping execution history.", cleanup: workflowRuns.cleanup,
+    body: [workflowRuns.el, h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`)] };
 }
 
 // Run history: filters work on the runs already loaded (the API returns the latest 50); nothing is invented.
@@ -472,6 +475,38 @@ function runsTable(rows, hrefOf, refresh) {
     h("span", { class: "spacer" }), button("Refresh", { icon: "refresh", action: "refresh", onClick: () => (refresh ? refresh() : reload()) })), box] });
 }
 
+// M43: workflow runs in Run history. While a listed run is still open the card reloads itself; the timer stops with the page.
+export async function workflowRunsCard(query, every = 2000) {
+  const st = { rows: [], status: "", page: 1, error: "" };
+  const box = h("div", {});
+  let timer = null, disposed = false;
+  const load = async () => {
+    clearTimeout(timer);
+    try { st.rows = await get(`/workflow-runs?${query}`); st.error = ""; }
+    catch (e) { st.error = e.message; }
+    if (disposed) return;
+    paint();
+    if (st.rows.some((r) => isOpen(r.status))) { timer = setTimeout(load, every); if (timer && timer.unref) timer.unref(); }
+  };
+  function paint() {
+    const shown = st.rows.filter((r) => !st.status || runState(r) === st.status);
+    const pg = pageOf(shown, st.page, 10); st.page = pg.page;
+    mount(box, st.error ? h("p", { class: "bad", "data-role": "workflow-runs-error" }, `Could not load workflow runs: ${st.error}`) : null,
+      !st.rows.length ? (st.error ? null : emptyState({ title: "No workflow runs yet", text: "Run a workflow and it appears here.", icon: "history" }))
+        : !shown.length ? emptyState({ title: "No runs match", text: "Change or reset the filter.", icon: "search" })
+          : [dataTable(["Status", "Workflow", "Started", "Took", "Details", "Finished", "Revision", "Version", "Execution ID"], pg.items.map((r) => [
+            runBadge(r),
+            r.workflow_deleted ? `${r.workflow_name} (deleted)` : h("a", { href: `#/workflow/${r.workflow_id}/run/${r.id}`, "data-workflow-run": r.id }, r.workflow_name),
+            fmtTime(r.started_at), fmtDuration(r.started_at, r.finished_at),
+            [r.parent_run_id ? "Child run. " : "", r.restart_type ? `Restart (${r.restart_type}). ` : "", r.reason || ""].join(""),
+            r.finished_at ? fmtTime(r.finished_at) : "—", r.revision, r.version_no ? `v${r.version_no}` : "draft", h("code", {}, r.id)])), pager(pg, (n) => { st.page = n; paint(); })]);
+  }
+  const status = filterSelect("", RUN_STATE_OPTIONS, (v) => { st.status = v; st.page = 1; paint(); }, "Workflow run status", "filter-workflow-status");
+  await load();
+  return { el: card({ role: "workflow-runs", title: "Workflow runs", body: [filterBar(status, h("span", { class: "spacer" }), button("Refresh", { icon: "refresh", action: "refresh-workflow-runs", onClick: load })), box] }),
+    cleanup: () => { disposed = true; clearTimeout(timer); } };
+}
+
 // ---------- workspace-level pages (reachable from Explore) ----------
 export async function connectionsPage(root) {
   const { current } = await currentWorkspace();
@@ -486,8 +521,10 @@ export async function runsPage(root, [executionId]) {
     mount(root, workArea({ nav: exploreNav("runs"), crumbs: [h("a", { href: "#/runs" }, "Run history")], title: "Run detail", body: executionDetail(ex) }));
     return;
   }
-  const rows = await get("/executions?limit=50");
-  mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", description: "View and monitor your mapping execution history.", body: runsTable(rows, (r) => `#/runs/${r.id}`) }));
+  const [rows, workflowRuns] = await Promise.all([get("/executions?limit=50"), workflowRunsCard("limit=50")]);
+  mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", description: "View and monitor your workflow and mapping execution history.",
+    body: [workflowRuns.el, h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/runs/${r.id}`)] }));
+  return { cleanup: workflowRuns.cleanup };
 }
 
 // ---------- one session: settings, parameters, run, history ----------

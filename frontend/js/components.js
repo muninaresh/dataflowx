@@ -113,6 +113,7 @@ const STATUS = {
   failed: ["Failed", "bad"], error: ["Error", "bad"],
   running: ["Running", "info"], queued: ["Queued", "info"],
   waiting: ["Waiting", "info"], aborted: ["Aborted", "bad"], terminated: ["Terminated", "bad"],
+  pending: ["Pending", "neutral"], stopping: ["Stopping", "warn"], stopped: ["Stopped", "neutral"],     // M43: workflow runs (run_status.js)
   draft: ["Draft", "neutral"], cancelled: ["Cancelled", "neutral"], canceled: ["Cancelled", "neutral"],
 };
 const STATUS_ICON = { ok: "checkCircle", warn: "alert", bad: "xCircle", info: "clock", neutral: "clock" };
