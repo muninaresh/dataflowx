@@ -99,7 +99,7 @@ export function nodeProperties(ctx) {
     const sourceFields = source === "expression" ? [expr("collection", "Collection expression", "$files", "An array parameter or variable.")]
       : source === "list" ? [row("Items", h("textarea", { rows: 4, value: (c.items || []).join("\n"), "data-prop": "items", on: { input: (e) => { c.items = e.target.value.split("\n").filter((x) => x.trim() !== ""); ctx.changed(); } } }), "One item per line.")]
       : source === "files" ? [row("File pattern", input(c.pattern, set("pattern"), { "data-prop": "pattern", placeholder: "source_files/*.csv" }), "Inside the server's data folder.")]
-      : source === "records" ? [row("Delimited file", input(c.path, set("path"), { "data-prop": "path", placeholder: "source_files/customers.csv" }), "The first line names the fields; each record is $item_FIELD."),
+      : source === "records" ? [row("Delimited file", input(c.path, set("path"), { "data-prop": "path", placeholder: "source_files/customers.csv" }), "The first line names the fields; each record is $item_FIELD. Database query results are not supported."),
         row("Delimiter", input(c.delimiter, set("delimiter"), { "data-prop": "delimiter", maxlength: 1 }))]
       : [row("Connection", select(c.connection, [["", "Choose a connection…"], ...ctx.connections.map((n) => [n, n])], set("connection"), { "data-prop": "connection" })),
         row("Schema", input(c.schema, set("schema"), { "data-prop": "schema", placeholder: "public" }), "Each item is a table name.")];
@@ -145,6 +145,19 @@ export function nodeProperties(ctx) {
         h("button", { class: "x", type: "button", title: "Remove", on: { click: () => { list.splice(i, 1); ctx.changed(); ctx.redraw(); } } }, "×"))),
         h("button", { class: "add", type: "button", "data-action": "add-assignment", on: { click: () => { list.push({ name: "", expression: "" }); ctx.changed(); ctx.redraw(); } } }, "+ assignment")),
       model.variables.length ? null : h("p", { class: "help" }, "Declare variables in the Workflow tab first."), variableHint()));
+  }
+  if (t === "call_workflow") {
+    const params = c.params || (c.params = []), outputs = c.outputs || (c.outputs = []);
+    const mapping = (list, key, first, second, control) => h("div", { class: "rows", "data-role": key }, list.map((a, i) => h("div", { class: "row" }, control(a),
+      h("button", { class: "x", type: "button", title: "Remove", on: { click: () => { list.splice(i, 1); ctx.changed(); ctx.redraw(); } } }, "×"))),
+      h("button", { class: "add", type: "button", "data-action": `add-${key}`, on: { click: () => { list.push({ name: "", [second]: "" }); ctx.changed(); ctx.redraw(); } } }, first));
+    const text = (a, field, hint) => input(a[field], (v) => { a[field] = v; ctx.changed(); }, { placeholder: hint, "data-map": field, "aria-label": hint });
+    out.push(section("Configuration",
+      row("Workflow", select(c.workflow_id, [["", "Choose a published workflow…"], ...(ctx.workflows || []).map((w) => [w.id, w.name])], set("workflow_id"), { "data-prop": "workflow_id" })),
+      row("Version", input(c.version, (v) => { c.version = v === "" || v === "latest" ? "latest" : Number(v) || v; ctx.changed(); }, { "data-prop": "version" }), "latest, or a published version number."),
+      checkbox(c.wait !== false, "Wait for the child to finish", (on) => { c.wait = on; ctx.changed(); }, { "data-prop": "wait" })),
+      section("Parameter mapping", mapping(params, "params", "+ parameter", "expression", (a) => [text(a, "name", "child parameter"), text(a, "expression", "expression")])),
+      section("Outputs", mapping(outputs, "outputs", "+ output", "from", (a) => [select(a.name, [["", "variable…"], ...model.variables.map((v) => [v.name, v.name])], (v) => { a.name = v; ctx.changed(); }, { "data-map": "variable", "aria-label": "Variable" }), text(a, "from", "child output")])));
   }
   if (t === "run_session") out.push(
     section("Configuration", row("Session", select(c.session_id, [["", "Choose a session…"], ...ctx.sessions.map((s) => [s.id, s.name])], set("session_id"), { "data-prop": "session_id" }),

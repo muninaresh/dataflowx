@@ -224,7 +224,7 @@ const KINDS = {
     row: (w) => ["Workflow", h("a", { href: `#/workflow/${w.id}`, "data-workflow": w.id }, w.name), w.latest_revision,
       w.last_status ? [statusBadge(w.last_status), " ", fmtTime(w.last_run_at)] : "—", fmtTime(w.updated_at), ""],
     description: "Orchestrate steps with branches, parallel paths, loops, waits and error handling.",
-    statusOf: (w) => w.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["waiting", "Waiting"], ["running", "Running"], ["cancelled", "Cancelled"], ["aborted", "Aborted"]],
+    statusOf: (w) => w.last_status || "", statusOptions: [["", "All statuses"], ["succeeded", "Succeeded"], ["succeeded_with_warnings", "With warnings"], ["failed", "Failed"], ["waiting", "Waiting"], ["running", "Running"], ["cancelled", "Cancelled"], ["aborted", "Aborted"], ["terminated", "Terminated"]],
     empty: "No workflows yet. Use New to create one, or start from a sample.", newKey: "workflow", newLabel: "New workflow",
   },
 };

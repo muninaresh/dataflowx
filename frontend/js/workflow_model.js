@@ -201,6 +201,7 @@ export function summary(node, model, types) {
     case "throw_error": return c.code || "no code";
     case "catch": return c.scope === "nodes" ? `${(c.nodes || []).length} step(s)` : "whole workflow";
     case "set_variable": return (c.assignments || []).map((a) => a.name).filter(Boolean).join(", ") || "nothing set";
+    case "call_workflow": return c.workflow_id ? (c.wait === false ? "starts a workflow" : "calls a workflow") : "no workflow";
     case "run_session": return c.session_id ? "session selected" : "no session";
     default: return (types[node.type] || {}).label || node.type;
   }

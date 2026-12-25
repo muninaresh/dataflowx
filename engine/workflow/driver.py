@@ -21,11 +21,17 @@ def drive(runtime, execute, pool, save=lambda rt: None, cancel_requested=lambda:
             return None, ActivityError("ACTIVITY_ERROR", f"{type(exc).__name__}: {exc}")
 
     while True:
-        reason = cancel_requested()
-        if reason:
-            runtime.cancel(reason)
+        stop = cancel_requested()          # None, a reason, or (reason, final status, child runs still open)
+        if stop and not runtime.finished:
+            reason, status, children = stop if isinstance(stop, tuple) else (stop, "cancelled", False)
+            runtime.stopping = True
+            if not running:
+                if children:
+                    save(runtime)
+                    return "suspended"
+                runtime.cancel(reason, status)          # nothing is executing any more: the outcome is now true
         activities = runtime.advance() if not runtime.finished else []
-        busy = not runtime.finished and bool(runtime.queue)        # advance() handed control back in the middle of work
+        busy = not runtime.finished and not runtime.stopping and bool(runtime.queue)        # advance() handed control back in the middle of work
         if activities or not busy or time.monotonic() - saved_at >= 1:
             save(runtime)
             saved_at = time.monotonic()
@@ -42,7 +48,7 @@ def drive(runtime, execute, pool, save=lambda rt: None, cancel_requested=lambda:
         if runtime.finished:
             save(runtime)
             return "finished"
-        if activities or runtime.queue:
+        if runtime.stopping or activities or runtime.queue:
             continue
         wake = runtime.next_wake()
         if wake is None:

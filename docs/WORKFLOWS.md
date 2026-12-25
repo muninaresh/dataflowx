@@ -50,9 +50,13 @@ Expressions use the mapping expression language; `$name` is a parameter or varia
 
 Error codes from the engine: `EXPRESSION_ERROR`, `VALUE_ERROR`, `COLLECTION_ERROR`, `LOOP_LIMIT`, `JUMP_LIMIT`, `JUMP_CONFLICT`, `STEP_LIMIT`; from Run Session: `SESSION_FAILED`, `SESSION_NOT_FOUND`, `SESSION_NOT_PUBLISHED`, `PERMISSION_DENIED`, `ACTIVITY_INTERRUPTED`, `ACTIVITY_ERROR`.
 
+## Call Workflow (M42)
+
+`call_workflow`: `workflow_id`, `version` (`latest` or a number), `wait`, `params` (child parameter and expression), `outputs` (variable and child output). Error codes: `CHILD_FAILED`, `CHILD_NOT_FOUND`, `CHILD_PARAMETERS`, `CHILD_DEPTH_LIMIT`.
+
 ## States
 
-Steps: `pending`, `queued`, `running`, `waiting`, `completed`, `failed`, `skipped`, `cancelled`, `aborted`. Runs: `queued`, `running`, `waiting`, `succeeded`, `succeeded_with_warnings` (errors happened and were handled), `failed`, `cancelled`, `aborted`.
+Steps: `pending`, `queued`, `running`, `waiting`, `completed`, `failed`, `skipped`, `cancelled`, `aborted`. Runs: `queued`, `running`, `waiting`, `succeeded`, `succeeded_with_warnings` (errors happened and were handled), `failed`, `cancelled`, `aborted`, `terminated`.
 
 ## Durability
 
@@ -101,9 +105,8 @@ Expected: `succeeded_with_warnings` in about 3 seconds. Outputs: route `bulk`, l
 
 ## Limitations
 
-- Workflows have revisions but no publish / version labels: Run uses the latest revision (the API can name one).
-- No scheduling or triggers, no restart from a failed step, no calling one workflow from another.
-- Cancel and Terminate stop the workflow, but a mapping already running finishes (the run stays open until it does).
+- No scheduling or triggers. See M42 in `NOTES.md` for publishing, restart, child workflows and their limits.
+- Cancel and Terminate cannot interrupt a mapping that has started; the run stays open until it stops.
 - The records source reads delimited files only, not database queries. File sources see the server's data folder only.
 - Parallel branches that write the same target or variable are not coordinated.
 - Limits: 300 steps, 10 parallel branches, 1,000,000 characters per text variable, 10,000 items per collection, 200,000 step executions per run, 5,000 log entries (failures and the final line are still recorded).

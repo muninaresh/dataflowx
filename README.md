@@ -5,6 +5,21 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 
 **Current version: M41** (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m41)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
+## Workflow orchestration (M42)
+
+| Capability | Status |
+|---|---|
+| Designer, branches, parallel paths, loops, error handling | Implemented |
+| Publishing and version history | Implemented |
+| Restart from start / from failed step, recovery | Implemented (see limitations) |
+| Call Workflow (nested workflows) | Implemented |
+| Cancel | Implemented; a running mapping finishes first |
+| Terminate | Partial: cannot interrupt a running mapping |
+| For Each over records | Delimited files only; database queries not supported |
+| Scheduling, triggers, pause | Not implemented |
+
+**Upgrading from M41:** run `./db/migrate.sh` (adds `013_workflow_m42`), then `docker compose up -d --build backend`. Details: `docs/WORKFLOWS.md` and `NOTES.md`.
+
 ## Milestone index
 
 One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) have their own sections further down in this README. Keep this table, the line "Current version" above and `NOTES.md` in step: `tests/test_docs_sync.py` fails when they drift.

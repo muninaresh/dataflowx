@@ -43,9 +43,11 @@ COMPONENTS = {
                      {"assignments": [{"name": "", "expression": ""}]}),
     "run_session": ("Run Session", "activities", "database", "Runs an existing DataFlowX session.", ["out"],
                     {"session_id": "", "retries": 0, "retry_interval_seconds": 30, "rerun_if_interrupted": False, "status_variable": ""}),
+    "call_workflow": ("Call Workflow", "activities", "branch", "Runs a published workflow of this project.", ["out"],
+                      {"workflow_id": "", "version": "latest", "wait": True, "params": [], "outputs": []}),
 }
 
-ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session")]
+ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session", "call_workflow")]
 LOOPS = ("for_each", "while", "until")
 TERMINALS = ("end", "jump", "terminate", "break", "continue")   # no output port: the path ends here
 VARIABLE_TYPES = ("string", "integer", "decimal", "boolean", "array")
