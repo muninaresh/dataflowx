@@ -148,6 +148,21 @@ def _missing_versions(conn, ctx, spec, published):
     return out
 
 
+def _unpublished_sessions(conn, ctx, project_id, spec):
+    """M44: a Run Session whose mapping has no published version fails when reached. A warning, not an error, so that
+    workflows saved before M44 still start (the step may sit on a branch that is not taken)."""
+    steps = [n for n in spec.get("nodes", []) if n.get("type") == "run_session" and (n.get("config") or {}).get("session_id")]
+    if not steps:
+        return []
+    ready = {str(r["id"]) for r in conn.execute(
+        "SELECT t.id FROM mapping_tasks t WHERE t.project_id = %s AND t.organization_id = %s AND EXISTS (SELECT 1 FROM mapping_versions v "
+        "WHERE v.mapping_id = t.mapping_id AND v.organization_id = t.organization_id AND (t.version_label IS NULL OR v.label = t.version_label))",
+        (project_id, ctx.org_id)).fetchall()}
+    known = {str(r["id"]) for r in conn.execute("SELECT id FROM mapping_tasks WHERE project_id = %s AND organization_id = %s", (project_id, ctx.org_id)).fetchall()}
+    return [{"node": n.get("id"), "code": "UNPUBLISHED_SESSION", "message": f"'{n.get('name') or n.get('id')}': the session's mapping has no published version."}
+            for n in steps if str(n["config"]["session_id"]) in known - ready]
+
+
 def _validation(conn, ctx, w, spec):
     sessions = {str(r["id"]) for r in conn.execute("SELECT id FROM mapping_tasks WHERE project_id = %s AND organization_id = %s",
                                                   (w["project_id"], ctx.org_id)).fetchall()}
@@ -159,6 +174,7 @@ def _validation(conn, ctx, w, spec):
     try:
         check = validate(spec, sessions=sessions, connections=conns, workflows=published)
         check["errors"].extend(_missing_versions(conn, ctx, spec, published))
+        check["warnings"].extend(_unpublished_sessions(conn, ctx, project_id=w["project_id"], spec=spec))
         chain = _cycle(conn, ctx, w["id"], spec)
         if chain:
             check["errors"].append({"node": None, "code": "CIRCULAR_CALL", "message": f"Workflows would call each other in a circle: {chain}."})

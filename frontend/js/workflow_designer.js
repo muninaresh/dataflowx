@@ -8,7 +8,7 @@ import * as W from "./workflow_model.js";
 import { workflowIcon, workflowLook } from "./workflow_icons.js";
 import { runBadge, runState, isOpen } from "./run_status.js";
 import { nodeProperties, workflowSettings } from "./workflow_props.js";
-import { openWorkflowPicker } from "./workflow_picker.js";
+import { openWorkflowPicker, openSessionPicker } from "./workflow_picker.js";
 
 const DRAG_TYPE = "application/x-dataflowx-workflow";
 const Wd = W.NODE_W, Ht = W.NODE_H;
@@ -24,12 +24,13 @@ export async function workflowPage(root, routeParams) {
   let sessions = [], connections = [], workflows = null, versions = [];      // workflows stays null if the list cannot be read
   try { workflows = (await get(`/projects/${data.project_id}/workflows`)).filter((w) => w.id !== data.id && w.published_version); } catch { /* none to call */ }
   try { versions = await get(`/workflows/${id}/versions`); } catch { versions = []; }
-  try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { /* without the list a session cannot be picked */ }
+  try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { sessions = null; }
   try { connections = (await get(`/connections?workspace_id=${data.workspace_id}`)).filter((c) => c.type !== "file").map((c) => c.name); } catch { /* viewers may not list connections */ }
 
   const st = { model: W.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", check: null, busy: false, drag: null,
     search: "", collapsed: new Set(), run: null, events: [], runs: null, runParams: {}, runVersion: "", published: data.published_version || null, viewing: null, ratio: loadRatio() };
   const view = { tx: 20, ty: 20, k: 1 };
+  W.separate(st.model, types);       // M44: steps grew; open older layouts without overlaps (saved only if the workflow is saved)
   let disposed = false, pollTimer = null;
   const listHref = `#/project/${data.project_id}/workflows${data.folder_id ? `/${data.folder_id}` : ""}`;
 
@@ -38,29 +39,32 @@ export async function workflowPage(root, routeParams) {
   const gView = s("g", {}), gRegions = s("g", {}), gEdges = s("g", {}), gNodes = s("g", {}), gTemp = s("g", {});
   for (const g of [gRegions, gEdges, gNodes, gTemp]) gView.appendChild(g);
   svg.appendChild(gView);
+  svg.appendChild(s("defs", {}, s("marker", { id: "wf-goto-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" },
+    s("path", { class: "wf-arrow", d: "M0 0L10 5L0 10z" }))));
 
   const applyView = () => gView.setAttribute("transform", `translate(${view.tx} ${view.ty}) scale(${view.k})`);
   const toCanvas = (cx, cy) => { const r = svg.getBoundingClientRect(); return { x: (cx - r.left - view.tx) / view.k, y: (cy - r.top - view.ty) / view.k }; };
-  const widthOf = (n) => Math.max(Wd, (W.portsOf(n, types).length + 1) * 62);   // wider when a step has many outputs
-  // The flow reads left to right: the input is on the left; a single output is on the right, several outputs sit underneath.
-  const portOut = (n, port) => {
-    const ports = W.portsOf(n, types);
-    if (ports.length === 1) return { x: n.x + widthOf(n), y: n.y + Ht / 2, down: false };
-    const i = Math.max(0, ports.indexOf(port));
-    return { x: n.x + (widthOf(n) * (i + 1)) / (ports.length + 1), y: n.y + Ht, down: true };
-  };
-  const portIn = (n) => ({ x: n.x, y: n.y + Ht / 2 });
+  const widthOf = (n) => W.nodeSize(n, types).w, heightOf = (n) => W.nodeSize(n, types).h;
+  // The flow reads left to right: the input is on the left and every output is on the right (M44).
+  const portOut = (n, port) => { const at = W.portOffset(n, types, port); return { x: n.x + at.x, y: n.y + at.y }; };
+  const portIn = (n) => ({ x: n.x, y: n.y + heightOf(n) / 2 });
   const curve = (p, q) => {
     const d = Math.max(36, Math.min(160, Math.hypot(q.x - p.x, q.y - p.y) / 2.5));
-    const c1 = p.down ? `${p.x} ${p.y + d}` : `${p.x + d} ${p.y}`;
-    return `M ${p.x} ${p.y} C ${c1}, ${q.x - d} ${q.y}, ${q.x} ${q.y}`;
+    return `M ${p.x} ${p.y} C ${p.x + d} ${p.y}, ${q.x - d} ${q.y}, ${q.x} ${q.y}`;
+  };
+  // M44: a Go To is drawn as a connection to its target. It is derived from config.target (what the engine follows), so it cannot be duplicated or go stale.
+  const gotoPath = (a, b) => {
+    const p = { x: a.x + widthOf(a), y: a.y + heightOf(a) / 2 }, q = portIn(b);
+    if (q.x > p.x + 20) return curve(p, q);
+    const top = Math.min(a.y, b.y) - 70;                        // going back: arc over the steps in between
+    return `M ${p.x} ${p.y} C ${p.x + 90} ${top}, ${q.x - 90} ${top}, ${q.x} ${q.y}`;
   };
 
   const statusOf = (nodeId) => st.run && st.run.result && st.run.result.nodes && st.run.result.nodes[nodeId];
 
   function renderCanvas() {
     gRegions.replaceChildren(); gEdges.replaceChildren(); gNodes.replaceChildren();
-    for (const box of W.regionBoxes(st.model)) {
+    for (const box of W.regionBoxes(st.model, types)) {
       gRegions.appendChild(s("g", { class: `wf-region ${box.kind}`, "data-region": box.owner },
         s("rect", { x: box.x, y: box.y, width: box.w, height: box.h, rx: 14 }),
         s("text", { x: box.x + 10, y: box.y + 15 }, box.label)));
@@ -73,17 +77,22 @@ export async function workflowPage(root, routeParams) {
       gEdges.appendChild(s("path", { class: `wf-edge ${W.edgeKind(st.model, e)}${selected ? " selected" : ""}`, d }));
       gEdges.appendChild(s("path", { class: "edge-hit", d, "data-from": e.from, "data-from-port": e.port, "data-to": e.to }));
     }
-    for (const n of st.model.nodes) {                 // dashed guides: where a Jump goes, and what a Catch protects
-      const refs = n.type === "jump" ? [n.config.target] : n.type === "catch" && n.config.scope === "nodes" ? n.config.nodes || [] : [];
-      for (const ref of refs) {
-        const t = W.getNode(st.model, ref);
-        if (t) gEdges.appendChild(s("path", { class: `wf-ref ${n.type}`, "data-ref": `${n.id}>${t.id}`, d: `M ${n.x + widthOf(n) / 2} ${n.y} Q ${(n.x + t.x + widthOf(t)) / 2} ${Math.min(n.y, t.y) - 60} ${t.x + widthOf(t) / 2} ${t.y}` }));
+    for (const n of st.model.nodes) {
+      if (n.type === "jump") {
+        const to = W.getNode(st.model, n.config.target);
+        if (to && to.id !== n.id) gEdges.appendChild(s("path", { class: "wf-edge goto", "data-ref": `${n.id}>${to.id}`, d: gotoPath(n, to), "marker-end": "url(#wf-goto-arrow)" }));
+      }
+      if (n.type !== "catch" || n.config.scope !== "nodes") continue;       // dashed guides: what a Catch protects
+      for (const ref of n.config.nodes || []) {
+        const to = W.getNode(st.model, ref);
+        if (to) gEdges.appendChild(s("path", { class: "wf-ref catch", "data-ref": `${n.id}>${to.id}`, d: `M ${n.x + widthOf(n) / 2} ${n.y} Q ${(n.x + to.x + widthOf(to)) / 2} ${Math.min(n.y, to.y) - 60} ${to.x + widthOf(to) / 2} ${to.y}` }));
       }
     }
     const issues = W.issuesByNode(st.check);
     for (const n of st.model.nodes) {
       const info = types[n.type] || { label: n.type, icon: "info", category: "activities" };
-      const [color, glyph] = workflowLook(n.type, info.category), width = widthOf(n);
+      const [color, glyph] = workflowLook(n.type, info.category), width = widthOf(n), Ht = heightOf(n);
+      const many = W.portsOf(n, types).length > 1, textWidth = many ? width - 72 : width;
       const bad = issues[n.id], stat = statusOf(n.id);
       const selected = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const worst = bad ? (bad.some((i) => i.level === "error") ? "err" : "warn") : "";
@@ -91,17 +100,17 @@ export async function workflowPage(root, routeParams) {
         s("rect", { class: "box", width, height: Ht, rx: n.type === "start" || n.type === "end" ? 28 : 10 }),
         s("circle", { class: "nicon-bg", cx: 27, cy: Ht / 2, r: 20, fill: color }),
         s("g", { transform: `translate(11 ${Ht / 2 - 16}) scale(1.3333)`, "data-wf-icon": n.type }, s("path", { class: "nicon", d: glyph, stroke: color })),
-        s("text", { class: "t1", x: 54, y: 26 }, clip(n.name, Math.floor((width - 66) / 7))),
-        s("text", { class: "t2", x: 54, y: 45 }, clip(stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types), Math.floor((width - 62) / 6))),
+        s("text", { class: "t1", x: 54, y: 26 }, clip(n.name, Math.floor((textWidth - 66) / 7))),
+        s("text", { class: "t2", x: 54, y: 45 }, clip(stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types), Math.floor((textWidth - 62) / 6))),
         bad ? s("circle", { class: "vmark bad", cx: width - 12, cy: 12, r: 6 }) : null,
         s("title", {}, [info.label, ...(bad || []).map((i) => i.message), stat && stat.error ? `${stat.error.code}: ${stat.error.message}` : ""].filter(Boolean).join("\n")));
       if (W.hasInput(n)) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: Ht / 2, r: 6, "data-node": n.id }));
-      const ports = W.portsOf(n, types);
-      for (const port of ports) {
-        const at = portOut(n, port), x = at.x - n.x;
-        g.appendChild(s("circle", { class: `port port-out port-${port}`, cx: x, cy: at.y - n.y, r: 7, "data-node": n.id, "data-out-port": port }));
+      if (n.type === "jump") g.appendChild(s("circle", { class: "port port-goto", cx: width, cy: Ht / 2, r: 5 }));
+      for (const port of W.portsOf(n, types)) {
+        const at = W.portOffset(n, types, port);
+        g.appendChild(s("circle", { class: `port port-out port-${port}`, cx: at.x, cy: at.y, r: 7, "data-node": n.id, "data-out-port": port }));
         const label = W.portLabel(n, port);
-        if (label) g.appendChild(s("text", { class: "plabel", x, y: Ht + 19, "text-anchor": "middle" }, clip(label, 10)));
+        if (label && many) g.appendChild(s("text", { class: "plabel", x: width - 13, y: at.y + 4, "text-anchor": "end" }, clip(label, 10)));
       }
       gNodes.appendChild(g);
     }
@@ -117,7 +126,7 @@ export async function workflowPage(root, routeParams) {
     const r = svg.getBoundingClientRect();
     if (!st.model.nodes.length || !r.width || !r.height) return;
     const minx = Math.min(...st.model.nodes.map((n) => n.x)) - 30, maxx = Math.max(...st.model.nodes.map((n) => n.x + widthOf(n))) + 30;
-    const miny = Math.min(...st.model.nodes.map((n) => n.y)) - 60, maxy = Math.max(...st.model.nodes.map((n) => n.y + Ht)) + 50;
+    const miny = Math.min(...st.model.nodes.map((n) => n.y)) - 60, maxy = Math.max(...st.model.nodes.map((n) => n.y + heightOf(n))) + 50;
     view.k = Math.max(0.2, Math.min(1, r.width / (maxx - minx), r.height / (maxy - miny)));
     view.tx = (r.width - (maxx - minx) * view.k) / 2 - minx * view.k;
     view.ty = (r.height - (maxy - miny) * view.k) / 2 - miny * view.k;
@@ -126,15 +135,19 @@ export async function workflowPage(root, routeParams) {
   function centreOn(nodeId) {
     const n = W.getNode(st.model, nodeId), r = svg.getBoundingClientRect();
     if (!n) return;
-    view.tx = (r.width || 800) / 2 - (n.x + widthOf(n) / 2) * view.k; view.ty = (r.height || 400) / 2 - (n.y + Ht / 2) * view.k; applyView();
+    view.tx = (r.width || 800) / 2 - (n.x + widthOf(n) / 2) * view.k; view.ty = (r.height || 400) / 2 - (n.y + heightOf(n) / 2) * view.k; applyView();
   }
 
   function select(sel) { st.sel = sel; if (sel) st.tab = "node"; renderCanvas(); renderPanel(); }
-  function changed() { st.dirty = true; st.check = null; renderToolbar(); renderCanvas(); }
+  function changed() { st.dirty = true; st.check = null; W.separate(st.model, types); renderToolbar(); renderCanvas(); }
   function deleteSelection() {
     const sel = st.sel;
     if (!sel || !can("asset.write")) return;
-    if (sel.kind === "node") W.removeNode(st.model, sel.id); else W.removeEdge(st.model, sel.from, sel.port, sel.to);
+    if (sel.kind === "node") {
+      const lost = st.model.nodes.filter((n) => n.type === "jump" && n.config.target === sel.id);
+      if (lost.length) toast(`${lost.map((n) => n.name).join(", ")}: the Go To target was deleted. Choose another one.`, "info");
+      W.removeNode(st.model, sel.id);
+    } else W.removeEdge(st.model, sel.from, sel.port, sel.to);
     st.sel = null; changed(); renderPanel();
   }
 
@@ -256,7 +269,7 @@ export async function workflowPage(root, routeParams) {
   }
   function propertiesBody() {
     const sel = st.sel;
-    if (!sel) return h("p", { class: "help" }, "Drag a component onto the canvas, or click it. Drag from a dot under a step to another step to connect them. Click a step to configure it; Delete removes the selection.");
+    if (!sel) return h("p", { class: "help" }, "Drag a component onto the canvas, or click it. Drag from a dot on the right of a step to another step to connect them. Click a step to configure it; Delete removes the selection.");
     if (sel.kind === "edge") {
       const a = W.getNode(st.model, sel.from), b = W.getNode(st.model, sel.to);
       return h("div", {}, h("p", { "data-role": "edge-info" }, `Connection: ${a ? a.name : sel.from}${a && W.portLabel(a, sel.port) ? ` (${W.portLabel(a, sel.port)})` : ""} → ${b ? b.name : sel.to}`),
@@ -265,6 +278,9 @@ export async function workflowPage(root, routeParams) {
     const node = W.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That step no longer exists.");
     return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id],
+      checkJump: () => guard(async () => { st.check = await post(`/workflows/${id}/validate`, { spec: W.toSpec(st.model) }); renderCanvas(); renderPanel(); }),
+      chooseSession: () => openSessionPicker({ projectId: data.project_id, value: node.config.session_id,
+        onSelect: (ref, listed) => { sessions = listed; Object.assign(node.config, ref); changed(); renderPanel(); } }),
       chooseWorkflow: () => openWorkflowPicker({ projectId: data.project_id, excludeId: data.id, value: node.config.workflow_id, version: node.config.version,
         onSelect: (ref, published) => { workflows = published; Object.assign(node.config, ref); changed(); renderPanel(); } }) });
   }
@@ -471,7 +487,7 @@ export async function workflowPage(root, routeParams) {
   const ctl = (ic, label, action, handler) => h("button", { class: "btn small", type: "button", "data-action": action, title: label, "aria-label": label, on: { click: handler } }, icon(ic, 16));
   const controls = h("div", { class: "zoomctl", role: "toolbar", "aria-label": "Canvas controls" },
     ctl("zoomIn", "Zoom in", "zoom-in", () => zoom(1.2)), ctl("zoomOut", "Zoom out", "zoom-out", () => zoom(1 / 1.2)), h("span", { class: "sep" }),
-    ctl("fit", "Fit to screen", "fit", fit), ctl("layout", "Tidy layout", "tidy", () => { W.autoLayout(st.model); changed(); fit(); }));
+    ctl("fit", "Fit to screen", "fit", fit), ctl("layout", "Tidy layout", "tidy", () => { W.autoLayout(st.model, types); changed(); fit(); }));
   const splitter = h("div", { class: "splitter", role: "separator", "aria-orientation": "horizontal", tabindex: "0", "data-role": "splitter", title: "Drag to resize. Double-click to reset.", "aria-label": "Resize the properties panel" });
   const workspace = h("div", { class: "dworkspace", "data-role": "workspace" }, h("section", { class: "dcanvas" }, h("div", { class: "canvas-wrap" }, svg, controls)), splitter, panel);
   function setRatio(r) { st.ratio = clampRatio(r); panel.style.flexBasis = `${(st.ratio * 100).toFixed(1)}%`; }

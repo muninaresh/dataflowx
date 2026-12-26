@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_assets, routes_auth, routes_connections, routes_lineage, routes_mappings, routes_sessions, routes_workflows, workflow_service
+from . import routes_assets, routes_auth, routes_connections, routes_docs, routes_lineage, routes_mappings, routes_sessions, routes_workflows, workflow_service
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
@@ -52,6 +52,7 @@ app.include_router(routes_mappings.router)
 app.include_router(routes_lineage.router)
 app.include_router(routes_sessions.router)
 app.include_router(routes_workflows.router)
+app.include_router(routes_docs.router)
 
 
 @app.get("/api/v1/health")

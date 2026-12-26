@@ -2,6 +2,8 @@
 // Mirrors engine/workflow/model.py for ports and regions; the server's validation is the authority.
 export const LOOP_TYPES = ["for_each", "while", "until"];
 export const NODE_W = 190, NODE_H = 62;
+// M44: a component with several outputs shows them down its right side, each with its name inside the box.
+export const BRANCH_W = 256, ROW_H = 28;
 
 const copy = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
 export const byType = (catalogue) => Object.fromEntries(catalogue.components.map((c) => [c.type, c]));
@@ -35,17 +37,62 @@ export function portsOf(node, types) {
   }
   return info.outputs;
 }
+const manyOutputs = (node, types) => !!types && portsOf(node, types).length > 1;
+export function nodeSize(node, types) {
+  if (!manyOutputs(node, types)) return { w: NODE_W, h: NODE_H };
+  return { w: BRANCH_W, h: Math.max(NODE_H, portsOf(node, types).length * ROW_H + 12) };
+}
+/** Where an output sits, relative to the top left corner of its step: always on the right edge. */
+export function portOffset(node, types, port) {
+  const ports = portsOf(node, types), { w, h } = nodeSize(node, types);
+  const i = Math.max(0, ports.indexOf(port));
+  return { x: w, y: h / 2 + (i - (Math.max(1, ports.length) - 1) / 2) * ROW_H };
+}
+
+/**
+ * Steps saved before M44 (or a step that has just gained branches) can now cover a neighbour. Push the other step right
+ * or down until they are apart. Only pairs involving a step with several outputs are touched; returns how many moved.
+ */
+export function separate(model, types, gapX = 24, gapY = 10) {
+  const placed = [], moved = new Set();
+  for (const n of [...model.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const size = nodeSize(n, types);
+    for (let again = true; again;) {
+      again = false;
+      for (const p of placed) {
+        const other = nodeSize(p.node, types);
+        if (!manyOutputs(n, types) && !manyOutputs(p.node, types)) continue;
+        if (!(n.x < p.node.x + other.w + gapX && p.node.x < n.x + size.w + gapX && n.y < p.node.y + other.h + gapY && p.node.y < n.y + size.h + gapY)) continue;
+        if (n.x - p.node.x >= other.w / 2) n.x = p.node.x + other.w + gapX; else n.y = p.node.y + other.h + gapY;
+        moved.add(n.id); again = true;
+      }
+    }
+    placed.push({ node: n });
+  }
+  return moved.size;
+}
+
+/** M44: steps a Go To can name. The server's validation stays the authority (parallel branches, loop protection). */
+export function jumpTargets(model, jumpId) {
+  const owners = regions(model);
+  const region = (id) => Object.keys(owners).filter((o) => owners[o].has(id)).sort((a, b) => owners[a].size - owners[b].size)[0] || "";
+  return model.nodes.filter((n) => n.id !== jumpId && !["start", "catch"].includes(n.type))
+    .map((n) => ({ node: n, allowed: region(n.id) === region(jumpId) }));
+}
+
 export const hasInput = (node) => node.type !== "start" && node.type !== "catch";
 
 export function portLabel(node, port) {
   if (port === "out") return "";
   if (node.type === "switch") {
-    if (port === "default") return "default";
-    const c = (node.config.cases || []).find((x) => x.id === port);
-    return c ? String(c.value === "" ? "(empty)" : c.value) : port;
+    if (port === "default") return "Default";
+    const i = (node.config.cases || []).findIndex((x) => x.id === port);
+    if (i < 0) return port;
+    const value = node.config.cases[i].value;
+    return value === "" || value === undefined ? `Case ${i + 1}` : String(value);
   }
-  if (node.type === "parallel") return `branch ${port.slice(1)}`;
-  return port === "true" ? "True" : port === "false" ? "False" : port;
+  if (node.type === "parallel") return `Branch ${port.slice(1)}`;
+  return { true: "True", false: "False", body: "Loop", done: "Done" }[port] || port;
 }
 
 export function uniqueId(model, prefix) {
@@ -131,7 +178,7 @@ export function regions(model) {
 }
 
 /** The boundary drawn around each loop body / handler path: rectangles, outer ones first. */
-export function regionBoxes(model) {
+export function regionBoxes(model, types) {
   const all = regions(model);
   const boxes = [];
   for (const [owner, members] of Object.entries(all)) {
@@ -140,7 +187,7 @@ export function regionBoxes(model) {
     const inner = Object.entries(all).filter(([o, m]) => o !== owner && members.has(o) && m.size).length;
     const pad = 18 + inner * 14;
     const minx = Math.min(...nodes.map((n) => n.x)) - pad, miny = Math.min(...nodes.map((n) => n.y)) - pad - 14;
-    const maxx = Math.max(...nodes.map((n) => n.x + NODE_W)) + pad, maxy = Math.max(...nodes.map((n) => n.y + NODE_H + 24)) + pad - 18;
+    const maxx = Math.max(...nodes.map((n) => n.x + nodeSize(n, types).w)) + pad, maxy = Math.max(...nodes.map((n) => n.y + nodeSize(n, types).h + 24)) + pad - 18;
     const node = getNode(model, owner);
     boxes.push({ owner, kind: node.type === "catch" ? "handler" : "loop", x: minx, y: miny, w: maxx - minx, h: maxy - miny, depth: inner,
       label: node.type === "catch" ? `Error handler: ${node.name}` : `Loop body: ${node.name}` });
@@ -162,7 +209,7 @@ export function edgeKind(model, edge) {
 }
 
 /** Left-to-right layers following the links; loop bodies and handlers sit below. */
-export function autoLayout(model) {
+export function autoLayout(model, types) {
   const members = regions(model);
   const depthOf = (id) => Object.values(members).filter((m) => m.has(id)).length;
   const column = {};
@@ -175,14 +222,33 @@ export function autoLayout(model) {
   };
   const targets = new Set(model.edges.map((e) => e.to));
   for (const n of model.nodes) if (!targets.has(n.id)) visit(n.id, 0, new Set());
-  const used = {};
-  for (const n of model.nodes) {
-    const col = column[n.id] || 0, row = depthOf(n.id) + (n.type === "catch" ? 2 : 0);
-    const key = `${col}:${row}`;
-    used[key] = (used[key] || 0) + 1;
-    n.x = 40 + col * 240;
-    n.y = 60 + row * 220 + (used[key] - 1) * 110;
+  // column by column, each cell filled from top to bottom in the order of the outputs that lead to it
+  const columns = [];
+  for (const n of model.nodes) (columns[column[n.id] || 0] = columns[column[n.id] || 0] || []).push(n);
+  const done = new Set();
+  const from = (n) => {
+    const e = model.edges.find((x) => x.to === n.id && done.has(x.from));
+    if (!e) return [Infinity, 0];
+    const a = getNode(model, e.from);
+    return [a.y, types ? portsOf(a, types).indexOf(e.port) : 0];
+  };
+  let x = 40;
+  for (const list of columns) {
+    if (!list) continue;
+    const keyed = list.map((n, i) => [from(n), i, n]).sort((a, b) => (a[0][0] - b[0][0]) || (a[0][1] - b[0][1]) || a[1] - b[1]);
+    const next = {};
+    let widest = NODE_W;
+    for (const [, , n] of keyed) {
+      const row = depthOf(n.id) + (n.type === "catch" ? 2 : 0), size = nodeSize(n, types);
+      n.x = x;
+      n.y = next[row] === undefined ? 60 + row * 220 : next[row];
+      next[row] = n.y + size.h + 48;
+      widest = Math.max(widest, size.w);
+    }
+    for (const n of list) done.add(n.id);
+    x += widest + 56;
   }
+  if (types) separate(model, types);
 }
 
 export function summary(node, model, types) {
@@ -202,7 +268,7 @@ export function summary(node, model, types) {
     case "catch": return c.scope === "nodes" ? `${(c.nodes || []).length} step(s)` : "whole workflow";
     case "set_variable": return (c.assignments || []).map((a) => a.name).filter(Boolean).join(", ") || "nothing set";
     case "call_workflow": return c.workflow_id ? `${c.wait === false ? "starts" : "calls"} ${c.workflow_name || "a workflow"}` : "no workflow";
-    case "run_session": return c.session_id ? "session selected" : "no session";
+    case "run_session": return c.session_id ? c.session_name || "session selected" : "no session";
     default: return (types[node.type] || {}).label || node.type;
   }
 }

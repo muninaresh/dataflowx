@@ -1,5 +1,69 @@
 # DataFlowX – implementation notes
 
+## Version M44: Workflow Canvas Layout, Go To Connections and Session Selector
+
+**Previous version:** M43. **Implemented:** 26 December 2026.
+
+### Release overview
+Branching and loop components show their outputs on the right, Go To draws its own connection, Run Session picks a published session by folder, and the application has a Documentation page. No migration, no new component, no change to the engine or to saved workflow formats.
+
+### Branching and loop components
+One geometry function (`nodeSize` / `portOffset` in `frontend/js/workflow_model.js`) places the outputs of all six. Each output is on the right edge with its name inside the box; the step is 256 px wide and grows by 28 px per output.
+- **Parallel Paths:** "Branch 1" to "Branch N", 2 to 10 as before, set in Properties.
+- **Switch Case:** each case shows its value, or "Case N" while empty; "Default" is last. Add and remove work as before.
+- **Decision (If-Else):** "True" and "False".
+- **For Each Loop:** "Loop" (body) and "Done" (after the loop).
+- **While Loop:** "Loop" and "Done"; condition checked before each pass, as before.
+- **Until Loop:** "Loop" and "Done"; runs until the condition is true, as before.
+
+Saved port ids (`b1`, `c1`, `default`, `true`, `body`, `done`...) are unchanged. Because these steps are larger, a layout saved earlier is opened with covered steps moved right or down; this is stored only if you save. Tidy uses the new sizes and orders branches from top to bottom.
+
+### Go To / Jump To
+Choosing a target draws a blue dashed arrow to it. The arrow is derived from `config.target`, which the engine already follows, so there is one connection per Go To, it moves when the choice changes and it cannot be duplicated. Steps in another loop or handler are listed but disabled; choosing a target runs the server validation at once (parallel branches, backward jump without a Decision or Switch). Deleting the target clears the choice and says so.
+
+### Run Session
+**Choose a Published Session** opens the same folder selector as Call Workflow (breadcrumb, subfolders, Cancel / Select Session). A session is "published" when the mapping version it would run exists (its pinned version, else the latest). Only those are listed. The step stores `session_id` (what runs), plus `session_name`, `folder_id`, `folder_path` for display. A deleted or unpublished session is reported on the step.
+
+### Documentation page
+New sidebar item showing README.md and NOTES.md, read on every request and not cached. Before M44 the application had no README or documentation view. Separately, the M42 release left README.md at "Current version: M41": its NOTES heading did not use the `## Version M<n>` form that `tests/test_docs_sync.py` checks. M43 corrected that; M44 adds a test that the README has a "What's new" section for the newest version.
+
+### Frontend changes
+`workflow_model.js`, `workflow_designer.js`, `workflow_props.js`, `workflow_picker.js` (now serves both selectors), `workflow.css`, `app.js`, `index.html`.
+
+### Backend and API changes
+- `GET /projects/{id}/sessions` also returns `published_label` (null = not published).
+- Validation adds the warning `UNPUBLISHED_SESSION`. It is a warning so that existing workflows still start.
+- New `GET /api/v1/documentation/readme|notes` (signed-in users; fixed file list; `Cache-Control: no-store`).
+- `backend/Dockerfile` copies README.md and NOTES.md; `docker-compose.yml` mounts them.
+
+### Database changes
+None.
+
+### Files created
+`backend/app/routes_docs.py`, `frontend/js/markdown.js`, `frontend/js/docs_page.js`, `frontend/css/docs.css`, `samples/m44_orchestration_test.json`, `tests/api_smoke_workflows_m44.py`, `tests/browser/m44_ui.py`, `tests/ui/workflow_m44.test.js`, `tests/test_workflow_m44.py`.
+
+### Files modified
+`frontend/js/workflow_model.js`, `workflow_designer.js`, `workflow_props.js`, `workflow_picker.js`, `app.js`, `frontend/css/workflow.css`, `frontend/index.html`, `backend/app/main.py`, `routes_sessions.py`, `routes_workflows.py`, `backend/Dockerfile`, `docker-compose.yml`, `tests/test_docs_sync.py`, `README.md`, `NOTES.md`, `docs/WORKFLOWS.md`.
+
+### New test cases
+Test workflow **M44_Workflow_Orchestration_Enhancements_Test** (`samples/m44_orchestration_test.json`): Parallel Paths (3), Switch (3 cases and Default), Decision, For Each, While, Until, Go To and Run Session. The live script creates it in a new project with a session two folders deep. To use it by hand, create it in a test project and choose a session in the Run Session step.
+
+### Regression testing results
+PostgreSQL 16, Chromium at 1912 x 927.
+- UI (`node --test tests/ui/*.test.js`): 732 / 732 (727 before, 5 new).
+- Python (`pytest tests`): 1,908 passed, 131 skipped, 1 failed (in a run without the intermittent failure below). The failure, `test_no_sample_file_is_left_outside_the_two_folders`, is the same on M42 and M43. `test_lookup_m30.py` `Persistent` tests also fail intermittently, as before.
+- Live workflow checks: M44 20/20, M43 27/27, M42 22/22, M41 56/56.
+- Browser: M44 32/32, M43 16/16, M41 48/48.
+- Other API smoke scripts passed except `m12`, `m33`, `mysql`, `pg` and `reshape`, which fail with the same checks on unchanged M43 in this environment (`mysql` and `pg` report that their demo database secrets are not set).
+- Issues found and fixed while testing: the arrow definition displaced the canvas view group (caught by an M41 UI test); two interface texts still said outputs are underneath.
+- Not run: the 131 skipped tests, MySQL / MariaDB, Docker Compose, and the older browser scripts before M41.
+
+### Known limitations
+- Connection lines are curves without obstacle routing: a long or backward line can pass over other steps.
+- A step outside the six (Go To, Catch and single-output steps) keeps its size.
+- Release notes are long; the Documentation page renders the Markdown these two files use, not all of Markdown.
+- Links from the documents to source files are shown as text.
+
 ## Version M43: Workflow Orchestration Enhancements
 
 **Previous version:** M42. **Implemented:** 26 December 2026. No migration, no new API endpoint, no new status value, no new workflow component.

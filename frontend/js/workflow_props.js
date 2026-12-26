@@ -36,7 +36,6 @@ export function nodeProperties(ctx) {
   const expr = (key, label, placeholder, help) => row(label, h("textarea", { rows: 2, value: c[key] || "", placeholder, "data-prop": key, spellcheck: "false", on: { input: (e) => set(key)(e.target.value) } }), help);
   const number = (key, label, help, attrs = {}) => row(label, input(c[key], set(key), { "data-prop": key, inputmode: "numeric", ...attrs }), help);
   const variableHint = () => h("p", { class: "help", "data-role": "wf-names" }, "Expressions use $name. Available here: ", namesInScope(model, node.id).map((n) => `$${n}`).join(", "));
-  const steps = (filter) => model.nodes.filter((n) => n.id !== node.id && filter(n)).map((n) => [n.id, `${n.name} (${types[n.type].label})`]);
   const branchList = () => h("ul", { class: "wf-branches", "data-role": "branches" }, W.portsOf(node, types).map((port) => {
     const e = model.edges.find((x) => x.from === node.id && x.port === port);
     return h("li", {}, h("strong", {}, W.portLabel(node, port) || "next"), " → ", e ? (W.getNode(model, e.to) || {}).name : h("em", {}, "not connected"));
@@ -89,8 +88,7 @@ export function nodeProperties(ctx) {
     row("Time unit", select(c.unit, [["seconds", "Seconds"], ["minutes", "Minutes"], ["hours", "Hours"]], set("unit"), { "data-prop": "unit" })),
     h("p", { class: "help" }, "A waiting run is saved in the database and holds no worker.")));
   if (t === "jump") out.push(section("Configuration",
-    row("Target step", select(c.target, [["", "Choose a step…"], ...steps((n) => !["start", "catch"].includes(n.type))], setAndRedraw("target"), { "data-prop": "target" }),
-      "In the same loop body or path as this Jump.")),
+    row("Target step", jumpSelect(ctx, c), "Choosing a step connects to it. It must be in the same loop body or path as this Jump.")),
     section("Advanced Settings", number("max_jumps", "Maximum jumps per run", "Loop protection: the run fails with JUMP_LIMIT beyond this.")));
   if (t === "terminate") out.push(section("Configuration",
     row("Final status", select(c.status, [["failed", "Failed"], ["succeeded", "Succeeded"], ["cancelled", "Cancelled"], ["aborted", "Aborted"]], set("status"), { "data-prop": "status" })),
@@ -162,8 +160,7 @@ export function nodeProperties(ctx) {
       section("Outputs", mapping(outputs, "outputs", "+ output", "from", (a) => [select(a.name, [["", "variable…"], ...model.variables.map((v) => [v.name, v.name])], (v) => { a.name = v; ctx.changed(); }, { "data-map": "variable", "aria-label": "Variable" }), text(a, "from", "child output")])));
   }
   if (t === "run_session") out.push(
-    section("Configuration", row("Session", select(c.session_id, [["", "Choose a session…"], ...ctx.sessions.map((s) => [s.id, s.name])], set("session_id"), { "data-prop": "session_id" }),
-      "Runs the session's published mapping with its own parameters."),
+    section("Configuration", sessionTarget(ctx, c),
       row("Store the run status in", select(c.status_variable, [["", "(nowhere)"], ...model.variables.map((v) => [v.name, v.name])], set("status_variable"), { "data-prop": "status_variable" }))),
     section("Error Handling", number("retries", "Retries", "0 to 10. Only use retries when running the mapping twice is safe."), number("retry_interval_seconds", "Retry interval (seconds)", "The run waits without holding a worker.")),
     section("Advanced Settings", checkbox(c.rerun_if_interrupted, "Run again if the service restarts while it is running", set("rerun_if_interrupted"), { "data-prop": "rerun_if_interrupted" })));
@@ -188,6 +185,35 @@ function callTarget(ctx, c) {
       : h("small", { class: "help", "data-role": "call-none" }, "No workflow selected."),
     missing ? h("small", { class: "bad", "data-role": "call-unavailable" }, "This workflow is deleted or has no published version any more. Choose another one.") : null,
     h("button", { class: "btn", type: "button", "data-action": "choose-workflow", on: { click: () => ctx.chooseWorkflow && ctx.chooseWorkflow() } }, c.workflow_id ? "Change workflow…" : "Choose a Published Workflow"));
+}
+
+function jumpSelect(ctx, c) {
+  const { model, node, types } = ctx;
+  const targets = W.jumpTargets(model, node.id);
+  const count = {};
+  for (const t of targets) count[t.node.name] = (count[t.node.name] || 0) + 1;
+  const gone = c.target && !targets.some((t) => t.node.id === c.target);
+  return h("select", { value: c.target || "", "data-prop": "target", on: { change: (e) => { c.target = e.target.value; ctx.changed(); ctx.redraw(); if (c.target && ctx.checkJump) ctx.checkJump(); } } },
+    h("option", { value: "" }, "Choose a step…"),
+    targets.map((t) => h("option", { value: t.node.id, disabled: !t.allowed && t.node.id !== c.target },
+      `${t.node.name} (${types[t.node.type].label})${count[t.node.name] > 1 ? ` · ${t.node.id}` : ""}${t.allowed ? "" : " — other loop or handler"}`)),
+    gone ? h("option", { value: c.target }, "(missing step)") : null);
+}
+
+/** M44: the chosen session and the button that opens the folder-based selector. */
+function sessionTarget(ctx, c) {
+  const known = ctx.sessions ? ctx.sessions.find((s) => s.id === c.session_id) : null;
+  const name = (known && known.name) || c.session_name || c.session_id;
+  const problem = !c.session_id || !ctx.sessions ? null : !known ? "This session is deleted or no longer in this project. Choose another one."
+    : known.published_label === null ? "This session's mapping has no published version, so the step would fail. Publish the mapping or choose another session." : null;
+  return h("div", { class: "field wf-call", "data-prop": "session_id" },
+    h("span", { class: "flabel" }, "Session"),
+    c.session_id ? h("div", { class: "wf-call-target", "data-role": "session-target" }, workflowIcon("run_session", { size: 26 }),
+      h("span", {}, h("strong", {}, name), h("small", { class: "help" }, [c.folder_path || ROOT_LABEL, known && known.mapping_name].filter(Boolean).join(" · "))))
+      : h("small", { class: "help", "data-role": "session-none" }, "No session selected."),
+    problem ? h("small", { class: "bad", "data-role": "session-unavailable" }, problem) : null,
+    h("button", { class: "btn", type: "button", "data-action": "choose-session", on: { click: () => ctx.chooseSession && ctx.chooseSession() } }, c.session_id ? "Change session…" : "Choose a Published Session"),
+    h("small", { class: "help" }, "Runs the session's published mapping with its own parameters."));
 }
 
 /** The workflow's own settings: parameters and variables. */

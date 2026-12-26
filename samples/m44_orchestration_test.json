@@ -1,0 +1,560 @@
+{
+ "workflow_version": "1.0",
+ "description": "M44_Workflow_Orchestration_Enhancements_Test. Choose a published session in the Run Session step before running.",
+ "parameters": [
+  {
+   "name": "priority",
+   "type": "string",
+   "default": "high"
+  },
+  {
+   "name": "skip_extra",
+   "type": "boolean",
+   "default": true
+  }
+ ],
+ "variables": [
+  {
+   "name": "p1",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "p2",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "p3",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "route",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "records",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "w",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "u",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "extra",
+   "type": "string",
+   "default": "skipped"
+  },
+  {
+   "name": "load_status",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "split",
+   "type": "parallel",
+   "name": "Parallel Paths",
+   "config": {
+    "branches": 3,
+    "failure_policy": "fail_fast"
+   }
+  },
+  {
+   "id": "task_1",
+   "type": "set_variable",
+   "name": "Task A",
+   "config": {
+    "assignments": [
+     {
+      "name": "p1",
+      "expression": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "task_2",
+   "type": "set_variable",
+   "name": "Task B",
+   "config": {
+    "assignments": [
+     {
+      "name": "p2",
+      "expression": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "task_3",
+   "type": "set_variable",
+   "name": "Task C",
+   "config": {
+    "assignments": [
+     {
+      "name": "p3",
+      "expression": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "join",
+   "type": "merge",
+   "name": "Merge",
+   "config": {
+    "policy": "all",
+    "on_failure": "fail",
+    "cancel_remaining": true
+   }
+  },
+  {
+   "id": "route",
+   "type": "switch",
+   "name": "Switch Case",
+   "config": {
+    "expression": "$priority",
+    "case_insensitive": false,
+    "cases": [
+     {
+      "id": "c1",
+      "value": "high"
+     },
+     {
+      "id": "c2",
+      "value": "medium"
+     },
+     {
+      "id": "c3",
+      "value": "low"
+     }
+    ]
+   }
+  },
+  {
+   "id": "high",
+   "type": "set_variable",
+   "name": "Route high",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'high'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "medium",
+   "type": "set_variable",
+   "name": "Route medium",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'medium'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "low",
+   "type": "set_variable",
+   "name": "Route low",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'low'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "other",
+   "type": "set_variable",
+   "name": "Route other",
+   "config": {
+    "assignments": [
+     {
+      "name": "route",
+      "expression": "'other'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "each",
+   "type": "for_each",
+   "name": "For Each record",
+   "config": {
+    "source": "list",
+    "items": [
+     "r1",
+     "r2",
+     "r3"
+    ],
+    "item_variable": "item",
+    "index_variable": "index",
+    "mode": "sequential",
+    "max_iterations": 100
+   }
+  },
+  {
+   "id": "count_item",
+   "type": "set_variable",
+   "name": "Count record",
+   "config": {
+    "assignments": [
+     {
+      "name": "records",
+      "expression": "$records + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "wloop",
+   "type": "while",
+   "name": "While Loop",
+   "config": {
+    "condition": "$w < 3",
+    "max_iterations": 10,
+    "index_variable": "w_index"
+   }
+  },
+  {
+   "id": "w_step",
+   "type": "set_variable",
+   "name": "While step",
+   "config": {
+    "assignments": [
+     {
+      "name": "w",
+      "expression": "$w + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "uloop",
+   "type": "until",
+   "name": "Until Loop",
+   "config": {
+    "condition": "$u >= 2",
+    "max_iterations": 10,
+    "check": "after",
+    "index_variable": "u_index"
+   }
+  },
+  {
+   "id": "u_step",
+   "type": "set_variable",
+   "name": "Until step",
+   "config": {
+    "assignments": [
+     {
+      "name": "u",
+      "expression": "$u + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "check",
+   "type": "decision",
+   "name": "Skip the extra step?",
+   "config": {
+    "condition": "$skip_extra"
+   }
+  },
+  {
+   "id": "goto",
+   "type": "jump",
+   "name": "Go To load",
+   "config": {
+    "target": "load",
+    "max_jumps": 5
+   }
+  },
+  {
+   "id": "extra",
+   "type": "set_variable",
+   "name": "Extra step",
+   "config": {
+    "assignments": [
+     {
+      "name": "extra",
+      "expression": "'ran'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "load",
+   "type": "run_session",
+   "name": "Run Session",
+   "config": {
+    "session_id": "",
+    "retries": 0,
+    "retry_interval_seconds": 30,
+    "rerun_if_interrupted": false,
+    "status_variable": "load_status"
+   }
+  },
+  {
+   "id": "end",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "route",
+     "records",
+     "w",
+     "u",
+     "extra",
+     "load_status"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "split",
+   "port": "b1",
+   "to": "task_1"
+  },
+  {
+   "from": "task_1",
+   "port": "out",
+   "to": "join"
+  },
+  {
+   "from": "split",
+   "port": "b2",
+   "to": "task_2"
+  },
+  {
+   "from": "task_2",
+   "port": "out",
+   "to": "join"
+  },
+  {
+   "from": "split",
+   "port": "b3",
+   "to": "task_3"
+  },
+  {
+   "from": "task_3",
+   "port": "out",
+   "to": "join"
+  },
+  {
+   "from": "route",
+   "port": "c1",
+   "to": "high"
+  },
+  {
+   "from": "high",
+   "port": "out",
+   "to": "each"
+  },
+  {
+   "from": "route",
+   "port": "c2",
+   "to": "medium"
+  },
+  {
+   "from": "medium",
+   "port": "out",
+   "to": "each"
+  },
+  {
+   "from": "route",
+   "port": "c3",
+   "to": "low"
+  },
+  {
+   "from": "low",
+   "port": "out",
+   "to": "each"
+  },
+  {
+   "from": "route",
+   "port": "default",
+   "to": "other"
+  },
+  {
+   "from": "other",
+   "port": "out",
+   "to": "each"
+  },
+  {
+   "from": "each",
+   "port": "body",
+   "to": "count_item"
+  },
+  {
+   "from": "wloop",
+   "port": "body",
+   "to": "w_step"
+  },
+  {
+   "from": "uloop",
+   "port": "body",
+   "to": "u_step"
+  },
+  {
+   "from": "start",
+   "port": "out",
+   "to": "split"
+  },
+  {
+   "from": "join",
+   "port": "out",
+   "to": "route"
+  },
+  {
+   "from": "each",
+   "port": "done",
+   "to": "wloop"
+  },
+  {
+   "from": "wloop",
+   "port": "done",
+   "to": "uloop"
+  },
+  {
+   "from": "uloop",
+   "port": "done",
+   "to": "check"
+  },
+  {
+   "from": "check",
+   "port": "true",
+   "to": "goto"
+  },
+  {
+   "from": "check",
+   "port": "false",
+   "to": "extra"
+  },
+  {
+   "from": "extra",
+   "port": "out",
+   "to": "load"
+  },
+  {
+   "from": "load",
+   "port": "out",
+   "to": "end"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 200
+  },
+  "split": {
+   "x": 300,
+   "y": 200
+  },
+  "task_1": {
+   "x": 620,
+   "y": 60
+  },
+  "task_2": {
+   "x": 620,
+   "y": 200
+  },
+  "task_3": {
+   "x": 620,
+   "y": 340
+  },
+  "join": {
+   "x": 880,
+   "y": 200
+  },
+  "route": {
+   "x": 1140,
+   "y": 200
+  },
+  "high": {
+   "x": 1470,
+   "y": 20
+  },
+  "medium": {
+   "x": 1470,
+   "y": 120
+  },
+  "low": {
+   "x": 1470,
+   "y": 220
+  },
+  "other": {
+   "x": 1470,
+   "y": 320
+  },
+  "each": {
+   "x": 1750,
+   "y": 200
+  },
+  "count_item": {
+   "x": 2040,
+   "y": 420
+  },
+  "wloop": {
+   "x": 2320,
+   "y": 200
+  },
+  "w_step": {
+   "x": 2610,
+   "y": 420
+  },
+  "uloop": {
+   "x": 2890,
+   "y": 200
+  },
+  "u_step": {
+   "x": 3180,
+   "y": 420
+  },
+  "check": {
+   "x": 3460,
+   "y": 200
+  },
+  "goto": {
+   "x": 3780,
+   "y": 100
+  },
+  "extra": {
+   "x": 3780,
+   "y": 300
+  },
+  "load": {
+   "x": 4050,
+   "y": 200
+  },
+  "end": {
+   "x": 4330,
+   "y": 200
+  }
+ }
+}

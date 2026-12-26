@@ -45,6 +45,8 @@ services:
     volumes:
       - "./samples:/data"
       - "./frontend:/app/frontend:ro"   # edit the UI without rebuilding
+      - "./README.md:/app/README.md:ro"   # shown by the Documentation page
+      - "./NOTES.md:/app/NOTES.md:ro"
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
