@@ -11,7 +11,7 @@ A workflow is a graph of steps inside a project: branches, parallel paths, loops
 
 Project > **Workflows** > New (empty, or one of the three test workflows). In the designer, click or drag a component from the left palette, drag from a dot on a step to another step to connect them, and click a step to configure it. The panel below has **Properties**, **Workflow** (parameters and variables), **Validation** (click a message to go to the step) and **Run** (parameter values, start, Stop, status colours, errors, outputs, log, recent runs). Save creates a new revision; Run saves first and runs the latest revision.
 
-A step's input is on its left. A single output is on its right; several outputs (True / False, cases, branches, body / done) are underneath. An output holds one connection: connecting it again moves the link.
+A step's input is on its left. Every output is on its right; several outputs (True / False, cases, branches, Loop / Done) are stacked there, each with its name. An output holds one connection: connecting it again moves the link.
 
 ## Components
 
@@ -56,6 +56,10 @@ Error codes from the engine: `EXPRESSION_ERROR`, `VALUE_ERROR`, `COLLECTION_ERRO
 `call_workflow`: `workflow_id`, `version` (`latest` or a number), `wait`, `params` (child parameter and expression), `outputs` (variable and child output). Error codes: `CHILD_FAILED`, `CHILD_NOT_FOUND`, `CHILD_PARAMETERS`, `CHILD_DEPTH_LIMIT`.
 
 Choose the child with **Choose a Published Workflow**: folders, breadcrumb, then the published workflows of that folder. The step keeps `workflow_id` (what runs) and, for display, `workflow_name`, `folder_id`, `folder_path`. Validation refuses a child that is deleted or unpublished, a version that was never published, and circular calls.
+
+## Canvas, Go To and Run Session (M44)
+
+The input is on the left and every output on the right; Parallel Paths, Switch, Decision and the loops name each output inside the step. A Go To is drawn as an arrow to its target (`config.target`). **Choose a Published Session** browses folders; a session is published when the mapping version it would run exists.
 
 ## Stop and Run history (M43)
 

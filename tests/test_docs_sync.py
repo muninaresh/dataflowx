@@ -22,6 +22,13 @@ class DocsInSync(unittest.TestCase):
         self.assertTrue(m, "README.md must contain the line '**Current version: Mnn**'")
         self.assertEqual(int(m.group(1)), max(notes_versions()), "README and the newest NOTES.md entry name different versions")
 
+    def test_readme_says_what_is_new_in_the_newest_version(self):
+        # M44: M42 was written under another heading style and left the README stale while every check passed
+        newest = max(notes_versions())
+        self.assertIn(f"## What's new in M{newest}\n", README)
+        first = re.search(r"^## (.+)$", NOTES, re.M).group(1)
+        self.assertTrue(first.startswith(f"Version M{newest}"), f"the first NOTES.md section must be '## Version M{newest}: ...', found '{first}'")
+
     def test_the_newest_notes_entry_is_the_first_one(self):
         v = notes_versions()
         self.assertEqual(v[0], max(v), "NOTES.md keeps the newest milestone first")

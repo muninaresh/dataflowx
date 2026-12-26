@@ -5,6 +5,7 @@ import { loginPage, explorePage, projectArea, connectionsPage, runsPage, session
 import { designerPage } from "./designer.js";
 import { lineagePage } from "./lineage.js";
 import { workflowPage } from "./workflow_designer.js";
+import { docsPage } from "./docs_page.js";
 import { icon, initials, errorState } from "./components.js";
 
 const ROUTES = [
@@ -14,6 +15,7 @@ const ROUTES = [
   [/^#\/runs(?:\/([A-Za-z0-9-]+))?$/, runsPage],
   [/^#\/project\/([A-Za-z0-9-]+)(?:\/([a-z]+))?(?:\/([A-Za-z0-9-]+))?$/, projectArea],
   [/^#\/lineage$/, lineagePage],
+  [/^#\/docs(?:\/([a-z]+))?$/, docsPage],
   [/^#\/mapping\/([A-Za-z0-9-]+)(?:\?node=([^&]+))?$/, designerPage],
   [/^#\/session\/([A-Za-z0-9-]+)$/, sessionPage],
   [/^#\/workflow\/([A-Za-z0-9-]+)(?:\/run\/([A-Za-z0-9-]+))?$/, workflowPage],
@@ -33,6 +35,7 @@ const NAV = [
   { key: "connections", label: "Connections", href: "#/connections", icon: "plug", match: /^#\/connections/ },
   { key: "runs", label: "Run history", href: "#/runs", icon: "history", match: /^#\/runs/ },
   { key: "lineage", label: "Data Lineage", href: "#/lineage", icon: "lineage", match: /^#\/lineage/ },
+  { key: "docs", label: "Documentation", href: "#/docs", icon: "book", match: /^#\/docs/ },
 ];
 
 function shell(content, wide) {

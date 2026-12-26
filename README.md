@@ -3,7 +3,16 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M43** (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M44** (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+
+## What's new in M44
+
+- Parallel Paths, Switch, Decision, For Each, While and Until show their outputs on the right, with names; the step grows with the number of branches.
+- Go To / Jump To: choose a target from the list and the connection is drawn for you.
+- Run Session: **Choose a Published Session** browses folders, then sessions whose mapping is published.
+- **Documentation** in the sidebar shows this README and the release notes.
+
+No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector).
 
 ## Workflow orchestration (M43)
 
@@ -36,6 +45,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M44 | **Workflow canvas layout**: right-side branch outputs, Go To connections, published session selector, Documentation page | [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector), sample `samples/m44_orchestration_test.json` |
 | M43 | **Workflow orchestration enhancements**: Stop, component icons, workflow runs in Run history, folder-based published workflow selector | [NOTES.md](NOTES.md#version-m43-workflow-orchestration-enhancements), samples `samples/m43_orchestration_test.json`, `samples/m43_child_test.json` |
 | M42 | Workflow publishing, restart and recovery, Call Workflow, Cancel / Terminate | [NOTES.md](NOTES.md#m42--workflow-orchestration-enhancements) |
 | M41 | **Workflow orchestration**: Workflow Designer, background execution engine, 16 control-flow components, validation, error handling, three test workflows | [NOTES.md](NOTES.md#version-m41-workflow-orchestration-components), [docs/WORKFLOWS.md](docs/WORKFLOWS.md), sample `samples/m41_orchestration_integration_test.json` |

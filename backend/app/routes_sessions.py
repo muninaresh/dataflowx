@@ -112,7 +112,10 @@ def list_sessions(project_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
         return conn.execute(
             "SELECT t.id, t.folder_id, t.name, t.description, t.mapping_id, m.name AS mapping_name, t.version_label, t.updated_at, "
             "(SELECT e.status FROM executions e WHERE e.task_id = t.id AND e.organization_id = t.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_status, "
-            "(SELECT e.started_at FROM executions e WHERE e.task_id = t.id AND e.organization_id = t.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_run_at "
+            "(SELECT e.started_at FROM executions e WHERE e.task_id = t.id AND e.organization_id = t.organization_id ORDER BY e.started_at DESC LIMIT 1) AS last_run_at, "
+            # M44: the mapping version a run of this session would use (the pinned one, else the latest); null = not published
+            "(SELECT v.label FROM mapping_versions v WHERE v.mapping_id = t.mapping_id AND v.organization_id = t.organization_id "
+            "AND (t.version_label IS NULL OR v.label = t.version_label) ORDER BY v.published_at DESC LIMIT 1) AS published_label "
             "FROM mapping_tasks t JOIN mappings m ON m.id = t.mapping_id AND m.organization_id = t.organization_id "
             "WHERE t.project_id = %s AND t.organization_id = %s ORDER BY t.name", (project_id, ctx.org_id)).fetchall()
 

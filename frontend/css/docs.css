@@ -1,0 +1,7 @@
+/* M44: the Documentation page. */
+.docview { padding: 20px 28px; max-width: 1100px; line-height: 1.55; overflow-wrap: anywhere; }
+.docview h2, .docview h3, .docview h4 { margin: 22px 0 8px; scroll-margin-top: 16px; }
+.docview pre { overflow-x: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.docview code { font-size: .92em; }
+.docview .tablewrap { overflow-x: auto; margin: 8px 0 12px; }
+.docview .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-decoration: underline; }
