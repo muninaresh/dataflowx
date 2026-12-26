@@ -1,5 +1,13 @@
 # DataFlowX – implementation notes
 
+## Version M45: AI Agent platform, Builder module
+
+**Added:** AI Agent page (Builder active; Analyser and Fixer disabled). Natural-language requests become real mappings, sessions and workflows with preview and approval.
+**Files:** `engine/builder/` (provider, prompt, mapping and workflow compilers), `backend/app/routes_agent.py`, `builder_service.py`, `builder_context.py`, `frontend/js/agent.js`, `agent_logic.js`, `frontend/css/agent.css`; small edits to `main.py`, `app.js`, `index.html`, `docker-compose.yml`.
+**API:** `GET /agent/status`, `POST /projects/{id}/agent/chat`, `POST /projects/{id}/agent/build`. No migration, no new dependency.
+**Tests:** `tests/test_builder_m45.py`, `tests/ui/m45.test.js`, `tests/api_smoke_builder.py` (with a scripted stand-in provider; no real AI model was tested).
+**Limits and setup:** [docs/AI_BUILDER.md](docs/AI_BUILDER.md).
+
 ## Version M44: Workflow Canvas Layout, Go To Connections and Session Selector
 
 **Previous version:** M43. **Implemented:** 26 December 2026.
