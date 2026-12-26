@@ -1,0 +1,91 @@
+{
+ "key": "m1",
+ "name": "M45_AI_BUILDER_CUSTOMER_LOAD",
+ "description": "MySQL customers: drop null ids, keep active, add age, look up master, load PostgreSQL (M45 test mapping)",
+ "steps": [
+  {
+   "id": "src",
+   "type": "source",
+   "inputs": [],
+   "config": {
+    "connection": "db_CUSTOMER",
+    "object": "dfx_mysql_demo.customers"
+   }
+  },
+  {
+   "id": "flt_id",
+   "type": "filter",
+   "inputs": [
+    "src"
+   ],
+   "config": {
+    "condition": "CUSTOMER_ID IS NOT NULL"
+   }
+  },
+  {
+   "id": "flt_active",
+   "type": "filter",
+   "inputs": [
+    "flt_id"
+   ],
+   "config": {
+    "condition": "ACTIVE_FLAG = 'Y'"
+   }
+  },
+  {
+   "id": "exp_age",
+   "type": "expression",
+   "inputs": [
+    "flt_active"
+   ],
+   "config": {
+    "add": [
+     {
+      "name": "CUSTOMER_AGE",
+      "expr": "DATE_DIFF(CURRENT_DATE(), DATE_OF_BIRTH, 'YEAR')",
+      "type": "integer"
+     }
+    ]
+   }
+  },
+  {
+   "id": "lkp_master",
+   "type": "lookup",
+   "inputs": [
+    "exp_age"
+   ],
+   "config": {
+    "source": {
+     "connection": "db_POSTGRES",
+     "object": "public.customer_master"
+    },
+    "conditions": [
+     {
+      "input": "CUSTOMER_ID",
+      "operator": "=",
+      "lookup": "customer_id"
+     }
+    ],
+    "return_fields": [
+     {
+      "field": "segment"
+     }
+    ],
+    "multiple_match": "first",
+    "no_match": "null"
+   }
+  },
+  {
+   "id": "tgt",
+   "type": "target",
+   "inputs": [
+    "lkp_master"
+   ],
+   "config": {
+    "connection": "db_POSTGRES",
+    "object": "public.customer_target",
+    "strategy": "append"
+   }
+  }
+ ]
+}
