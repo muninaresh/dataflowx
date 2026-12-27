@@ -1,5 +1,88 @@
 # DataFlowX – implementation notes
 
+## Version M46: Database SQL Editor & File Explorer
+
+Baseline M45. Two new pages, **SQL Editor** (`#/sql`) and **File Explorer** (`#/files`). No existing feature was removed or redesigned.
+
+### Upgrade
+Run `./db/migrate.sh` (adds `014_sql_editor_files`), then `docker compose up -d --build backend`.
+
+### New frontend
+- `frontend/js/sql_page.js`, `files_page.js`, `workbench.js` (shared editor, tabs, splitters, context menu, dialogs), `workbench_logic.js` (pure logic), `frontend/css/workbench.css`.
+- Changed: `app.js` (two routes and navigation entries), `index.html` (stylesheet), `pages.js` (`currentWorkspace` is now exported).
+
+### New backend
+- `backend/app/routes_sql.py`, `routes_files.py` (registered in `main.py`).
+- `engine/sql_text.py` (statement splitting, destructive check, password masking), `sql_session.py` (sessions, execution, cancel), `sql_catalog.py` (explorer and SQL templates), `workspace_files.py` (file rules).
+
+### API
+- `/api/v1/sql/`: `connections/{id}/tree`, `object`, `template`, `completions`; `sessions` (create, get, delete), `sessions/{id}/execute`, `cancel`, `results/{n}`, `results/{n}/export`; `history`; `scripts` (list, save, delete).
+- `/api/v1/files/`: `roots`, `list`, `search`, `content` (get, put), `folder`, `copy`, `move`, `delete`, `upload`, `download`.
+
+### Connection integration
+The existing connection records, encryption, host allow-list and `POST /connections/{id}/test` are reused. No second connection model and no new database driver. Passwords are never sent to the browser. Connections are still created on the Connections page.
+
+### Database schema and permissions
+Migration 014 adds `sql_scripts` and `sql_history` (row-level security) and the permissions `sql.execute`, `files.read`, `files.write` for `org_admin` and `designer`. Viewers and operators get none. **Designers can therefore run any SQL the connection's database user may run**, including DDL. To restrict this, delete the `designer` / `sql.execute` row in `role_permissions`.
+
+### SQL execution (PostgreSQL and MySQL)
+- One server-side session per query tab, in autocommit mode: nothing is wrapped in a transaction unless you write `BEGIN`. An open transaction is shown with Commit and Rollback.
+- Scripts run statement by statement and stop at the first error. MySQL `DELIMITER`, PostgreSQL dollar quotes and `BEGIN ATOMIC` are understood.
+- DROP, TRUNCATE, ALTER ... DROP, DELETE/UPDATE without WHERE, REVOKE and REPLACE need confirmation that names the connection. The check reads the SQL text: it cannot see what a function or procedure does.
+- Limits: 1,000 rows kept by default (up to 50,000), 25 MB of result text, 500 statements, 300 s per run, 8 sessions per user, 30 minutes idle.
+- Cancel uses the PostgreSQL cancel request or MySQL `KILL QUERY`.
+- History (latest 500 per user) and saved scripts are private to each user; passwords written in SQL are masked.
+
+### Editor, explorer and results
+- CodeMirror 6: highlighting, line numbers, folding, bracket matching, autocomplete (keywords, tables, columns), comment toggle, find and replace, SQL formatting. Shortcuts: Ctrl+Enter, Ctrl+Shift+Enter, Ctrl+S, Ctrl+F, Ctrl+H, Ctrl+Space, Ctrl+/.
+- Explorer: databases, schemas (PostgreSQL), tables, views, materialized views, functions, procedures, sequences, indexes, types, triggers, events (as each database has them); context menus and object properties.
+- Grid: types, row numbers, sort, column resize, 200-row pages, cell-range and row copy, CSV and JSON export (CSV formula text is neutralised).
+
+### File Explorer and File Editor
+- Folder tree, breadcrumbs, search by name, type filter, sorting; create, rename, copy, move, delete, upload, download, copy path.
+- Editor tabs, Save / Save As (a change made on the server since opening is not overwritten), CSV and Markdown preview, JSON format and validation, XML validation. Line endings are kept.
+- Editing up to 2 MB; larger files show a read-only first 256 KB; uploads up to 25 MB.
+
+### File security
+- Only the configured roots (`DFX_WORKSPACE_ROOTS`, default the data folder). `..`, absolute paths and links leaving a root are refused. No shell commands.
+- `.git` is invisible; `.env`, key and credential files cannot be opened or changed; `.venv`, `venv`, `node_modules`, `__pycache__` are read-only.
+- **The files are on the server's disk, not per organisation.** Every organisation's admins and designers can change them unless `DFX_WORKSPACE_ORG_IDS` is set. Set it (and turn off self-registration) on any shared server.
+- With Docker the data folder is `./samples`, so deleting there deletes the files on your machine.
+
+### Configuration
+`DFX_WORKSPACE_ROOTS`, `DFX_WORKSPACE_ORG_IDS`, `DFX_SQL_READONLY_CONNECTIONS` (comma-separated connection names that allow only queries, SHOW, EXPLAIN, DESCRIBE). Added to `docker-compose.yml`.
+
+### New dependency
+CodeMirror 6 (MIT), bundled into `frontend/js/vendor/codemirror.js` (about 0.7 MB, licence and versions beside it), loaded only by the two new pages. Monaco was not used: the app has no build step and a strict Content-Security-Policy. The editor is mounted in a shadow root so the policy stays unchanged. No new Python package.
+
+### Test mapping
+`M46_SQL_Editor_FileExplorer_Validation`: `samples/m46_sql_editor_file_explorer_validation.json` with files in `samples/m46_validation/`. Run: 4 rows in, 4 written. The database scenario is `tests/test_m46_api_db.py`.
+
+### Tests executed
+| Run | Result |
+|---|---|
+| `test_m46_units.py`, `test_m46_api_db.py` (PostgreSQL 16, MySQL 8.0.46) | all passed |
+| Python suite, database tests of M46 on, M34/M38 databases off | 1941 passed, 131 skipped, 1 failed (also fails on M45) |
+| Python suite with M34/M38 databases, M45 and M46 compared | M46 fails the same 5 tests that always fail on M45: 1 stray sample file, 4 MySQL tests in `test_txn_m34.py`. No new failure |
+| JavaScript suite (`tests/ui`) | 745 passed. `render.test.js` test 80 is intermittent, on M45 too |
+| Browser (`tests/browser/m46_ui.py`, Chromium): SQL Editor on both databases, File Explorer, 1912x927, 1600x900, 1366x768, 800x700, older pages open | 76 of 76 passed, no policy violations |
+
+### Partially implemented
+- **Edit Data** produces an UPDATE script; there is no editable grid.
+- Create/drop database or schema is a prepared script you run, not a form.
+- Results are held in server memory and paged from there (not a database cursor); sort and export cover the fetched rows only.
+- Autocomplete covers one schema (`public` in PostgreSQL, the current database in MySQL).
+- Code formatting is for SQL and JSON only; YAML is not validated.
+- Connection status is shown for the current tab, not in the connection list.
+
+### Not implemented / not tested
+Excel export, editable grid, file content search, folder download. Not tested: the Docker image, MariaDB, MySQL 8.4, SSL modes, browsers other than Chromium, load, the older `tests/api_smoke*.py` and `tests/browser/m34`-`m44` scripts.
+
+### Known limitations
+- Sessions live in the backend process: run one process (as the Dockerfile does); a restart ends them.
+- Unsaved SQL drafts are kept in the browser's local storage as plain text. Unsaved file edits last only until the page is reloaded (the browser warns).
+- Use a least-privilege database user: a PostgreSQL superuser connection can run operating system commands through SQL (`COPY ... PROGRAM`).
+
 ## Version M45: AI Agent platform, Builder module
 
 **Added:** AI Agent page (Builder active; Analyser and Fixer disabled). Natural-language requests become real mappings, sessions and workflows with preview and approval.
