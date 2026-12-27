@@ -7,6 +7,8 @@ import { lineagePage } from "./lineage.js";
 import { workflowPage } from "./workflow_designer.js";
 import { docsPage } from "./docs_page.js";
 import { agentPage } from "./agent.js";
+import { sqlPage } from "./sql_page.js";
+import { filesPage } from "./files_page.js";
 import { icon, initials, errorState } from "./components.js";
 
 const ROUTES = [
@@ -16,6 +18,8 @@ const ROUTES = [
   [/^#\/runs(?:\/([A-Za-z0-9-]+))?$/, runsPage],
   [/^#\/project\/([A-Za-z0-9-]+)(?:\/([a-z]+))?(?:\/([A-Za-z0-9-]+))?$/, projectArea],
   [/^#\/agent(?:\/builder)?$/, agentPage],
+  [/^#\/sql$/, sqlPage],
+  [/^#\/files$/, filesPage],
   [/^#\/lineage$/, lineagePage],
   [/^#\/docs(?:\/([a-z]+))?$/, docsPage],
   [/^#\/mapping\/([A-Za-z0-9-]+)(?:\?node=([^&]+))?$/, designerPage],
@@ -36,6 +40,8 @@ const NAV = [
   { key: "projects", label: "Projects", href: "#/explore", icon: "home", match: /^#\/(explore|project\/|mapping\/|session\/|workflow\/)/ },
   { key: "agent", label: "AI Agent", href: "#/agent", icon: "rocket", match: /^#\/agent/ },
   { key: "connections", label: "Connections", href: "#/connections", icon: "plug", match: /^#\/connections/ },
+  { key: "sql", label: "SQL Editor", href: "#/sql", icon: "database", match: /^#\/sql/ },
+  { key: "files", label: "File Explorer", href: "#/files", icon: "folder", match: /^#\/files/ },
   { key: "runs", label: "Run history", href: "#/runs", icon: "history", match: /^#\/runs/ },
   { key: "lineage", label: "Data Lineage", href: "#/lineage", icon: "lineage", match: /^#\/lineage/ },
   { key: "docs", label: "Documentation", href: "#/docs", icon: "book", match: /^#\/docs/ },
@@ -96,7 +102,7 @@ export async function render() {
   const holder = h("div", { class: "pagehost" });
   try {
     if (!authed) { mount(root); await page(root, params, { onLogin: () => { window.location.hash = "#/explore"; render(); } }); return; }
-    mount(root, ...shell(holder, page === designerPage || page === workflowPage || page === agentPage));
+    mount(root, ...shell(holder, page === designerPage || page === workflowPage || page === agentPage || page === sqlPage || page === filesPage));
     const result = await page(holder, params);
     if (mySeq !== seq) { if (result && result.cleanup) result.cleanup(); return; } // user navigated away meanwhile
     if (result && result.cleanup) cleanup = result.cleanup;

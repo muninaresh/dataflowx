@@ -32,6 +32,10 @@ services:
       # the app connects as the NON-superuser role dfx_app (created by migration 003)
       DATABASE_URL: postgresql://dfx_app:${DFX_APP_PASSWORD:-dfx_app_dev_password}@postgres:5432/dataflowx
       DATAFLOWX_ALLOW_REGISTRATION: "true"   # development only
+      # M46 File Explorer and SQL Editor (all optional)
+      DFX_WORKSPACE_ROOTS: ${DFX_WORKSPACE_ROOTS:-}                    # "name=/path;name2=/path2"; empty = the data folder
+      DFX_WORKSPACE_ORG_IDS: ${DFX_WORKSPACE_ORG_IDS:-}                # organisation ids allowed to use server files; empty = every organisation
+      DFX_SQL_READONLY_CONNECTIONS: ${DFX_SQL_READONLY_CONNECTIONS:-}  # connection names the SQL Editor treats as read-only
       # Key that encrypts connection passwords typed in the UI. Generate one and put it in a .env file next to this one:
       #   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
       # Empty = passwords cannot be stored (password references such as env:DFX_SECRET_NAME still work).

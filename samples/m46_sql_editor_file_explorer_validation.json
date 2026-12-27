@@ -1,0 +1,12 @@
+{
+  "spec_version": "1.0",
+  "mapping_id": "m_m46_sql_editor_file_explorer_validation",
+  "name": "M46_SQL_Editor_FileExplorer_Validation",
+  "settings": {"error_policy": "reject", "rejects_path": "target_files/m46_rejects.csv"},
+  "nodes": [
+    {"id": "src_customers", "type": "csv_source", "config": {"path": "m46_validation/sample.csv",
+      "schema": {"customer_id": "integer", "customer_name": "string", "email": "string", "city": "string", "credit_limit": "decimal", "is_active": "boolean"}}},
+    {"id": "tgt_customers", "type": "csv_target", "config": {"path": "target_files/m46_customers_out.csv", "strategy": "truncate_load", "confirm_truncate": true}}
+  ],
+  "edges": [{"from": "src_customers", "to": "tgt_customers"}]
+}

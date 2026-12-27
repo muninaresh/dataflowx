@@ -3,9 +3,16 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M45** (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M46** (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
-## What's new in M45
+## What's new in M46
+
+- **SQL Editor:** query PostgreSQL and MySQL through your existing connections: database explorer, tabs, results, history, saved scripts.
+- **File Explorer:** browse, edit, upload and download files in the server's workspace folder without a terminal.
+
+Upgrade: `./db/migrate.sh`, then `docker compose up -d --build backend`. Details: [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer).
+
+## What was new in M45
 
 - **AI Agent > Builder:** describe what you need, review the design, press Build. Needs an AI provider configured on the server.
 - Analyser and Fixer are placeholders for later releases.
@@ -46,12 +53,26 @@ No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOT
 
 **Upgrading from M41:** run `./db/migrate.sh` (adds `013_workflow_m42`), then `docker compose up -d --build backend`. Details: `docs/WORKFLOWS.md` and `NOTES.md`.
 
+## SQL Editor and File Explorer (M46)
+
+| Feature | Status |
+|---|---|
+| SQL Editor, PostgreSQL and MySQL support (DQL, DML, DDL, transactions, cancel) | Implemented and tested |
+| Database Explorer with context menus and object properties | Implemented and tested |
+| Query Results (sort, pages, copy, CSV/JSON export) and History, saved scripts | Implemented and tested; pages come from fetched rows (at most 50,000) |
+| Edit Data | Partial: generates an UPDATE script, no editable grid |
+| File Explorer (folders, create, rename, copy, move, delete, upload, download, search) | Implemented and tested |
+| Integrated File Editor (tabs, CSV and Markdown preview, JSON and XML checks) | Implemented and tested; formatting for JSON only |
+
+Who can use it: `org_admin` and `designer`. **Before using it on a shared server:** workspace files are not separated by organisation (set `DFX_WORKSPACE_ORG_IDS`), and SQL runs with the connection's database rights (use a least-privilege user). Testing status and limits are in [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer). Sample: [m46_sql_editor_file_explorer_validation.json](samples/m46_sql_editor_file_explorer_validation.json).
+
 ## Milestone index
 
 One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) have their own sections further down in this README. Keep this table, the line "Current version" above and `NOTES.md` in step: `tests/test_docs_sync.py` fails when they drift.
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M46 | **SQL Editor and File Explorer** for PostgreSQL, MySQL and workspace files | [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer), sample `samples/m46_sql_editor_file_explorer_validation.json` |
 | M45 | **AI Agent: Builder**: natural language to mappings, sessions and workflows, with preview and approval | [NOTES.md](NOTES.md#version-m45-ai-agent-platform-builder-module), [docs/AI_BUILDER.md](docs/AI_BUILDER.md) |
 | M44 | **Workflow canvas layout**: right-side branch outputs, Go To connections, published session selector, Documentation page | [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector), sample `samples/m44_orchestration_test.json` |
 | M43 | **Workflow orchestration enhancements**: Stop, component icons, workflow runs in Run history, folder-based published workflow selector | [NOTES.md](NOTES.md#version-m43-workflow-orchestration-enhancements), samples `samples/m43_orchestration_test.json`, `samples/m43_child_test.json` |

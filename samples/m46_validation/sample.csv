@@ -1,0 +1,5 @@
+customer_id,customer_name,email,city,credit_limit,is_active
+1,Asha Rao,asha@example.com,Tirupati,50000.00,true
+2,"Kumar, Vijay",vijay@example.com,Chennai,75000.50,true
+3,Meena Iyer,meena@example.com,Hyderabad,20000.00,false
+4,John Paul,john@example.com,Chennai,90000.00,true

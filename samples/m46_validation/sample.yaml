@@ -1,0 +1,5 @@
+project: DataFlowX
+milestone: 46
+features:
+  - sql_editor
+  - file_explorer

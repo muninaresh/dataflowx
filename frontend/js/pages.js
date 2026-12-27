@@ -55,7 +55,7 @@ const projectNav = (project, active) => [
   { key: "runs", label: "Run history", href: `#/project/${project.id}/runs`, active: active === "runs" },
 ];
 
-async function currentWorkspace() {
+export async function currentWorkspace() {
   const list = await get("/workspaces");
   const want = (session.get() || {}).workspaceId;
   return { list, current: list.find((w) => w.id === want) || list[0] };
