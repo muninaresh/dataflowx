@@ -1,7 +1,7 @@
 """The component catalogue: one definition used by validation, the API and the designer.
 
-Sixteen orchestration components plus two supporting activities (Set Variable, Run Session) without which a
-workflow could neither change a variable (so a While loop could never end) nor run any ETL."""
+Sixteen orchestration components plus the activities that do work: Set Variable, Run Session, Call Workflow and (M47)
+Shell / Command Task and Python Task."""
 
 CATEGORIES = [
     ("lifecycle", "Workflow Lifecycle"),
@@ -12,6 +12,11 @@ CATEGORIES = [
     ("errors", "Error Handling"),
     ("activities", "Activities"),
 ]
+
+_TASK_DEFAULTS = {"description": "", "enabled": True, "environment": "", "arguments": [], "working_directory": "", "env": [], "env_refs": [],
+                  "timeout_seconds": 60, "retries": 0, "retry_interval_seconds": 30, "continue_on_error": False,
+                  "capture_stdout": True, "capture_stderr": True, "success_exit_codes": "0", "outputs": [], "service_account": "default",
+                  "priority": "normal", "encoding": "utf-8", "log_output": "always", "rerun_if_interrupted": False}
 
 # outputs: fixed output ports. "cases" / "branches" are computed from the configuration (model.ports_of).
 COMPONENTS = {
@@ -45,14 +50,20 @@ COMPONENTS = {
                     {"session_id": "", "retries": 0, "retry_interval_seconds": 30, "rerun_if_interrupted": False, "status_variable": ""}),
     "call_workflow": ("Call Workflow", "activities", "branch", "Runs a published workflow of this project.", ["out"],
                       {"workflow_id": "", "version": "latest", "wait": True, "params": [], "outputs": []}),
+    "shell_task": ("Shell / Command Task", "activities", "terminal", "Runs approved commands or scripts in a sandbox.", ["out"],
+                   {**_TASK_DEFAULTS, "command_type": "command", "command": "", "script_path": ""}),
+    "python_task": ("Python Task", "activities", "code", "Runs Python code or an approved script in a sandbox.", ["out"],
+                    {**_TASK_DEFAULTS, "source": "inline", "code": "", "script_path": "", "interpreter": "", "inputs": [], "requirements": []}),
 }
 
-ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session", "call_workflow")]
+ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session", "call_workflow", "shell_task", "python_task")]
 LOOPS = ("for_each", "while", "until")
 TERMINALS = ("end", "jump", "terminate", "break", "continue")   # no output port: the path ends here
 VARIABLE_TYPES = ("string", "integer", "decimal", "boolean", "array")
 TIME_UNITS = {"seconds": 1, "minutes": 60, "hours": 3600}
 TERMINATE_STATUSES = ("succeeded", "failed", "cancelled", "aborted")
+SCRIPT_TASKS = ("shell_task", "python_task")
+ACTIVITY_TYPES = ("run_session", "call_workflow") + SCRIPT_TASKS     # work done outside the state machine
 MAX_ITERATIONS = 10_000
 MAX_BRANCHES = 10
 MAX_NODES = 300

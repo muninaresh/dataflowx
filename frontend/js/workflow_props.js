@@ -3,6 +3,7 @@ import { h } from "./ui.js";
 import * as W from "./workflow_model.js";
 import { workflowIcon } from "./workflow_icons.js";
 import { ROOT_LABEL } from "./workflow_picker.js";
+import { isTask, taskSections } from "./task_ui.js";
 
 const input = (value, onInput, attrs = {}) => h("input", { type: "text", value: value === undefined || value === null ? "" : String(value), ...attrs, on: { input: (e) => onInput(e.target.value) } });
 const select = (value, options, onChange, attrs = {}) => h("select", { value: value === undefined || value === null ? "" : String(value), ...attrs, on: { change: (e) => onChange(e.target.value) } },
@@ -164,6 +165,12 @@ export function nodeProperties(ctx) {
       row("Store the run status in", select(c.status_variable, [["", "(nowhere)"], ...model.variables.map((v) => [v.name, v.name])], set("status_variable"), { "data-prop": "status_variable" }))),
     section("Error Handling", number("retries", "Retries", "0 to 10. Only use retries when running the mapping twice is safe."), number("retry_interval_seconds", "Retry interval (seconds)", "The run waits without holding a worker.")),
     section("Advanced Settings", checkbox(c.rerun_if_interrupted, "Run again if the service restarts while it is running", set("rerun_if_interrupted"), { "data-prop": "rerun_if_interrupted" })));
+
+  if (isTask(t)) {
+    const task = taskSections({ model, node, changed: ctx.changed, redraw: ctx.redraw, environments: ctx.environments, names: namesInScope(model, node.id) });
+    (general.querySelector(".wf-section-body") || general).append(...task.general.filter(Boolean));
+    out.push(...task.sections);
+  }
 
   const mine = ctx.issues || [];
   return h("div", { class: "wf-props", "data-node-props": node.id },

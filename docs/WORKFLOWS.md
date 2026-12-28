@@ -35,6 +35,8 @@ A step's input is on its left. Every output is on its right; several outputs (Tr
 | Catch Error | `catch` | scope, codes, recovery | Has no input; its path handles errors. Recovery: `resume`, `stop_path`, `fail`. |
 | Set Variable | `set_variable` | assignments | Supporting step (not one of the sixteen). |
 | Run Session | `run_session` | session, status variable, retries, interval | Supporting step: runs a session's published mapping. |
+| Shell / Command Task | `shell_task` | environment, command or script, limits, outputs | Supporting step (M47); see [SCRIPT_TASKS.md](SCRIPT_TASKS.md). |
+| Python Task | `python_task` | environment, code or script, interpreter, inputs, outputs | Supporting step (M47); see [SCRIPT_TASKS.md](SCRIPT_TASKS.md). |
 | Call Workflow | `call_workflow` | workflow, version, wait, parameters, outputs | Supporting step: runs a published workflow of the project. |
 
 Loop bodies start at the `body` output and the handler path at the Catch output; the designer draws a boundary around each. Steps inside a boundary cannot be connected to steps outside it; a path inside simply ends, and the loop continues from `done`.

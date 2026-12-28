@@ -3,9 +3,18 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M46** (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m43)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M47** (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m47)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m47)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
-## What's new in M46
+## What's new in M47
+
+- **Shell / Command Task:** approved commands (no shell), approved script files or, where allowed, inline shell scripts.
+- **Python Task:** code editor with syntax highlighting, or approved script files; workflow inputs in, return values out.
+- **Controlled execution:** off until an administrator sets an allowlist; sandboxed (unprivileged user, Landlock, seccomp, limits, no network); new permissions `task.execute` and `task.output.view`; audited.
+- **Monitoring:** every attempt with status, times, exit code, retry count, stdout and stderr, in the Run tab and Run history.
+
+Upgrade: `./db/migrate.sh` (adds `015_script_tasks`), then `docker compose up -d --build backend`. To enable the tasks follow [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md). Verified on Linux; **not** verified inside Docker or on Windows / WSL2. Details: [NOTES.md](NOTES.md#version-m47-shell--command-task-and-python-task).
+
+## What was new in M46
 
 - **SQL Editor:** query PostgreSQL and MySQL through your existing connections: database explorer, tabs, results, history, saved scripts.
 - **File Explorer:** browse, edit, upload and download files in the server's workspace folder without a terminal.
@@ -28,18 +37,23 @@ No migration. Set the provider as in [docs/AI_BUILDER.md](docs/AI_BUILDER.md), t
 
 No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector).
 
-## Workflow orchestration (M43)
+## Workflow orchestration (M47)
 
 | Capability | Status |
 |---|---|
+| Shell / Command Task (approved commands, scripts, inline shell by policy) | Implemented and tested on Linux; disabled by default |
+| Python Task (inline code or approved file, inputs, outputs, interpreter choice) | Implemented and tested on Linux; disabled by default |
+| Required Python libraries | Checked against an allowlist; never installed |
+| Sandbox (Landlock, seccomp, unprivileged user, limits) | Process isolation in the backend container; no separate runner; Docker / WSL2 not verified |
+| Script task executions and output in Run tab and Run history | Implemented; output appears when the task ends |
 | Designer, branches, parallel paths, loops, error handling | Implemented |
 | Publishing and version history | Implemented |
 | Restart from start / from failed step, recovery | Implemented (see limitations) |
 | Call Workflow (nested workflows) | Implemented; published workflows of the same project |
 | Folder-based selector for published workflows | Implemented |
 | Workflow runs and their status in Run history | Implemented; latest 50 |
-| Stop (called Cancel before M43) | Implemented; a running mapping finishes first |
-| Terminate | Partial: cannot interrupt a running mapping |
+| Stop (called Cancel before M43) | Implemented; a running mapping or script finishes first |
+| Terminate | Partial: kills a running script (M47) but cannot interrupt a running mapping |
 | For Each over records | Delimited files only; database queries not supported |
 | Scheduling, triggers, pause | Not implemented |
 
@@ -48,6 +62,8 @@ No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOT
 - **Run history:** **Workflow runs** lists Pending, Running, Waiting, Stopping, Stopped, Succeeded, With warnings, Failed, Cancelled, Aborted and Terminated runs with duration, execution ID and failure reason; a name opens the run and its log.
 - **Icons:** every component has its own icon in the palette, canvas and properties.
 - **Test workflow:** [samples/m43_orchestration_test.json](samples/m43_orchestration_test.json) with [samples/m43_child_test.json](samples/m43_child_test.json).
+
+- **Script tasks:** [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md), sample [samples/m47_shell_python_integration_test.json](samples/m47_shell_python_integration_test.json) (also under New workflow as *Sample: M47 Shell and Python Test*). A failure path is a **Catch Error** scoped to the task.
 
 **Upgrading from M42:** no migration; `docker compose up -d --build backend`.
 
@@ -72,6 +88,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M47 | **Shell / Command Task and Python Task**: sandboxed script execution in workflows, allowlist policy, monitoring | [NOTES.md](NOTES.md#version-m47-shell--command-task-and-python-task), [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md), sample `samples/m47_shell_python_integration_test.json` |
 | M46 | **SQL Editor and File Explorer** for PostgreSQL, MySQL and workspace files | [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer), sample `samples/m46_sql_editor_file_explorer_validation.json` |
 | M45 | **AI Agent: Builder**: natural language to mappings, sessions and workflows, with preview and approval | [NOTES.md](NOTES.md#version-m45-ai-agent-platform-builder-module), [docs/AI_BUILDER.md](docs/AI_BUILDER.md) |
 | M44 | **Workflow canvas layout**: right-side branch outputs, Go To connections, published session selector, Documentation page | [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector), sample `samples/m44_orchestration_test.json` |
@@ -118,14 +135,14 @@ Projects now have **Workflows**: graphs that control what runs, in what order, a
 | Error Handling | Throw Error | Raises an error with a code and a dynamic message |
 | | Catch Error | Handles errors by scope and code; resume, stop the path, or fail |
 
-Supporting steps under Activities: **Set Variable**, **Run Session** (runs a session's published mapping, with retries) and, since M42, **Call Workflow** (runs a published workflow).
+Supporting steps under Activities: **Set Variable**, **Run Session** (runs a session's published mapping, with retries) since M42, **Call Workflow** (runs a published workflow) and, since M47, **Shell / Command Task** and **Python Task** (run approved commands, scripts and Python in a sandbox; see [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md)).
 
 - **Designer:** searchable, collapsible palette; drag and drop; connectors; loop and error-handler boundaries; distinct line styles for True / False, cases, parallel, loop, error and termination paths; zoom, pan, tidy layout; grouped properties; validation that jumps to the step; run status on the canvas, errors, outputs and log.
 - **Engine:** validation before every run, concurrent branches and iterations, deterministic joins, iteration and jump limits, variables with loop and handler scope, cancellation, retry, recovery after a restart.
 - **Error handling:** handled and unhandled errors are told apart; a run with handled errors ends `succeeded_with_warnings`.
 - **Test workflows:** the *DataFlowX Orchestration Integration Test*, an abort test and a failure test, under New workflow; expected results in [docs/WORKFLOWS.md](docs/WORKFLOWS.md#test-workflows).
 - **Testing:** `python3 -m pytest tests/test_workflow_engine.py`, `node --test tests/ui/workflow_designer.test.js`, and against a running stack `python3 tests/api_smoke_workflows.py`.
-- **Not included:** scheduling and triggers, interrupting a mapping that is already running. (Publishing, restart and child workflows were added in M42.)
+- **Not included:** scheduling and triggers, interrupting a mapping that is already running (a script task can be terminated). (Publishing, restart and child workflows were added in M42.)
 
 ## Transformation inventory
 
@@ -742,7 +759,7 @@ How it is organised (like IICS Explore):
 - Click a project. Its **left panel** has Mappings, Sessions, Workflows, Connections and Run history. Each area is a list with its own **New** button.
 - **Mappings** shows folders and mappings. New offers *New mapping* and *New folder*; click a folder to go inside it.
 - **Sessions** run a published mapping with their own parameter values, a pinned version (or always the latest) and error-handling overrides. Open one to edit it, run it and see its history. Sessions live in the same folders as mappings.
-- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m43)).
+- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m47)).
 - **Connections** belong to the workspace and are shared by all its projects. They are also in the Explore left panel.
 - Open a mapping to get the canvas designer: Save, Validate, Run draft, Publish, Run published.
 
@@ -843,6 +860,17 @@ No database changes this time; the backend image contains the engine, so rebuild
                                                     # database (objects: samples/sql/m38_*.sql; connection settings: DFX_M38_PG / DFX_M38_MYSQL, see docs/STORED_PROCEDURE.md); skipped when unreachable
     python3 -m pytest tests                         # everything above plus the newer pytest-style tests, including M41 workflows
     python3 tests/e2e_mysql_real.py                 # MySQL against a REAL server (needs pymysql and DFX_E2E_ADMIN_PASSWORD; see docs/MYSQL_CONNECTOR.md)
+
+## Script task architecture and tests (M47)
+
+    designer -> workflow API (validates against the policy) -> run queued in PostgreSQL -> existing background worker
+      -> workflow engine (engine/workflow) -> activity shell_task / python_task -> engine/tasks (policy, executor)
+      -> sandbox process -> result: workflow variables + workflow_task_executions + audit_events
+
+    python3 -m pytest tests/test_script_tasks.py                  # real sandboxed processes (needs Linux with Landlock)
+    python3 -m pytest tests/test_m47_api_db.py                    # permissions and audit (DATABASE_URL, DFX_SUPER_DSN)
+    python3 tests/api_smoke_workflows_m47.py                      # running stack with DFX_TASK_POLICY set
+    API=http://127.0.0.1:8000 python3 tests/browser/m47_ui.py     # real browser (Playwright), same stack
 
 ## Connections and secrets
 

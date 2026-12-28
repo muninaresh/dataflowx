@@ -3,6 +3,7 @@
 A run is claimed with a lease, so two processes never drive the same run. A run that only waits on timers releases its
 lease and holds no thread; the scheduler picks it up again when it is due. A run whose lease expired while 'running'
 (the process died) is recovered: activities that were in progress are not silently repeated (see Runtime.recover)."""
+import hashlib
 import json
 import logging
 import os
@@ -17,7 +18,10 @@ from psycopg.types.json import Jsonb
 
 from engine.connectors import mysql, postgres
 from engine.expression import to_text
+from engine.tasks import policy as task_policy
+from engine.tasks.executor import run_task
 from engine.workflow import ActivityError, Runtime
+from engine.workflow.catalog import SCRIPT_TASKS
 from engine.workflow.driver import drive
 
 from .db import connection
@@ -100,6 +104,56 @@ def run_session_activity(org_id, user_id, project_id, config) -> dict:
     if out["status"] == "failed":
         why = result.get("error") or "; ".join(result.get("validation_errors") or []) or "the run failed"
         raise ActivityError("SESSION_FAILED", f"session {task['name']!r} failed: {why}", summary)
+    return summary
+
+
+def task_environments(org_id) -> dict:
+    """The script task environments this organisation may use; {} when tasks are not configured (or the file is broken)."""
+    try:
+        return task_policy.for_organization(task_policy.load_policy(), org_id)
+    except task_policy.PolicyError as exc:
+        log.error("%s", exc)
+        return {}
+
+
+def run_script_task(org_id, user_id, run_id, workflow_name, activity, should_stop=None) -> dict:
+    """M47: one Shell / Command or Python task. Recorded in workflow_task_executions before it starts and when it ends."""
+    ctx = context_for(org_id, user_id)
+    cfg, kind = activity["config"], activity["type"]
+    allowed = "task.execute" in ctx.permissions
+    with tenant_tx(ctx) as conn:
+        task_id = conn.execute(
+            "INSERT INTO workflow_task_executions (organization_id, run_id, node, frame, attempt, task_type, task_name, environment, status) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'running') RETURNING id",
+            (org_id, run_id, activity["node"], activity["frame"], activity["attempt"], kind, activity["name"][:200],
+             str(cfg.get("environment") or "")[:100])).fetchone()["id"]
+        audit(conn, org_id, user_id, "task.execute" if allowed else "task.refused", "workflow_task", task_id,
+              {"run_id": str(run_id), "node": activity["node"], "type": kind, "environment": str(cfg.get("environment") or "")[:100],
+               "definition_sha256": hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()})
+    if allowed:
+        try:
+            r = run_task(kind, cfg, task_environments(org_id), inputs=activity["inputs"], arguments=activity["arguments"],
+                         env_values=activity["env"], commands=activity["commands"], should_stop=should_stop,
+                         context={"execution_id": run_id, "workflow_name": workflow_name, "task_name": activity["name"]})
+        except Exception as exc:                        # a defect must not leave the row 'running'
+            log.exception("script task %s could not be run", task_id)
+            r = {"status": "failed", "error_code": "ACTIVITY_ERROR", "error_message": f"the task could not be run ({type(exc).__name__})."}
+    else:
+        r = {"status": "refused", "error_code": "PERMISSION_DENIED", "error_message": "the user who started the workflow may not run script tasks."}
+    keep = cfg.get("log_output", "always")
+    keep = keep == "always" or (keep == "on_failure" and r["status"] != "succeeded")
+    with tenant_tx(ctx) as conn:
+        conn.execute(
+            "UPDATE workflow_task_executions SET status = %s, exit_code = %s, finished_at = now(), duration_ms = %s, stdout = %s, stderr = %s, "
+            "stdout_truncated = %s, stderr_truncated = %s, error_code = %s, error_message = %s, details = %s WHERE id = %s AND organization_id = %s",
+            (r["status"], r.get("exit_code"), r.get("duration_ms"), r.get("stdout") if keep else None, r.get("stderr") if keep else None,
+             r.get("stdout_truncated", False), r.get("stderr_truncated", False), r.get("error_code"), r.get("error_message"),
+             jsonb(r.get("details") or {}), task_id, org_id))
+        audit(conn, org_id, user_id, "task.finished", "workflow_task", task_id, {"status": r["status"], "exit_code": r.get("exit_code")})
+    summary = {"task_execution_id": str(task_id), "status": r["status"], "exit_code": r.get("exit_code"), "duration_ms": r.get("duration_ms"),
+               "outputs": r.get("outputs") or {}}
+    if r["status"] != "succeeded":
+        raise ActivityError(r["error_code"] or "TASK_FAILED", r["error_message"] or "the task failed", summary)
     return summary
 
 
@@ -231,6 +285,9 @@ def _run(ctx, row, rt):
         rt._log(None, None, "workflow_recovered", "Recovered after the worker stopped unexpectedly", level="warn")
         rt.recover()
         with tenant_tx(ctx) as conn:
+            conn.execute("UPDATE workflow_task_executions SET status = 'interrupted', finished_at = now(), error_code = 'ACTIVITY_INTERRUPTED', "
+                         "error_message = 'the service stopped while this task was running' WHERE run_id = %s AND organization_id = %s AND status = 'running'",
+                         (run_id, org_id))
             conn.execute("UPDATE workflow_runs SET recovery_count = recovery_count + 1 WHERE id = %s AND organization_id = %s", (run_id, org_id))
             audit(conn, org_id, row["started_by"], "workflow.recover", "workflow_run", run_id, {})
     clock = {"beat": time.monotonic(), "cancel_checked": 0.0, "cancel": None, "interrupted": False}
@@ -284,7 +341,19 @@ def _run(ctx, row, rt):
                 audit(conn, org_id, row["started_by"], "workflow.run", "workflow_run", run_id,
                       {"workflow_id": str(row["workflow_id"]), "status": status})
 
+    def stopper(activity):
+        """A script task (unlike a mapping) can be interrupted: on Terminate, or when its own step was cancelled."""
+        def should_stop():
+            cancel = clock["cancel"]
+            if cancel and cancel[1] == "terminated":
+                return True
+            frame = rt.frames.get(activity["frame"])
+            return rt.finished or not frame or frame["nodes"][activity["node"]]["status"] != "running"
+        return should_stop
+
     def execute(activity):
+        if activity["type"] in SCRIPT_TASKS:
+            return run_script_task(org_id, row["started_by"], run_id, row["name"], activity, stopper(activity))
         if activity["type"] == "call_workflow":
             return call_workflow_activity(org_id, row["started_by"], row["project_id"], run_id, activity)
         clock["interrupted"] = True               # a mapping cannot be stopped part way

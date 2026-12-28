@@ -1,0 +1,265 @@
+{
+ "workflow_version": "1.0",
+ "parameters": [
+  {
+   "name": "test_message",
+   "type": "string",
+   "default": "hello from WF_M47"
+  },
+  {
+   "name": "input_value",
+   "type": "integer",
+   "default": 100
+  }
+ ],
+ "variables": [
+  {
+   "name": "shell_status",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "shell_exit",
+   "type": "integer",
+   "default": null
+  },
+  {
+   "name": "shell_stdout",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "py_status",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "py_exit",
+   "type": "integer",
+   "default": null
+  },
+  {
+   "name": "calculated",
+   "type": "integer",
+   "default": null
+  },
+  {
+   "name": "received",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "py_stdout",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "py_stderr",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "shell",
+   "type": "shell_task",
+   "name": "Shell Task",
+   "config": {
+    "description": "Prints the test message, the working directory and the date",
+    "enabled": true,
+    "environment": "standard",
+    "arguments": [],
+    "working_directory": "",
+    "env": [],
+    "env_refs": [],
+    "timeout_seconds": 60,
+    "retries": 0,
+    "retry_interval_seconds": 5,
+    "continue_on_error": false,
+    "capture_stdout": true,
+    "capture_stderr": true,
+    "success_exit_codes": "0",
+    "outputs": [
+     {
+      "name": "shell_status",
+      "from": "status"
+     },
+     {
+      "name": "shell_exit",
+      "from": "exit_code"
+     },
+     {
+      "name": "shell_stdout",
+      "from": "stdout"
+     }
+    ],
+    "service_account": "default",
+    "priority": "normal",
+    "encoding": "utf-8",
+    "log_output": "always",
+    "rerun_if_interrupted": false,
+    "command_type": "command",
+    "script_path": "",
+    "command": "echo \"M47 shell task: ${test_message}\"\npwd\ndate -u"
+   }
+  },
+  {
+   "id": "python",
+   "type": "python_task",
+   "name": "Python Task",
+   "config": {
+    "description": "Doubles the input and returns a JSON result",
+    "enabled": true,
+    "environment": "standard",
+    "arguments": [],
+    "working_directory": "",
+    "env": [],
+    "env_refs": [],
+    "timeout_seconds": 60,
+    "retries": 0,
+    "retry_interval_seconds": 5,
+    "continue_on_error": false,
+    "capture_stdout": true,
+    "capture_stderr": true,
+    "success_exit_codes": "0",
+    "outputs": [
+     {
+      "name": "py_status",
+      "from": "status"
+     },
+     {
+      "name": "py_exit",
+      "from": "exit_code"
+     },
+     {
+      "name": "calculated",
+      "from": "result.calculated_value"
+     },
+     {
+      "name": "received",
+      "from": "result.message"
+     },
+     {
+      "name": "py_stdout",
+      "from": "stdout"
+     },
+     {
+      "name": "py_stderr",
+      "from": "stderr"
+     }
+    ],
+    "service_account": "default",
+    "priority": "normal",
+    "encoding": "utf-8",
+    "log_output": "always",
+    "rerun_if_interrupted": false,
+    "source": "inline",
+    "script_path": "",
+    "interpreter": "python3",
+    "code": "import json\nimport sys\nfrom datetime import datetime, timezone\n\ninput_value = int(inputs[\"input_value\"])\nmessage = inputs[\"message\"]\ncalculated = input_value * 2\n\nprint(f\"Welcome to DataFlowX. Received: {message}\")\nprint(\"diagnostic: calculation finished\", file=sys.stderr)\n\nresult = {\n    \"input_value\": input_value,\n    \"calculated_value\": calculated,\n    \"message\": message,\n    \"status\": \"SUCCESS\",\n    \"execution_time\": datetime.now(timezone.utc).isoformat(),\n}\nprint(json.dumps(result))\n",
+    "requirements": [],
+    "inputs": [
+     {
+      "name": "input_value",
+      "expression": "$input_value",
+      "required": true
+     },
+     {
+      "name": "message",
+      "expression": "$test_message",
+      "required": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "validate",
+   "type": "decision",
+   "name": "Result Validation",
+   "config": {
+    "condition": "$shell_status = 'succeeded' AND $shell_exit = 0 AND $py_status = 'succeeded' AND $py_exit = 0 AND $calculated = $input_value * 2 AND $received = $test_message AND CONTAINS($shell_stdout, $test_message) AND CONTAINS($py_stdout, 'Welcome') AND CONTAINS($py_stderr, 'diagnostic')"
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "shell_status",
+     "py_status",
+     "calculated",
+     "received"
+    ]
+   }
+  },
+  {
+   "id": "invalid",
+   "type": "throw_error",
+   "name": "Validation Failed",
+   "config": {
+    "code": "M47_VALIDATION_FAILED",
+    "message": "shell=${shell_status} python=${py_status} value=${calculated}"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "shell"
+  },
+  {
+   "from": "shell",
+   "port": "out",
+   "to": "python"
+  },
+  {
+   "from": "python",
+   "port": "out",
+   "to": "validate"
+  },
+  {
+   "from": "validate",
+   "port": "true",
+   "to": "finish"
+  },
+  {
+   "from": "validate",
+   "port": "false",
+   "to": "invalid"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 0,
+   "y": 100
+  },
+  "shell": {
+   "x": 240,
+   "y": 100
+  },
+  "python": {
+   "x": 480,
+   "y": 100
+  },
+  "validate": {
+   "x": 720,
+   "y": 100
+  },
+  "finish": {
+   "x": 1040,
+   "y": 60
+  },
+  "invalid": {
+   "x": 1040,
+   "y": 180
+  }
+ }
+}

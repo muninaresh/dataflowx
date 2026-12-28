@@ -44,6 +44,10 @@ export const WORKFLOW_ICONS = {
   set_variable: ["#475569", "M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M8 9.5h8M8 14.5h8"],
   // connected data nodes: a mapping pipeline that is run
   run_session: ["#0369A1", "M3 4h6v5H3zM3 15h6v5H3zM15 9.5h6v5h-6zM9 6.5h2.5a1 1 0 0 1 1 1V11a1 1 0 0 0 1 1H15M9 17.5h2.5a1 1 0 0 0 1-1V13"],
+  // a terminal window with a prompt
+  shell_task: ["#334155", "M3 4h18v16H3zM6.5 9l3.5 3-3.5 3M12 15h5"],
+  // code brackets around a slash
+  python_task: ["#1D6FA5", "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"],
   // a workflow window containing a smaller workflow
   call_workflow: ["#4F46E5", "M3 3h18v18H3zM3 7.5h18M6 11h4v3H6zM14 15h4v3h-4zM10 12.5h6V15"],
 };

@@ -48,12 +48,16 @@ services:
       DFX_AI_MODEL: ${DFX_AI_MODEL:-}
       DFX_AI_API_KEY: ${DFX_AI_API_KEY:-}
       DFX_AI_BASE_URL: ${DFX_AI_BASE_URL:-}
+      # M47 Shell / Command and Python tasks. Empty = disabled. To enable the shipped environment put this in .env:
+      #   DFX_TASK_POLICY=/app/config/task_policy.json        (read docs/SCRIPT_TASKS.md first)
+      DFX_TASK_POLICY: ${DFX_TASK_POLICY:-}
       DFX_SECRET_DEMO_PG: demo_password      # development only: the demo connection's password, found via secret_ref env:DFX_SECRET_DEMO_PG
       DFX_SECRET_DEMO_MYSQL: demo_password_mysql            # development only: demo MySQL user's password (secret_ref env:DFX_SECRET_DEMO_MYSQL)
       DFX_SECRET_DEMO_MYSQL_RO: readonly_password_mysql     # development only: read-only demo user, for permission tests
     volumes:
       - "./samples:/data"
       - "./frontend:/app/frontend:ro"   # edit the UI without rebuilding
+      - "./config:/app/config:ro"        # M47: task policy and approved scripts (read-only, outside the File Explorer)
       - "./README.md:/app/README.md:ro"   # shown by the Documentation page
       - "./NOTES.md:/app/NOTES.md:ro"
     ports: ["127.0.0.1:8000:8000"]
