@@ -9,7 +9,8 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from engine.workflow import Runtime, WorkflowError, validate
-from engine.workflow.catalog import catalogue
+from engine.tasks import policy as task_policy
+from engine.workflow.catalog import SCRIPT_TASKS, catalogue
 
 from . import workflow_service
 from .deps import Ctx, audit, current_ctx, current_session, require, tenant_tx
@@ -172,7 +173,8 @@ def _validation(conn, ctx, w, spec):
                                                    "AND EXISTS (SELECT 1 FROM workflow_versions v WHERE v.workflow_id = w.id)",
                                                    (w["project_id"], ctx.org_id)).fetchall()}
     try:
-        check = validate(spec, sessions=sessions, connections=conns, workflows=published)
+        check = validate(spec, sessions=sessions, connections=conns, workflows=published,
+                         task_environments=workflow_service.task_environments(ctx.org_id))
         check["errors"].extend(_missing_versions(conn, ctx, spec, published))
         check["warnings"].extend(_unpublished_sessions(conn, ctx, project_id=w["project_id"], spec=spec))
         chain = _cycle(conn, ctx, w["id"], spec)
@@ -186,6 +188,57 @@ def _validation(conn, ctx, w, spec):
 @router.get("/workflow-components")
 def workflow_components(_=Depends(current_session)):
     return catalogue()
+
+
+def _require_task_execute(ctx, spec):
+    """M47: starting a workflow that runs scripts needs its own permission (checked again before every task)."""
+    if any(n.get("type") in SCRIPT_TASKS and (n.get("config") or {}).get("enabled") is not False for n in spec.get("nodes", [])):
+        require(ctx, "task.execute")
+
+
+@router.get("/task-environments")
+def get_task_environments(ctx: Ctx = Depends(current_ctx)):
+    """Names only: what a task may choose from. Server paths and secret references are never sent."""
+    require(ctx, "asset.read")
+    environments = workflow_service.task_environments(ctx.org_id)
+    return {"enabled": bool(environments), "environments": [task_policy.public_view(e) for _, e in sorted(environments.items())]}
+
+
+_TASK_COLS = ("t.id, t.run_id, w.id AS workflow_id, w.name AS workflow_name, t.node, t.frame, t.attempt, t.task_type, t.task_name, t.environment, "
+              "t.status, t.exit_code, t.started_at, t.finished_at, t.duration_ms, t.error_code, t.error_message")
+_TASK_FROM = (" FROM workflow_task_executions t JOIN workflow_runs e ON e.id = t.run_id AND e.organization_id = t.organization_id "
+              "JOIN workflows w ON w.id = e.workflow_id AND w.organization_id = e.organization_id WHERE t.organization_id = %s")
+
+
+@router.get("/task-executions")
+def list_task_executions(run_id: uuid.UUID | None = Query(default=None), project_id: uuid.UUID | None = Query(default=None), status: str | None = Query(default=None, max_length=20),
+                         limit: int = Query(default=100, ge=1, le=500), ctx: Ctx = Depends(current_ctx)):
+    """Every attempt of every script task, newest first, without output."""
+    require(ctx, "run.view")
+    sql, args = "SELECT " + _TASK_COLS + _TASK_FROM, [ctx.org_id]
+    for clause, value in ((" AND t.run_id = %s", run_id), (" AND w.project_id = %s", project_id), (" AND t.status = %s", status)):
+        if value:
+            sql += clause
+            args.append(value)
+    with tenant_tx(ctx) as conn:
+        return conn.execute(sql + " ORDER BY t.started_at DESC, t.attempt DESC LIMIT %s", args + [limit]).fetchall()
+
+
+@router.get("/task-executions/{task_id}")
+def get_task_execution(task_id: uuid.UUID, ctx: Ctx = Depends(current_ctx)):
+    """One attempt in full. Output may hold sensitive data, so it needs task.output.view and each look is audited."""
+    require(ctx, "run.view")
+    may = "task.output.view" in ctx.permissions
+    with tenant_tx(ctx) as conn:
+        row = conn.execute("SELECT " + _TASK_COLS + ", t.stdout, t.stderr, t.stdout_truncated, t.stderr_truncated, t.details" + _TASK_FROM + " AND t.id = %s",
+                           (ctx.org_id, task_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "task execution not found")
+        if may:
+            audit(conn, ctx.org_id, ctx.user_id, "task.output.view", "workflow_task", task_id, {})
+        else:
+            row.update(stdout=None, stderr=None, details=None)
+    return {**row, "output_hidden": not may}
 
 
 @router.post("/projects/{project_id}/workflows", status_code=201)
@@ -332,6 +385,7 @@ def run_workflow(workflow_id: uuid.UUID, body: WorkflowRunIn, ctx: Ctx = Depends
         if body.version is not None and body.revision is not None:
             raise HTTPException(422, "give either a revision or a published version")
         rev = _published(conn, ctx, workflow_id, body.version) if body.version is not None else _revision(conn, ctx, workflow_id, body.revision)
+        _require_task_execute(ctx, rev["spec"])
         check = _validation(conn, ctx, w, rev["spec"])
         if check["errors"]:
             raise HTTPException(422, {"message": "the workflow is not valid", "errors": [e["message"] for e in check["errors"]], "issues": check["errors"]})
@@ -416,6 +470,7 @@ def restart_run(run_id: uuid.UUID, body: WorkflowRestartIn, ctx: Ctx = Depends(c
         if body.mode != "start" and conn.execute("SELECT 1 FROM workflow_runs WHERE restart_of = %s AND organization_id = %s AND status = ANY(%s)",
                                                  (run_id, ctx.org_id, list(OPEN))).fetchone():
             raise HTTPException(409, "a restart of this run is already in progress")
+        _require_task_execute(ctx, old["spec"])
         check = _validation(conn, ctx, {"id": old["wid"], "project_id": old["project_id"], "workspace_id": old["workspace_id"]}, old["spec"])
         if check["errors"]:
             raise HTTPException(422, {"message": "that version can no longer run", "errors": [e["message"] for e in check["errors"]]})

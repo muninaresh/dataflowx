@@ -1,0 +1,24 @@
+{
+  "_comment": "Execution environments for Shell / Command and Python workflow tasks. This file is the allowlist. It is only used when DFX_TASK_POLICY points at it. Relative paths are relative to this folder. See docs/SCRIPT_TASKS.md.",
+  "environments": {
+    "standard": {
+      "label": "Standard sandbox",
+      "description": "Approved commands, approved scripts and inline Python. No network.",
+      "organizations": ["*"],
+      "commands": { "echo": "/bin/echo", "pwd": "/bin/pwd", "date": "/bin/date", "ls": "/bin/ls", "cat": "/bin/cat", "sleep": "/bin/sleep", "false": "/bin/false", "true": "/bin/true" },
+      "scripts_dir": "task_scripts",
+      "work_root": "task_scripts",
+      "interpreters": { "python3": "@server" },
+      "allow_inline_python": true,
+      "allow_inline_shell": false,
+      "env_names": ["APP_*", "TASK_*"],
+      "env_refs": { "DEMO_TOKEN": "env:DFX_SECRET_DEMO_TOKEN" },
+      "allowed_libraries": [],
+      "max_timeout_seconds": 600,
+      "memory_mb": 1024,
+      "max_output_kb": 256,
+      "network": false,
+      "service_accounts": { "default": { "uid": 65534, "gid": 65534 } }
+    }
+  }
+}

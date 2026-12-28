@@ -9,6 +9,8 @@ import { workflowIcon, workflowLook } from "./workflow_icons.js";
 import { runBadge, runState, isOpen } from "./run_status.js";
 import { nodeProperties, workflowSettings } from "./workflow_props.js";
 import { openWorkflowPicker, openSessionPicker } from "./workflow_picker.js";
+import { isTask, presetTask } from "./task_ui.js";
+import { taskTable } from "./task_monitor.js";
 
 const DRAG_TYPE = "application/x-dataflowx-workflow";
 const Wd = W.NODE_W, Ht = W.NODE_H;
@@ -22,13 +24,15 @@ export async function workflowPage(root, routeParams) {
   const [data, catalogue] = await Promise.all([get(`/workflows/${id}`), get("/workflow-components")]);
   const types = W.byType(catalogue);
   let sessions = [], connections = [], workflows = null, versions = [];      // workflows stays null if the list cannot be read
+  let environments = null;                                                    // script task environments (M47)
+  try { environments = (await get("/task-environments")).environments || []; } catch { /* an older server, or no right to read them */ }
   try { workflows = (await get(`/projects/${data.project_id}/workflows`)).filter((w) => w.id !== data.id && w.published_version); } catch { /* none to call */ }
   try { versions = await get(`/workflows/${id}/versions`); } catch { versions = []; }
   try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { sessions = null; }
   try { connections = (await get(`/connections?workspace_id=${data.workspace_id}`)).filter((c) => c.type !== "file").map((c) => c.name); } catch { /* viewers may not list connections */ }
 
   const st = { model: W.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", check: null, busy: false, drag: null,
-    search: "", collapsed: new Set(), run: null, events: [], runs: null, runParams: {}, runVersion: "", published: data.published_version || null, viewing: null, ratio: loadRatio() };
+    search: "", collapsed: new Set(), run: null, events: [], tasks: [], runs: null, runParams: {}, runVersion: "", published: data.published_version || null, viewing: null, ratio: loadRatio() };
   const view = { tx: 20, ty: 20, k: 1 };
   W.separate(st.model, types);       // M44: steps grew; open older layouts without overlaps (saved only if the workflow is saved)
   let disposed = false, pollTimer = null;
@@ -96,12 +100,13 @@ export async function workflowPage(root, routeParams) {
       const bad = issues[n.id], stat = statusOf(n.id);
       const selected = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const worst = bad ? (bad.some((i) => i.level === "error") ? "err" : "warn") : "";
+      const note = stat && stat.disabled ? "disabled: not run" : stat && stat.ignored_error ? "failed · continued" : null;
       const g = s("g", { class: `node wf-node type-${n.type}${selected ? " selected" : ""} ${worst}${stat ? ` st-${stat.status}` : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width, height: Ht, rx: n.type === "start" || n.type === "end" ? 28 : 10 }),
         s("circle", { class: "nicon-bg", cx: 27, cy: Ht / 2, r: 20, fill: color }),
         s("g", { transform: `translate(11 ${Ht / 2 - 16}) scale(1.3333)`, "data-wf-icon": n.type }, s("path", { class: "nicon", d: glyph, stroke: color })),
         s("text", { class: "t1", x: 54, y: 26 }, clip(n.name, Math.floor((textWidth - 66) / 7))),
-        s("text", { class: "t2", x: 54, y: 45 }, clip(stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types), Math.floor((textWidth - 62) / 6))),
+        s("text", { class: "t2", x: 54, y: 45 }, clip(note || (stat ? `${stat.status}${stat.iterations !== undefined ? ` · ${stat.iterations} iteration(s)` : ""}` : W.summary(n, st.model, types)), Math.floor((textWidth - 62) / 6))),
         bad ? s("circle", { class: "vmark bad", cx: width - 12, cy: 12, r: 6 }) : null,
         s("title", {}, [info.label, ...(bad || []).map((i) => i.message), stat && stat.error ? `${stat.error.code}: ${stat.error.message}` : ""].filter(Boolean).join("\n")));
       if (W.hasInput(n)) g.appendChild(s("circle", { class: "port port-in", cx: 0, cy: Ht / 2, r: 6, "data-node": n.id }));
@@ -199,8 +204,9 @@ export async function workflowPage(root, routeParams) {
   const onWheel = (ev) => { ev.preventDefault(); const r = svg.getBoundingClientRect(); zoom(ev.deltaY < 0 ? 1.1 : 1 / 1.1, ev.clientX - r.left, ev.clientY - r.top); };
   const onKey = (ev) => {
     if (ev.key !== "Delete" && ev.key !== "Backspace") return;
-    const tag = ((ev.target && ev.target.tagName) || "").toLowerCase();
-    if (["input", "textarea", "select"].includes(tag) || !st.sel) return;
+    const from = (ev.composedPath && ev.composedPath()[0]) || ev.target;        // inside the code editor's shadow root
+    const tag = ((from && from.tagName) || "").toLowerCase();
+    if (ev.defaultPrevented || (from && from.isContentEditable) || ["input", "textarea", "select"].includes(tag) || !st.sel) return;
     ev.preventDefault();
     deleteSelection();
   };
@@ -220,6 +226,7 @@ export async function workflowPage(root, routeParams) {
     }
     const r = W.addNode(st.model, types, type, x, y);
     if (!r.ok) { toast(r.reason, "error"); return; }
+    presetTask(r.node, environments);
     st.dirty = true; st.check = null; renderToolbar(); select({ kind: "node", id: r.node.id });
   }
   const paletteList = h("div", { class: "wf-pal-list" });
@@ -277,7 +284,7 @@ export async function workflowPage(root, routeParams) {
     }
     const node = W.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That step no longer exists.");
-    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id],
+    return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, environments, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id],
       checkJump: () => guard(async () => { st.check = await post(`/workflows/${id}/validate`, { spec: W.toSpec(st.model) }); renderCanvas(); renderPanel(); }),
       chooseSession: () => openSessionPicker({ projectId: data.project_id, value: node.config.session_id,
         onSelect: (ref, listed) => { sessions = listed; Object.assign(node.config, ref); changed(); renderPanel(); } }),
@@ -320,6 +327,7 @@ export async function workflowPage(root, routeParams) {
           h("tbody", {}, result.errors.map((e) => h("tr", {}, [e.code, e.node, e.frame, e.handled ? "handled" : "unhandled", e.message].map((x) => h("td", {}, x))))))] : null,
         result && result.outputs && Object.keys(result.outputs).length ? [h("h4", {}, "Outputs"), h("table", { class: "grid", "data-role": "run-outputs" },
           h("tbody", {}, Object.entries(result.outputs).map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, typeof v === "object" ? JSON.stringify(v) : String(v))))))] : null,
+        st.tasks.length ? [h("h4", {}, "Script tasks"), h("div", { "data-role": "run-tasks" }, taskTable(st.tasks))] : null,
         h("h4", {}, "Execution log"),
         h("table", { class: "grid wf-log", "data-role": "run-log" }, h("thead", {}, h("tr", {}, ["#", "Time", "Branch / iteration", "Step", "Message"].map((x) => h("th", {}, x)))),
           h("tbody", {}, st.events.map((e) => h("tr", { class: e.level }, [e.seq, fmtTime(e.at).slice(11), e.frame || "", e.node || "", e.message].map((x) => h("td", {}, x))))))) : null,
@@ -377,10 +385,16 @@ export async function workflowPage(root, routeParams) {
     }
     return { ...run, events };
   }
+  // M47: every attempt of every script task of the run (without output, which is read in the details window)
+  async function loadTasks(runId) {
+    if (!st.model.nodes.some((n) => isTask(n.type))) return [];
+    try { return [...(await get(`/task-executions?run_id=${runId}&limit=500`))].reverse(); } catch { return []; }
+  }
   async function openRun(runId) {
     clearTimeout(pollTimer);
     st.events = []; st.run = await fetchRun(runId, 0);
     st.events = st.run.events || [];
+    st.tasks = await loadTasks(runId);
     renderCanvas(); renderPanel(); schedulePoll();
   }
   function schedulePoll() {
@@ -395,7 +409,11 @@ export async function workflowPage(root, routeParams) {
     try {
       const r = await fetchRun(runId, after);
       if (disposed || !st.run || st.run.id !== runId) return;
-      const same = r.status === st.run.status && r.cancel_requested === st.run.cancel_requested && !(r.events || []).length;
+      const tasks = await loadTasks(runId);
+      if (disposed || !st.run || st.run.id !== runId) return;
+      const same = r.status === st.run.status && r.cancel_requested === st.run.cancel_requested && !(r.events || []).length
+        && JSON.stringify(tasks) === JSON.stringify(st.tasks);
+      st.tasks = tasks;
       st.run = r; st.events = st.events.concat(r.events || []);
       if (!same) { renderCanvas(); if (st.tab === "run") renderPanel(); }
       if (!isOpen(r.status)) { toast(`Run ${runState(r).replace(/_/g, " ")}`, r.status.startsWith("succeeded") ? "ok" : "error"); loadRuns(); }

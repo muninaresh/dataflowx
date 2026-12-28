@@ -1,17 +1,19 @@
 """Design-time validation. Returns {"errors": [...], "warnings": [...]}, each item {"node": id or None, "code", "message"}."""
 from ..expression import ExpressionError, fields_in, params_in, parse
-from .catalog import (COMPONENTS, LOOPS, MAX_BRANCHES, MAX_ITERATIONS, MAX_NODES, MAX_WAIT_SECONDS, TERMINALS,
+from ..tasks.policy import check_task
+from .catalog import (COMPONENTS, LOOPS, MAX_BRANCHES, MAX_ITERATIONS, MAX_NODES, MAX_WAIT_SECONDS, SCRIPT_TASKS, TERMINALS,
                       TERMINATE_STATUSES, TIME_UNITS, VARIABLE_TYPES)
 from .model import Definition, WorkflowError, ports_of
 from .values import NAME, cast, template_names
 
 SYSTEM_NAMES = ("execution_id", "RUN_START", "RUN_DATE")
 ERROR_NAMES = ("error_code", "error_message", "error_node", "error_details")
-RESUMABLE = ("throw_error", "set_variable", "run_session", "call_workflow", "wait", "merge") + LOOPS
+RESUMABLE = ("throw_error", "set_variable", "run_session", "call_workflow", "wait", "merge") + SCRIPT_TASKS + LOOPS
 
 
-def validate(spec, sessions=None, connections=None, workflows=None):
-    """sessions: ids of the sessions that exist in the project (None = cannot be checked here)."""
+def validate(spec, sessions=None, connections=None, workflows=None, task_environments=None):
+    """sessions: ids of the sessions that exist in the project (None = cannot be checked here).
+    task_environments: the script task environments this organisation may use ({} = none, None = cannot be checked here)."""
     errors, warnings = [], []
 
     def err(node, code, message):
@@ -334,6 +336,8 @@ def validate(spec, sessions=None, connections=None, workflows=None):
                 if a.get("name") not in variables:
                     err(n, "UNKNOWN_NAME", f"'{label(n)}': '{a.get('name')}' is not a declared workflow variable.")
                 check_expr(n, a.get("expression"), f"the value of '{a.get('name')}'")
+        elif t in SCRIPT_TASKS:
+            _check_script_task(n, t, c, check_expr, check_template, err, label, variables, task_environments)
         elif t == "call_workflow":
             if not c.get("workflow_id"):
                 err(n, "MISSING", f"'{label(n)}': choose a workflow.")
@@ -380,6 +384,25 @@ def validate(spec, sessions=None, connections=None, workflows=None):
         if d.type(n) == "for_each" and d.config(n).get("mode") == "parallel" and any(d.type(s) == "set_variable" for s in d.owned.get(n, ())):
             warn(n, "SHARED_VARIABLE", f"'{label(n)}' runs iterations in parallel and its body sets workflow variables, which all iterations share.")
     return {"errors": errors, "warnings": warnings}
+
+
+def _check_script_task(n, kind, c, check_expr, check_template, err, label, variables, environments):
+    if c.get("enabled") is False:             # it will not run: only its shape matters
+        return
+    for code, message in check_task(kind, c, environments):
+        err(n, code, f"'{label(n)}': {message}")
+    for i, arg in enumerate(c.get("arguments") or []):
+        check_template(n, arg, f"argument {i + 1}")
+    if kind == "shell_task" and c.get("command_type", "command") == "command":
+        check_template(n, c.get("command"), "the command")
+    for row in c.get("env") or []:
+        check_template(n, row.get("value"), f"environment variable '{row.get('name')}'")
+    if kind == "python_task":
+        for row in c.get("inputs") or []:
+            check_expr(n, row.get("expression"), f"the value of input '{row.get('name')}'")
+    for row in c.get("outputs") or []:
+        if row.get("name") not in variables or not str(row.get("from") or "").strip():
+            err(n, "UNKNOWN_NAME", f"'{label(n)}': each output mapping needs a task output and a declared variable.")
 
 
 def _check_for_each(n, c, check_expr, err, label, int_in, connections):

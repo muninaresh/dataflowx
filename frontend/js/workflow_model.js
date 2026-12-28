@@ -1,5 +1,6 @@
 // M41: pure model of a workflow being edited (no DOM, no network), so it can be tested on its own.
 // Mirrors engine/workflow/model.py for ports and regions; the server's validation is the authority.
+import { isTask, taskSummary } from "./task_ui.js";
 export const LOOP_TYPES = ["for_each", "while", "until"];
 export const NODE_W = 190, NODE_H = 62;
 // M44: a component with several outputs shows them down its right side, each with its name inside the box.
@@ -269,7 +270,7 @@ export function summary(node, model, types) {
     case "set_variable": return (c.assignments || []).map((a) => a.name).filter(Boolean).join(", ") || "nothing set";
     case "call_workflow": return c.workflow_id ? `${c.wait === false ? "starts" : "calls"} ${c.workflow_name || "a workflow"}` : "no workflow";
     case "run_session": return c.session_id ? c.session_name || "session selected" : "no session";
-    default: return (types[node.type] || {}).label || node.type;
+    default: return isTask(node.type) ? taskSummary(node) : (types[node.type] || {}).label || node.type;
   }
 }
 

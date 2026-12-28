@@ -1,5 +1,87 @@
 # DataFlowX – implementation notes
 
+## Version M47: Shell / Command Task and Python Task
+
+**Date:** 28 December 2026. **Base:** M46.
+
+### Summary
+
+Two new workflow activities run approved operating-system commands, scripts and Python code in a sandbox. They use the existing engine, worker, queue, permissions, secret references and audit trail. They are disabled until `DFX_TASK_POLICY` names an allowlist file. Operator guide: [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md).
+
+### Implemented and tested
+
+- **Shell / Command Task:** approved commands (one per line, `shell=False`, operators rejected, values substituted after splitting), approved `.sh` files, inline bash where the policy allows it; arguments, working directory, environment variables and secret references.
+- **Python Task:** inline code or approved `.py` files; interpreter / virtual environment choice; arguments; inputs from workflow expressions; `outputs` and `result` mapped to variables; syntax check at validation; required libraries checked.
+- **Both:** enable / disable, timeout, retry count and interval, continue on error, success exit codes, stdout / stderr capture with a size cap, output encoding, keep-output setting, lower-only priority, service account.
+- **Designer:** palette entries with icons under Activities; drag, move, connect, delete, save and reopen; sample template.
+- **Properties panel:** sections General, Command / Python configuration, Execution settings, Input and output, Environment variables, Advanced settings; required markers, inline messages; CodeMirror editor (the bundle added in M46) with a plain textarea fallback. Fixed during the work: Backspace in the code editor would have deleted the selected step.
+- **Runtime:** activity types `shell_task` / `python_task`; retries, continue-on-error (run ends *With warnings*), Catch Error failure paths, restart from failed step, `interrupted` handling after a service restart; Terminate kills the process.
+- **Backend / API:** `GET /api/v1/task-environments` (names only), `GET /api/v1/task-executions` (`run_id`, `project_id`, `status`), `GET /api/v1/task-executions/{id}`. Workflow validation checks tasks against the policy; run and restart need `task.execute`.
+- **Database:** migration `015_script_tasks.sql` adds table `workflow_task_executions` (row-level security) and permissions `task.execute`, `task.output.view` for `org_admin` and `operator`. No existing table or row changes.
+- **Security:** allowlist policy per organisation; no shell for commands; clean environment; unprivileged user; Landlock; seccomp (no network); resource limits; process clean-up; secret masking; messages in the run log never quote output; hostile result files are sanitised; audit actions `task.execute`, `task.refused`, `task.finished`, `task.output.view`.
+- **Monitor:** task table on the workflow Run tab and in Run history (workspace and project); details window with workflow, task, type, ids, status, times, duration, environment, exit code, retry count, error, stdout, stderr; large output shown in part with "Show all".
+
+### New files
+
+`engine/tasks/` (`policy.py`, `commands.py`, `executor.py`, `sandbox.py`, `pyrunner.py`, `check.py`), `config/task_policy.json`, `config/task_scripts/` (`hello.sh`, `double.py`), `db/migrations/015_script_tasks.sql`, `frontend/js/task_ui.js`, `frontend/js/task_monitor.js`, `samples/m47_shell_python_integration_test.json`, `docs/SCRIPT_TASKS.md`, tests listed below.
+
+### Modified files
+
+`engine/workflow/` (`catalog.py`, `runtime.py`, `validate.py`), `backend/app/` (`workflow_service.py`, `routes_workflows.py`), `backend/Dockerfile` and `docker-compose.yml` (config folder, `DFX_TASK_POLICY`), `frontend/js/` (`workflow_designer.js`, `workflow_props.js`, `workflow_model.js`, `workflow_icons.js`, `workflow_templates.js`, `pages.js`), `frontend/css/workflow.css`, `docs/WORKFLOWS.md`, `README.md`, `NOTES.md`.
+
+Two existing tests were updated because the palette grew: `tests/test_workflow_engine.py` (the sixteen control-flow check also leaves out the two new activities) and `tests/browser/m43_ui.py` (21 icons, was 19).
+
+### New tests
+
+`tests/test_script_tasks.py` (35), `tests/test_m47_api_db.py` (2), `tests/api_smoke_workflows_m47.py` (29 checks), `tests/ui/workflow_m47.test.js` (6), `tests/browser/m47_ui.py` (48 checks).
+
+### Test mapping
+
+`WF_M47_SHELL_PYTHON_INTEGRATION_TEST`: Start (parameters `test_message`, `input_value`) → Shell Task (`echo`, `pwd`, `date -u`) → Python Task (doubles the input, returns JSON) → Result Validation (Decision over status, exit codes, value, message, stdout, stderr) → End, or Throw Error. Executed through the engine, the HTTP API with PostgreSQL, and the browser: **succeeded**, `calculated = 200`, message returned unchanged.
+
+Negative cases 1 to 12 (invalid command, non-zero exit, shell timeout, Python syntax, Python exception, Python timeout, missing input, invalid script path, unauthorised command, unauthorised file access, retry, continue on error) pass in both `test_script_tasks.py` and the API script.
+
+### Test results (actually run)
+
+Environment: Ubuntu 24.04, kernel 6.18 (Landlock ABI 7), Python 3.12, Node 22, PostgreSQL 16, MariaDB (M46 browser test only), Chromium 1912 × 927.
+
+| Suite | M46 | M47 |
+|---|---|---|
+| Python (`pytest tests`, with PostgreSQL) | 1935 passed, 1 failed, 1 error, 136 skipped | 1972 passed, 1 failed, 1 error, 136 skipped |
+| Script task tests, also run as a non-root user | - | 35 passed |
+| JavaScript (`node --test`) | 745 passed | 751 passed |
+| M47 API script / browser run | - | 29/29, 48/48 |
+| Browser m41 / m43 / m44 / m46 | 48/48, 16/16, 31/32, 76/76 | 48/48, 16/16, 31/32, 76/76 |
+| `api_smoke_*` scripts | see below | identical to M46 |
+
+**Failures that were already present in M46** (same before and after): `test_sample_paths` (a stray `samples/orders_json.csv`), an error in `test_m46_api_db::test_file_scenario`, one check in browser `m44`, and `api_smoke_builder` (no AI provider), `_m12` (3), `_m33` (2), `_pg` (8, demo secret not set), `_reshape` (1).
+
+### Implemented but not fully tested
+
+- The Docker image and `docker-compose.yml` changes: no Docker was available. Landlock under Docker's seccomp profile and on WSL2 is unverified; run `python -m engine.tasks.check`.
+- aarch64 seccomp numbers (only x86_64 was run). Kernels with Landlock ABI below 6.
+- The `require_landlock: false` fallback.
+
+### Not run
+
+MySQL smoke and end-to-end scripts, the `.mjs` browser tests, browser tests m37 to m39, the Python tests skipped for lack of their databases.
+
+### Known limitations
+
+- Process isolation inside the backend container, not a separate runner, container or VM.
+- Memory limit is per process, not per task; no cgroups. Tasks of one environment share a user id. With Landlock ABI below 6, a task could signal other processes of its user.
+- Network access is all or nothing per environment. No package installation or per-task virtual environments.
+- No separate approval or authoring permission for inline code. No retention policy for stored output.
+- Output is not streamed while the task runs. Masking does not catch transformed secrets.
+- Syntax is checked with the server's Python, which may differ from the chosen interpreter.
+- A failure path is a Catch Error step, not a second output port.
+- The designer has no copy / duplicate for any step (unchanged).
+- The editor indents by 2 spaces. While editing, Chromium may log a blocked inline style (the M46 editor alone does the same); text is unaffected.
+
+### Outstanding
+
+Verify on the Docker / WSL2 target; consider a separate runner container with cgroup limits and no route to the database.
+
 ## Version M46: Database SQL Editor & File Explorer
 
 Baseline M45. Two new pages, **SQL Editor** (`#/sql`) and **File Explorer** (`#/files`). No existing feature was removed or redesigned.

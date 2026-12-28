@@ -89,3 +89,28 @@
 .wf-call-target { display: flex; gap: 10px; align-items: center; }
 .wf-call-target > span:last-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .wf-call .btn { align-self: flex-start; }
+
+/* M47: Shell / Command and Python tasks: code editor, execution list and details. */
+.wf-sections > .wf-section:has(.wf-code) { grid-column: 1 / -1; }
+.wf-code { border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; background: #fff; }
+.wf-code .wf-code-text { display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 0; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; resize: vertical; white-space: pre; tab-size: 4; }
+.wf-code .wf-code-host { display: none; height: 190px; min-height: 140px; resize: vertical; overflow: hidden; }
+.wf-code.rich .wf-code-text { display: none; }
+.wf-code.rich .wf-code-host { display: block; }
+.wf-req { color: var(--danger); }
+.wf-section .field .bad:empty { display: none; }
+.wf-section .rows .row { display: flex; align-items: center; gap: 6px; }
+.wf-section .rows .row > input[type="text"], .wf-section .rows .row > select { flex: 1; min-width: 0; }
+.wf-taskstate { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; background: #eef0f3; color: #4b5563; }
+.wf-taskstate.ok { background: var(--success-soft); color: var(--success); }
+.wf-taskstate.bad { background: var(--danger-soft); color: var(--danger); }
+.wf-taskstate.run { background: var(--info-soft); color: var(--primary); }
+.tablewrap.wf-tasks { overflow-x: auto; }
+.wf-tasks td { white-space: nowrap; }
+.wf-tasks td code { font-size: 11px; }
+.wf-taskdetail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); gap: 5px 14px; margin: 0 0 10px; }
+.wf-taskdetail dt { color: var(--text-2); font-size: 12px; }
+.wf-taskdetail dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.wf-stream-head { display: flex; align-items: center; gap: 8px; }
+.wf-stream-head h4 { margin: 8px 0 4px; }
+.wf-output { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #f8f9fb; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

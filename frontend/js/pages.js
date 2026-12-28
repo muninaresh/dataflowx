@@ -8,6 +8,7 @@ import { badge, executionDetail, runResult } from "./results.js";
 import { icon, button, iconButton, statusBadge, pageHeader, breadcrumbs, summaryCard, card, emptyState, errorState, searchInput, filterSelect, filterBar, dataTable, pageOf, pager } from "./components.js";
 import { TEMPLATES } from "./templates.js";
 import { WORKFLOW_TEMPLATES } from "./workflow_templates.js";
+import { taskTable } from "./task_monitor.js";
 import { runBadge, runState, isOpen, RUN_STATE_OPTIONS } from "./run_status.js";
 import { standardizeSpec } from "./endpoint.js";
 import { CONNECTION_TYPES, CATEGORIES, SSL_MODES, DEFAULT_PORT, HOST_EXAMPLE, NAME_EXAMPLE, typeLabel, categoryLabel, typesOf, isFileType, prefixOf, stripTypedPrefix, fullName, blankConnection, fromRow, switchType, connectionProblems, connectionBody, testMessage, whereOf, passwordLabel } from "./connections.js";
@@ -445,7 +446,7 @@ async function runsArea({ project, sub }) {
   }
   const [rows, workflowRuns] = await Promise.all([get(`/executions?project_id=${project.id}&limit=50`), workflowRunsCard(`project_id=${project.id}&limit=50`)]);
   return { title: "Run history", description: "View and monitor your workflow and mapping execution history.", cleanup: workflowRuns.cleanup,
-    body: [workflowRuns.el, h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`)] };
+    body: [workflowRuns.el, await taskRunsCard(`project_id=${project.id}&limit=50`), h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/project/${project.id}/runs/${r.id}`)] };
 }
 
 // Run history: filters work on the runs already loaded (the API returns the latest 50); nothing is invented.
@@ -507,6 +508,19 @@ export async function workflowRunsCard(query, every = 2000) {
     cleanup: () => { disposed = true; clearTimeout(timer); } };
 }
 
+// M47: script task executions (Shell / Command and Python) in Run history. Nothing is shown until there is one.
+export async function taskRunsCard(query = "limit=50") {
+  const box = h("div", {});
+  const load = async () => {
+    let rows = [];
+    try { rows = await get(`/task-executions?${query}`); } catch { /* an older server or no access: the card stays hidden */ }
+    mount(box, rows.length ? card({ role: "task-runs", title: "Script task executions", action: button("Refresh", { icon: "refresh", action: "refresh-task-runs", onClick: load }),
+      body: [taskTable(rows, { workflow: true })] }) : null);
+  };
+  await load();
+  return box;
+}
+
 // ---------- workspace-level pages (reachable from Explore) ----------
 export async function connectionsPage(root) {
   const { current } = await currentWorkspace();
@@ -523,7 +537,7 @@ export async function runsPage(root, [executionId]) {
   }
   const [rows, workflowRuns] = await Promise.all([get("/executions?limit=50"), workflowRunsCard("limit=50")]);
   mount(root, workArea({ nav: exploreNav("runs"), title: "Run history", description: "View and monitor your workflow and mapping execution history.",
-    body: [workflowRuns.el, h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/runs/${r.id}`)] }));
+    body: [workflowRuns.el, await taskRunsCard(), h("h3", { class: "sectiontitle" }, "Mapping runs"), runsTable(rows, (r) => `#/runs/${r.id}`)] }));
   return { cleanup: workflowRuns.cleanup };
 }
 
