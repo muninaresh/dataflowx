@@ -18,10 +18,12 @@ from psycopg.types.json import Jsonb
 
 from engine.connectors import mysql, postgres
 from engine.expression import to_text
+from engine.files import activity as file_activity
+from engine.files.paths import FileCheckError
 from engine.tasks import policy as task_policy
 from engine.tasks.executor import run_task
 from engine.workflow import ActivityError, Runtime
-from engine.workflow.catalog import SCRIPT_TASKS
+from engine.workflow.catalog import FILE_CHECKS, SCRIPT_TASKS
 from engine.workflow.driver import drive
 
 from .db import connection
@@ -105,6 +107,30 @@ def run_session_activity(org_id, user_id, project_id, config) -> dict:
         why = result.get("error") or "; ".join(result.get("validation_errors") or []) or "the run failed"
         raise ActivityError("SESSION_FAILED", f"session {task['name']!r} failed: {why}", summary)
     return summary
+
+
+def file_connection_folder(org_id, workspace_id, name):
+    """The folder (relative to the data folder) of a file connection of this workspace, or None."""
+    with tenant_tx(Ctx(None, "", org_id, "", frozenset())) as conn:
+        row = conn.execute("SELECT config FROM connections WHERE organization_id = %s AND workspace_id = %s AND name = %s AND type = 'file'",
+                           (org_id, workspace_id, name)).fetchone()
+    return None if row is None else (row["config"] or {}).get("directory", "")
+
+
+def run_file_activity(org_id, user_id, workspace_id, activity) -> dict:
+    """M48: one File Exists check or one Wait for File poll, with the starting user's CURRENT rights."""
+    if "run.execute" not in context_for(org_id, user_id).permissions:
+        raise ActivityError("PERMISSION_DENIED", "the user who started the workflow may no longer run workflows")
+    folder = lambda name: file_connection_folder(org_id, workspace_id, name)
+    try:
+        if activity["type"] == "file_exists":
+            return file_activity.file_exists(activity["config"], DATA_ROOT, folder)
+        return file_activity.poll_wait(activity["config"], activity["watch"], DATA_ROOT, folder)
+    except FileCheckError as exc:
+        raise ActivityError(exc.code, str(exc))
+    except Exception as exc:
+        log.warning("file check failed", exc_info=True)
+        raise ActivityError("FILE_CHECK_ERROR", f"the file check failed ({type(exc).__name__})")
 
 
 def task_environments(org_id) -> dict:
@@ -250,7 +276,7 @@ def _drive_run(run_id, org_id):
         if not row:
             return
         ctx = Ctx(row["started_by"], "", org_id, "", frozenset())
-        kw = {"execution_id": str(run_id), "data_root": DATA_ROOT, "list_tables": table_lister(ctx, row["workspace_id"])}
+        kw = {"execution_id": str(run_id), "data_root": DATA_ROOT, "list_tables": table_lister(ctx, row["workspace_id"]), "trigger": row.get("trigger_event")}
         if row["state"] is None:
             rt = Runtime(row["spec"], row["params"], **kw)
         else:
@@ -352,6 +378,8 @@ def _run(ctx, row, rt):
         return should_stop
 
     def execute(activity):
+        if activity["type"] in FILE_CHECKS:
+            return run_file_activity(org_id, row["started_by"], row["workspace_id"], activity)
         if activity["type"] in SCRIPT_TASKS:
             return run_script_task(org_id, row["started_by"], run_id, row["name"], activity, stopper(activity))
         if activity["type"] == "call_workflow":

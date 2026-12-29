@@ -1,4 +1,4 @@
-// GENERATED from samples/m41_*.json and samples/m47_shell_python_integration_test.json: a test keeps both in step.
+// GENERATED from samples/m41_*.json and samples/m47_shell_python_integration_test.json and samples/m48_*.json: a test keeps both in step.
 export const WORKFLOW_TEMPLATES = {
  "blank": {
   "label": "Blank (Start and End)",
@@ -1307,6 +1307,1085 @@ export const WORKFLOW_TEMPLATES = {
     "invalid": {
      "x": 1040,
      "y": 180
+    }
+   }
+  }
+ },
+ "m48_watcher": {
+  "label": "Sample: M48_TEST_FILE_WATCHER",
+  "spec": {
+   "workflow_version": "1.0",
+   "description": "File Watcher: publish, then Start monitoring. Drop a .csv file into source_files/m48_test/incoming.",
+   "parameters": [],
+   "variables": [
+    {
+     "name": "file_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "file_name",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "file_size",
+     "type": "integer",
+     "default": null
+    },
+    {
+     "name": "detected_at",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "metadata",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "records",
+     "type": "integer",
+     "default": 0
+    },
+    {
+     "name": "notification",
+     "type": "string",
+     "default": ""
+    }
+   ],
+   "nodes": [
+    {
+     "id": "start",
+     "type": "start",
+     "name": "Start",
+     "config": {}
+    },
+    {
+     "id": "watch",
+     "type": "file_watcher",
+     "name": "File Watcher",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/incoming",
+      "file_name": "*.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_path",
+        "name": "file_path"
+       },
+       {
+        "from": "file_name",
+        "name": "file_name"
+       },
+       {
+        "from": "file_size",
+        "name": "file_size"
+       },
+       {
+        "from": "detected_at",
+        "name": "detected_at"
+       }
+      ],
+      "poll_seconds": 2,
+      "check_stability": true,
+      "stable_seconds": 3,
+      "min_size": "",
+      "include": "",
+      "exclude": "*.tmp, *.part",
+      "extensions": "",
+      "subfolders": "none",
+      "mode": "auto",
+      "debounce_seconds": 1,
+      "max_hours": 0,
+      "trigger_mode": "every",
+      "grouping": "per_file",
+      "duplicate_rule": "version",
+      "process_existing": false,
+      "archive": false,
+      "archive_directory": "",
+      "on_error": "retry"
+     }
+    },
+    {
+     "id": "capture",
+     "type": "set_variable",
+     "name": "File Metadata Capture",
+     "config": {
+      "assignments": [
+       {
+        "name": "metadata",
+        "expression": "CONCAT($file_name, ' (', $file_size, ' bytes) detected ', $detected_at)"
+       }
+      ]
+     }
+    },
+    {
+     "id": "process",
+     "type": "for_each",
+     "name": "Process Records",
+     "config": {
+      "source": "records",
+      "collection": "",
+      "items": [],
+      "pattern": "",
+      "path": "${file_path}",
+      "delimiter": ",",
+      "connection": "",
+      "schema": "",
+      "item_variable": "row",
+      "index_variable": "row_no",
+      "mode": "sequential",
+      "max_concurrency": 4,
+      "max_iterations": 1000
+     }
+    },
+    {
+     "id": "count",
+     "type": "set_variable",
+     "name": "Count Record",
+     "config": {
+      "assignments": [
+       {
+        "name": "records",
+        "expression": "$records + 1"
+       }
+      ]
+     }
+    },
+    {
+     "id": "notify",
+     "type": "set_variable",
+     "name": "Log Result",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "CONCAT('Processed ', $records, ' records from ', $file_name)"
+       }
+      ]
+     }
+    },
+    {
+     "id": "finish",
+     "type": "end",
+     "name": "End",
+     "config": {
+      "outputs": [
+       "file_path",
+       "file_name",
+       "file_size",
+       "records",
+       "notification"
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "port": "out",
+     "to": "watch"
+    },
+    {
+     "from": "watch",
+     "port": "out",
+     "to": "capture"
+    },
+    {
+     "from": "capture",
+     "port": "out",
+     "to": "process"
+    },
+    {
+     "from": "process",
+     "port": "body",
+     "to": "count"
+    },
+    {
+     "from": "process",
+     "port": "done",
+     "to": "notify"
+    },
+    {
+     "from": "notify",
+     "port": "out",
+     "to": "finish"
+    }
+   ],
+   "layout": {
+    "start": {
+     "x": 40,
+     "y": 140
+    },
+    "watch": {
+     "x": 290,
+     "y": 140
+    },
+    "capture": {
+     "x": 540,
+     "y": 140
+    },
+    "process": {
+     "x": 790,
+     "y": 140
+    },
+    "count": {
+     "x": 1100,
+     "y": 320
+    },
+    "notify": {
+     "x": 1100,
+     "y": 100
+    },
+    "finish": {
+     "x": 1360,
+     "y": 100
+    }
+   }
+  }
+ },
+ "m48_wait": {
+  "label": "Sample: M48_TEST_WAIT_FOR_FILE",
+  "spec": {
+   "workflow_version": "1.0",
+   "description": "Wait for File: run it, then create source_files/m48_test/wait/expected.csv. After 2 minutes the Timeout path is taken.",
+   "parameters": [],
+   "variables": [
+    {
+     "name": "file_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "file_name",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "wait_status",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "wait_seconds",
+     "type": "decimal",
+     "default": null
+    },
+    {
+     "name": "records",
+     "type": "integer",
+     "default": 0
+    },
+    {
+     "name": "notification",
+     "type": "string",
+     "default": ""
+    }
+   ],
+   "nodes": [
+    {
+     "id": "start",
+     "type": "start",
+     "name": "Start",
+     "config": {}
+    },
+    {
+     "id": "wait",
+     "type": "wait_for_file",
+     "name": "Wait for File",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/wait",
+      "file_name": "expected.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_path",
+        "name": "file_path"
+       },
+       {
+        "from": "file_name",
+        "name": "file_name"
+       },
+       {
+        "from": "wait_status",
+        "name": "wait_status"
+       },
+       {
+        "from": "wait_seconds",
+        "name": "wait_seconds"
+       }
+      ],
+      "poll_seconds": 2,
+      "check_stability": true,
+      "stable_seconds": 3,
+      "min_size": "",
+      "check_accessible": true,
+      "timeout_enabled": true,
+      "timeout_value": 2,
+      "timeout_unit": "minutes",
+      "access_retries": 3,
+      "on_timeout": "failure_path"
+     }
+    },
+    {
+     "id": "process",
+     "type": "for_each",
+     "name": "Process Records",
+     "config": {
+      "source": "records",
+      "collection": "",
+      "items": [],
+      "pattern": "",
+      "path": "${file_path}",
+      "delimiter": ",",
+      "connection": "",
+      "schema": "",
+      "item_variable": "row",
+      "index_variable": "row_no",
+      "mode": "sequential",
+      "max_concurrency": 4,
+      "max_iterations": 1000
+     }
+    },
+    {
+     "id": "count",
+     "type": "set_variable",
+     "name": "Count Record",
+     "config": {
+      "assignments": [
+       {
+        "name": "records",
+        "expression": "$records + 1"
+       }
+      ]
+     }
+    },
+    {
+     "id": "success",
+     "type": "set_variable",
+     "name": "Success Notification",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "CONCAT('Loaded ', $records, ' records from ', $file_name)"
+       }
+      ]
+     }
+    },
+    {
+     "id": "missing",
+     "type": "set_variable",
+     "name": "Timeout Notification",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "'The expected file did not arrive in time'"
+       }
+      ]
+     }
+    },
+    {
+     "id": "finish",
+     "type": "end",
+     "name": "End",
+     "config": {
+      "outputs": [
+       "wait_status",
+       "wait_seconds",
+       "records",
+       "notification"
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "port": "out",
+     "to": "wait"
+    },
+    {
+     "from": "wait",
+     "port": "out",
+     "to": "process"
+    },
+    {
+     "from": "process",
+     "port": "body",
+     "to": "count"
+    },
+    {
+     "from": "process",
+     "port": "done",
+     "to": "success"
+    },
+    {
+     "from": "success",
+     "port": "out",
+     "to": "finish"
+    },
+    {
+     "from": "wait",
+     "port": "timeout",
+     "to": "missing"
+    },
+    {
+     "from": "missing",
+     "port": "out",
+     "to": "finish"
+    }
+   ],
+   "layout": {
+    "start": {
+     "x": 40,
+     "y": 140
+    },
+    "wait": {
+     "x": 290,
+     "y": 130
+    },
+    "process": {
+     "x": 640,
+     "y": 80
+    },
+    "count": {
+     "x": 940,
+     "y": 0
+    },
+    "success": {
+     "x": 940,
+     "y": 130
+    },
+    "missing": {
+     "x": 640,
+     "y": 320
+    },
+    "finish": {
+     "x": 1230,
+     "y": 150
+    }
+   }
+  }
+ },
+ "m48_exists": {
+  "label": "Sample: M48_TEST_FILE_EXISTS",
+  "spec": {
+   "workflow_version": "1.0",
+   "description": "File Exists: True processes source_files/m48_test/exists/expected*.csv, False records a missing-file notification.",
+   "parameters": [],
+   "variables": [
+    {
+     "name": "found",
+     "type": "boolean",
+     "default": false
+    },
+    {
+     "name": "file_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "file_size",
+     "type": "integer",
+     "default": null
+    },
+    {
+     "name": "records",
+     "type": "integer",
+     "default": 0
+    },
+    {
+     "name": "notification",
+     "type": "string",
+     "default": ""
+    }
+   ],
+   "nodes": [
+    {
+     "id": "start",
+     "type": "start",
+     "name": "Start",
+     "config": {}
+    },
+    {
+     "id": "check",
+     "type": "file_exists",
+     "name": "File Exists",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/exists",
+      "file_name": "expected*.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_found",
+        "name": "found"
+       },
+       {
+        "from": "file_path",
+        "name": "file_path"
+       },
+       {
+        "from": "file_size",
+        "name": "file_size"
+       }
+      ],
+      "check_file": true,
+      "fail_if_no_directory": false,
+      "check_accessible": true,
+      "min_size": "",
+      "extensions": ""
+     }
+    },
+    {
+     "id": "process",
+     "type": "for_each",
+     "name": "Process File",
+     "config": {
+      "source": "records",
+      "collection": "",
+      "items": [],
+      "pattern": "",
+      "path": "${file_path}",
+      "delimiter": ",",
+      "connection": "",
+      "schema": "",
+      "item_variable": "row",
+      "index_variable": "row_no",
+      "mode": "sequential",
+      "max_concurrency": 4,
+      "max_iterations": 1000
+     }
+    },
+    {
+     "id": "count",
+     "type": "set_variable",
+     "name": "Count Record",
+     "config": {
+      "assignments": [
+       {
+        "name": "records",
+        "expression": "$records + 1"
+       }
+      ]
+     }
+    },
+    {
+     "id": "success",
+     "type": "set_variable",
+     "name": "Success Notification",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "CONCAT('Processed ', $records, ' records')"
+       }
+      ]
+     }
+    },
+    {
+     "id": "missing",
+     "type": "set_variable",
+     "name": "Missing File Notification",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "'Expected file is missing'"
+       }
+      ]
+     }
+    },
+    {
+     "id": "finish",
+     "type": "end",
+     "name": "End",
+     "config": {
+      "outputs": [
+       "found",
+       "file_path",
+       "file_size",
+       "records",
+       "notification"
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "port": "out",
+     "to": "check"
+    },
+    {
+     "from": "check",
+     "port": "true",
+     "to": "process"
+    },
+    {
+     "from": "process",
+     "port": "body",
+     "to": "count"
+    },
+    {
+     "from": "process",
+     "port": "done",
+     "to": "success"
+    },
+    {
+     "from": "success",
+     "port": "out",
+     "to": "finish"
+    },
+    {
+     "from": "check",
+     "port": "false",
+     "to": "missing"
+    },
+    {
+     "from": "missing",
+     "port": "out",
+     "to": "finish"
+    }
+   ],
+   "layout": {
+    "start": {
+     "x": 40,
+     "y": 140
+    },
+    "check": {
+     "x": 290,
+     "y": 130
+    },
+    "process": {
+     "x": 640,
+     "y": 80
+    },
+    "count": {
+     "x": 940,
+     "y": 0
+    },
+    "success": {
+     "x": 940,
+     "y": 130
+    },
+    "missing": {
+     "x": 640,
+     "y": 320
+    },
+    "finish": {
+     "x": 1230,
+     "y": 150
+    }
+   }
+  }
+ },
+ "m48_combined": {
+  "label": "Sample: M48_TEST_COMBINED_FILE_ORCHESTRATION",
+  "spec": {
+   "workflow_version": "1.0",
+   "description": "A transaction file starts the run; it waits for the reference file, reconciles only if the optional file exists, then processes and reports.",
+   "parameters": [],
+   "variables": [
+    {
+     "name": "txn_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "txn_name",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "reference_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "has_recon",
+     "type": "boolean",
+     "default": false
+    },
+    {
+     "name": "recon_path",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "recon_rows",
+     "type": "integer",
+     "default": 0
+    },
+    {
+     "name": "recon_status",
+     "type": "string",
+     "default": ""
+    },
+    {
+     "name": "records",
+     "type": "integer",
+     "default": 0
+    },
+    {
+     "name": "notification",
+     "type": "string",
+     "default": ""
+    }
+   ],
+   "nodes": [
+    {
+     "id": "start",
+     "type": "start",
+     "name": "Start",
+     "config": {}
+    },
+    {
+     "id": "watch",
+     "type": "file_watcher",
+     "name": "File Watcher",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/combined/incoming",
+      "file_name": "TRANSACTION_*.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_path",
+        "name": "txn_path"
+       },
+       {
+        "from": "file_name",
+        "name": "txn_name"
+       }
+      ],
+      "poll_seconds": 2,
+      "check_stability": true,
+      "stable_seconds": 3,
+      "min_size": "",
+      "include": "",
+      "exclude": "*.tmp, *.part",
+      "extensions": "",
+      "subfolders": "none",
+      "mode": "auto",
+      "debounce_seconds": 1,
+      "max_hours": 0,
+      "trigger_mode": "every",
+      "grouping": "per_file",
+      "duplicate_rule": "version",
+      "process_existing": false,
+      "archive": false,
+      "archive_directory": "",
+      "on_error": "retry"
+     }
+    },
+    {
+     "id": "wait",
+     "type": "wait_for_file",
+     "name": "Wait for Reference",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/combined/reference",
+      "file_name": "reference.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_path",
+        "name": "reference_path"
+       }
+      ],
+      "poll_seconds": 2,
+      "check_stability": true,
+      "stable_seconds": 3,
+      "min_size": "",
+      "check_accessible": true,
+      "timeout_enabled": true,
+      "timeout_value": 2,
+      "timeout_unit": "minutes",
+      "access_retries": 3,
+      "on_timeout": "stop"
+     }
+    },
+    {
+     "id": "check",
+     "type": "file_exists",
+     "name": "Reconciliation Exists",
+     "config": {
+      "description": "",
+      "enabled": true,
+      "connection": "",
+      "directory": "source_files/m48_test/combined/optional",
+      "file_name": "reconciliation.csv",
+      "wildcard": true,
+      "case_sensitive": true,
+      "outputs": [
+       {
+        "from": "file_found",
+        "name": "has_recon"
+       },
+       {
+        "from": "file_path",
+        "name": "recon_path"
+       }
+      ],
+      "check_file": true,
+      "fail_if_no_directory": false,
+      "check_accessible": true,
+      "min_size": "",
+      "extensions": ""
+     }
+    },
+    {
+     "id": "recon",
+     "type": "for_each",
+     "name": "Reconcile",
+     "config": {
+      "source": "records",
+      "collection": "",
+      "items": [],
+      "pattern": "",
+      "path": "${recon_path}",
+      "delimiter": ",",
+      "connection": "",
+      "schema": "",
+      "item_variable": "row",
+      "index_variable": "row_no",
+      "mode": "sequential",
+      "max_concurrency": 4,
+      "max_iterations": 1000
+     }
+    },
+    {
+     "id": "recon_count",
+     "type": "set_variable",
+     "name": "Count Reconciliation",
+     "config": {
+      "assignments": [
+       {
+        "name": "recon_rows",
+        "expression": "$recon_rows + 1"
+       }
+      ]
+     }
+    },
+    {
+     "id": "recon_done",
+     "type": "set_variable",
+     "name": "Reconciled",
+     "config": {
+      "assignments": [
+       {
+        "name": "recon_status",
+        "expression": "CONCAT('reconciled ', $recon_rows, ' rows')"
+       }
+      ]
+     }
+    },
+    {
+     "id": "no_recon",
+     "type": "set_variable",
+     "name": "Skip Reconciliation",
+     "config": {
+      "assignments": [
+       {
+        "name": "recon_status",
+        "expression": "'no reconciliation file'"
+       }
+      ]
+     }
+    },
+    {
+     "id": "process",
+     "type": "for_each",
+     "name": "Process Transactions",
+     "config": {
+      "source": "records",
+      "collection": "",
+      "items": [],
+      "pattern": "",
+      "path": "${txn_path}",
+      "delimiter": ",",
+      "connection": "",
+      "schema": "",
+      "item_variable": "row",
+      "index_variable": "row_no",
+      "mode": "sequential",
+      "max_concurrency": 4,
+      "max_iterations": 1000
+     }
+    },
+    {
+     "id": "count",
+     "type": "set_variable",
+     "name": "Count Transaction",
+     "config": {
+      "assignments": [
+       {
+        "name": "records",
+        "expression": "$records + 1"
+       }
+      ]
+     }
+    },
+    {
+     "id": "notify",
+     "type": "set_variable",
+     "name": "Notification",
+     "config": {
+      "assignments": [
+       {
+        "name": "notification",
+        "expression": "CONCAT($txn_name, ': ', $records, ' transactions, ', $recon_status)"
+       }
+      ]
+     }
+    },
+    {
+     "id": "finish",
+     "type": "end",
+     "name": "End",
+     "config": {
+      "outputs": [
+       "txn_path",
+       "reference_path",
+       "has_recon",
+       "recon_status",
+       "records",
+       "notification"
+      ]
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "start",
+     "port": "out",
+     "to": "watch"
+    },
+    {
+     "from": "watch",
+     "port": "out",
+     "to": "wait"
+    },
+    {
+     "from": "wait",
+     "port": "out",
+     "to": "check"
+    },
+    {
+     "from": "check",
+     "port": "true",
+     "to": "recon"
+    },
+    {
+     "from": "recon",
+     "port": "body",
+     "to": "recon_count"
+    },
+    {
+     "from": "recon",
+     "port": "done",
+     "to": "recon_done"
+    },
+    {
+     "from": "check",
+     "port": "false",
+     "to": "no_recon"
+    },
+    {
+     "from": "recon_done",
+     "port": "out",
+     "to": "process"
+    },
+    {
+     "from": "no_recon",
+     "port": "out",
+     "to": "process"
+    },
+    {
+     "from": "process",
+     "port": "body",
+     "to": "count"
+    },
+    {
+     "from": "process",
+     "port": "done",
+     "to": "notify"
+    },
+    {
+     "from": "notify",
+     "port": "out",
+     "to": "finish"
+    }
+   ],
+   "layout": {
+    "start": {
+     "x": 40,
+     "y": 200
+    },
+    "watch": {
+     "x": 270,
+     "y": 200
+    },
+    "wait": {
+     "x": 500,
+     "y": 200
+    },
+    "check": {
+     "x": 730,
+     "y": 190
+    },
+    "recon": {
+     "x": 1070,
+     "y": 80
+    },
+    "recon_count": {
+     "x": 1330,
+     "y": 0
+    },
+    "recon_done": {
+     "x": 1330,
+     "y": 110
+    },
+    "no_recon": {
+     "x": 1070,
+     "y": 330
+    },
+    "process": {
+     "x": 1590,
+     "y": 190
+    },
+    "count": {
+     "x": 1890,
+     "y": 90
+    },
+    "notify": {
+     "x": 1890,
+     "y": 260
+    },
+    "finish": {
+     "x": 2140,
+     "y": 260
     }
    }
   }

@@ -167,14 +167,16 @@ def _unpublished_sessions(conn, ctx, project_id, spec):
 def _validation(conn, ctx, w, spec):
     sessions = {str(r["id"]) for r in conn.execute("SELECT id FROM mapping_tasks WHERE project_id = %s AND organization_id = %s",
                                                   (w["project_id"], ctx.org_id)).fetchall()}
-    conns = {r["name"] for r in conn.execute("SELECT name FROM connections WHERE workspace_id = %s AND organization_id = %s",
-                                            (w["workspace_id"], ctx.org_id)).fetchall()}
+    rows = conn.execute("SELECT name, type FROM connections WHERE workspace_id = %s AND organization_id = %s",
+                        (w["workspace_id"], ctx.org_id)).fetchall()
+    conns = {r["name"] for r in rows}
     published = {str(r["id"]) for r in conn.execute("SELECT w.id FROM workflows w WHERE w.project_id = %s AND w.organization_id = %s AND w.deleted_at IS NULL "
                                                    "AND EXISTS (SELECT 1 FROM workflow_versions v WHERE v.workflow_id = w.id)",
                                                    (w["project_id"], ctx.org_id)).fetchall()}
     try:
         check = validate(spec, sessions=sessions, connections=conns, workflows=published,
-                         task_environments=workflow_service.task_environments(ctx.org_id))
+                         task_environments=workflow_service.task_environments(ctx.org_id),
+                         file_connections={r["name"] for r in rows if r["type"] == "file"})
         check["errors"].extend(_missing_versions(conn, ctx, spec, published))
         check["warnings"].extend(_unpublished_sessions(conn, ctx, project_id=w["project_id"], spec=spec))
         chain = _cycle(conn, ctx, w["id"], spec)
@@ -476,14 +478,14 @@ def restart_run(run_id: uuid.UUID, body: WorkflowRestartIn, ctx: Ctx = Depends(c
             raise HTTPException(422, {"message": "that version can no longer run", "errors": [e["message"] for e in check["errors"]]})
         new_id, state, events = uuid.uuid4(), None, []
         if body.mode != "start":
-            rt, plan = Runtime.resume(old["spec"], old["state"], params=old["params"], execution_id=str(new_id), data_root=workflow_service.DATA_ROOT)
+            rt, plan = Runtime.resume(old["spec"], old["state"], params=old["params"], execution_id=str(new_id), data_root=workflow_service.DATA_ROOT, trigger=old["trigger_event"])
             if plan["risks"] and not body.confirm:
                 raise HTTPException(409, {"message": "confirm before work is repeated", "confirm_required": True, "errors": plan["risks"]})
             state, events = workflow_service.jsonb(rt.to_state()), rt.take_events()
         conn.execute("INSERT INTO workflow_runs (id, organization_id, workflow_id, revision_id, version_no, status, params, state, started_by, "
-                     "restart_of, restart_type, restart_reason) VALUES (%s,%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s)",
+                     "restart_of, restart_type, restart_reason, trigger_event) VALUES (%s,%s,%s,%s,%s,'queued',%s,%s,%s,%s,%s,%s,%s)",
                      (new_id, ctx.org_id, old["workflow_id"], old["revision_id"], old["version_no"], Jsonb(old["params"]), state,
-                      ctx.user_id, run_id, body.mode, body.reason))
+                      ctx.user_id, run_id, body.mode, body.reason, Jsonb(old["trigger_event"]) if old["trigger_event"] else None))
         for e in events:
             conn.execute("INSERT INTO workflow_run_events (organization_id, run_id, seq, at, event, level, message, data) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                          (ctx.org_id, new_id, e["seq"], e["at"], e["event"], e["level"], e["message"], Jsonb(e["data"])))

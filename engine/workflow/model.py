@@ -19,6 +19,8 @@ def ports_of(node):
     if not spec:
         return []
     out, cfg = spec[4], node.get("config") or {}
+    if node.get("type") == "wait_for_file" and cfg.get("on_timeout") == "failure_path":
+        return ["out", "timeout"]
     if out == "cases":
         return [str(c.get("id")) for c in cfg.get("cases") or [] if isinstance(c, dict) and c.get("id")] + ["default"]
     if out == "branches":

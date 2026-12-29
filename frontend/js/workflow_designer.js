@@ -29,7 +29,12 @@ export async function workflowPage(root, routeParams) {
   try { workflows = (await get(`/projects/${data.project_id}/workflows`)).filter((w) => w.id !== data.id && w.published_version); } catch { /* none to call */ }
   try { versions = await get(`/workflows/${id}/versions`); } catch { versions = []; }
   try { sessions = await get(`/projects/${data.project_id}/sessions`); } catch { sessions = null; }
-  try { connections = (await get(`/connections?workspace_id=${data.workspace_id}`)).filter((c) => c.type !== "file").map((c) => c.name); } catch { /* viewers may not list connections */ }
+  let fileConnections = [];                                                    // M48: locations the file components may name
+  try {
+    const all = await get(`/connections?workspace_id=${data.workspace_id}`);
+    connections = all.filter((c) => c.type !== "file").map((c) => c.name);
+    fileConnections = all.filter((c) => c.type === "file").map((c) => c.name);
+  } catch { /* viewers may not list connections */ }
 
   const st = { model: W.fromSpec(data.spec), rev: data.revision, dirty: false, sel: null, tab: "node", check: null, busy: false, drag: null,
     search: "", collapsed: new Set(), run: null, events: [], tasks: [], runs: null, runParams: {}, runVersion: "", published: data.published_version || null, viewing: null, ratio: loadRatio() };
@@ -100,7 +105,9 @@ export async function workflowPage(root, routeParams) {
       const bad = issues[n.id], stat = statusOf(n.id);
       const selected = st.sel && st.sel.kind === "node" && st.sel.id === n.id;
       const worst = bad ? (bad.some((i) => i.level === "error") ? "err" : "warn") : "";
-      const note = stat && stat.disabled ? "disabled: not run" : stat && stat.ignored_error ? "failed · continued" : null;
+      const note = stat && stat.disabled ? "disabled: not run" : stat && stat.ignored_error ? "failed · continued"
+        : stat && stat.status === "completed" && n.type === "file_exists" && stat.chosen ? `completed · ${stat.chosen.toUpperCase()}`
+          : stat && stat.status === "completed" && n.type === "wait_for_file" && stat.output ? `completed · ${stat.output.wait_status}` : null;
       const g = s("g", { class: `node wf-node type-${n.type}${selected ? " selected" : ""} ${worst}${stat ? ` st-${stat.status}` : ""}`, transform: `translate(${n.x} ${n.y})`, "data-node": n.id },
         s("rect", { class: "box", width, height: Ht, rx: n.type === "start" || n.type === "end" ? 28 : 10 }),
         s("circle", { class: "nicon-bg", cx: 27, cy: Ht / 2, r: 20, fill: color }),
@@ -285,6 +292,13 @@ export async function workflowPage(root, routeParams) {
     const node = W.getNode(st.model, sel.id);
     if (!node) return h("p", {}, "That step no longer exists.");
     return nodeProperties({ model: st.model, types, node, changed, redraw: renderPanel, sessions, connections, workflows, environments, remove: deleteSelection, issues: W.issuesByNode(st.check)[node.id],
+      fileConnections,
+      duplicate: can("asset.write") ? () => { const r = W.duplicateNode(st.model, types, node.id); if (!r.ok) { toast(r.reason, "error"); return; } changed(); select({ kind: "node", id: r.node.id }); } : null,
+      watcher: node.type === "file_watcher" ? { canRun: can("run.execute"),
+        load: () => get(`/workflows/${id}/file-watcher`),
+        start: () => guard(async () => { await post(`/workflows/${id}/file-watcher/start`); toast("Monitoring started", "ok"); }),
+        stop: () => guard(async () => { await post(`/workflows/${id}/file-watcher/stop`); toast("Monitoring stopped", "ok"); }),
+        openRun: (runId) => { st.tab = "run"; loadRuns(); renderPanel(); guard(() => openRun(runId)); } } : null,
       checkJump: () => guard(async () => { st.check = await post(`/workflows/${id}/validate`, { spec: W.toSpec(st.model) }); renderCanvas(); renderPanel(); }),
       chooseSession: () => openSessionPicker({ projectId: data.project_id, value: node.config.session_id,
         onSelect: (ref, listed) => { sessions = listed; Object.assign(node.config, ref); changed(); renderPanel(); } }),

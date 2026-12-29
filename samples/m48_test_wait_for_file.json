@@ -1,0 +1,226 @@
+{
+ "workflow_version": "1.0",
+ "description": "Wait for File: run it, then create source_files/m48_test/wait/expected.csv. After 2 minutes the Timeout path is taken.",
+ "parameters": [],
+ "variables": [
+  {
+   "name": "file_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "file_name",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "wait_status",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "wait_seconds",
+   "type": "decimal",
+   "default": null
+  },
+  {
+   "name": "records",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "notification",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "wait",
+   "type": "wait_for_file",
+   "name": "Wait for File",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/wait",
+    "file_name": "expected.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_path",
+      "name": "file_path"
+     },
+     {
+      "from": "file_name",
+      "name": "file_name"
+     },
+     {
+      "from": "wait_status",
+      "name": "wait_status"
+     },
+     {
+      "from": "wait_seconds",
+      "name": "wait_seconds"
+     }
+    ],
+    "poll_seconds": 2,
+    "check_stability": true,
+    "stable_seconds": 3,
+    "min_size": "",
+    "check_accessible": true,
+    "timeout_enabled": true,
+    "timeout_value": 2,
+    "timeout_unit": "minutes",
+    "access_retries": 3,
+    "on_timeout": "failure_path"
+   }
+  },
+  {
+   "id": "process",
+   "type": "for_each",
+   "name": "Process Records",
+   "config": {
+    "source": "records",
+    "collection": "",
+    "items": [],
+    "pattern": "",
+    "path": "${file_path}",
+    "delimiter": ",",
+    "connection": "",
+    "schema": "",
+    "item_variable": "row",
+    "index_variable": "row_no",
+    "mode": "sequential",
+    "max_concurrency": 4,
+    "max_iterations": 1000
+   }
+  },
+  {
+   "id": "count",
+   "type": "set_variable",
+   "name": "Count Record",
+   "config": {
+    "assignments": [
+     {
+      "name": "records",
+      "expression": "$records + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "success",
+   "type": "set_variable",
+   "name": "Success Notification",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "CONCAT('Loaded ', $records, ' records from ', $file_name)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "missing",
+   "type": "set_variable",
+   "name": "Timeout Notification",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "'The expected file did not arrive in time'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "wait_status",
+     "wait_seconds",
+     "records",
+     "notification"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "wait"
+  },
+  {
+   "from": "wait",
+   "port": "out",
+   "to": "process"
+  },
+  {
+   "from": "process",
+   "port": "body",
+   "to": "count"
+  },
+  {
+   "from": "process",
+   "port": "done",
+   "to": "success"
+  },
+  {
+   "from": "success",
+   "port": "out",
+   "to": "finish"
+  },
+  {
+   "from": "wait",
+   "port": "timeout",
+   "to": "missing"
+  },
+  {
+   "from": "missing",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 140
+  },
+  "wait": {
+   "x": 290,
+   "y": 130
+  },
+  "process": {
+   "x": 640,
+   "y": 80
+  },
+  "count": {
+   "x": 940,
+   "y": 0
+  },
+  "success": {
+   "x": 940,
+   "y": 130
+  },
+  "missing": {
+   "x": 640,
+   "y": 320
+  },
+  "finish": {
+   "x": 1230,
+   "y": 150
+  }
+ }
+}

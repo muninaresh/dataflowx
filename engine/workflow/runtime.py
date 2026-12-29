@@ -14,8 +14,9 @@ from collections import deque
 from datetime import datetime, timezone
 
 from ..expression import EvalError, ExpressionError, evaluate, parse
+from ..files.config import UNITS as FILE_UNITS
 from ..tasks.commands import parse_lines
-from .catalog import ACTIVITY_TYPES, LOOPS, MAX_WAIT_SECONDS, SCRIPT_TASKS, TIME_UNITS
+from .catalog import ACTIVITY_TYPES, FILE_CHECKS, LOOPS, MAX_WAIT_SECONDS, SCRIPT_TASKS, TIME_UNITS
 from .model import Definition, ports_of
 from .sources import SourceError, list_files, read_records
 from .validate import case_key, code_matches
@@ -46,8 +47,9 @@ def _key(edge):
 
 
 class Runtime:
-    def __init__(self, spec, params=None, *, execution_id="local", data_root=".", list_tables=None, clock=time.time):
+    def __init__(self, spec, params=None, *, execution_id="local", data_root=".", list_tables=None, clock=time.time, trigger=None):
         self.d = Definition(spec)
+        self.trigger = trigger              # M48: the file event that started this run (None: started by a user or a parent)
         self.data_root, self.list_tables, self.clock = data_root, list_tables, clock
         self.execution_id = str(execution_id)
         self.events, self.new_events = [], []
@@ -99,7 +101,7 @@ class Runtime:
         for fid, nid in lost:
             if self.finished or self.frames[fid]["nodes"][nid]["status"] != RUNNING:
                 continue
-            if self.d.type(nid) == "call_workflow" or self.d.config(nid).get("rerun_if_interrupted"):   # a child is started only once per call
+            if self.d.type(nid) == "call_workflow" or self.d.type(nid) in FILE_CHECKS or self.d.config(nid).get("rerun_if_interrupted"):   # a child is started only once per call; a file check only reads
                 self._log(fid, nid, "node_requeued", "Running again after a service restart")
                 self._queue(fid, nid)
             else:
@@ -211,7 +213,11 @@ class Runtime:
             ns = self.frames[fid]["nodes"][nid]
             if self.finished or ns["status"] != WAITING:
                 continue
-            if self.d.type(nid) == "run_session" or self.d.type(nid) in SCRIPT_TASKS:     # retry delay over
+            if self.d.type(nid) == "wait_for_file":        # M48: look for the file again
+                ns["status"] = RUNNING
+                ns.pop("wake_at", None)
+                self._file_activity(fid, nid, "wait_for_file")
+            elif self.d.type(nid) == "run_session" or self.d.type(nid) in SCRIPT_TASKS:     # retry delay over
                 self._queue(fid, nid)
             elif self.d.type(nid) == "call_workflow":      # look at the child run again
                 ns["status"] = RUNNING
@@ -422,7 +428,7 @@ class Runtime:
             error = f["error"]
             self.errors = [e for e in self.errors if not (e.get("handled_by") == cid and e["node"] == error["node"])]
             self._frame_failed(parent["id"], {**error, "tried": list(error.get("tried", [])) + [cid]})
-        elif recovery == "resume" and self.d.type(nid) not in ("decision", "switch", "parallel"):
+        elif recovery == "resume" and self.d.type(nid) not in ("decision", "switch", "parallel", "file_exists"):
             self._resolve_outputs(parent["id"], nid, {"done" if self.d.type(nid) in LOOPS else "out": "taken"})
         else:
             self._resolve_outputs(parent["id"], nid, {"*": "skipped"})
@@ -629,6 +635,124 @@ class Runtime:
             return
         self._fail(fid, nid, error.code, error.message, plain(info))
 
+    # ------------------------------------------------------------------ file components (M48)
+    def _do_file_watcher(self, fid, nid, cfg):
+        name = self.d.nodes[nid]["name"]
+        if cfg.get("enabled") is False:
+            self.frames[fid]["nodes"][nid]["disabled"] = True
+            self._complete(fid, nid, ["out"], f"{name} is disabled: passed through")
+            return
+        if not self.trigger:
+            self._fail(fid, nid, "NO_TRIGGER_EVENT", "this workflow starts when a file arrives: publish it and start monitoring in the File Watcher properties")
+            return
+        meta = dict(self.trigger)
+        if not self._map_file_outputs(fid, nid, cfg, meta):
+            return
+        self.frames[fid]["nodes"][nid]["output"] = plain(meta)
+        count = meta.get("file_count", 1)
+        self._complete(fid, nid, ["out"], f"{name}: received {meta.get('file_path')}" + (f" and {count - 1} more" if count > 1 else ""))
+
+    def _do_file_exists(self, fid, nid, cfg):
+        if cfg.get("enabled") is False:
+            ns = self.frames[fid]["nodes"][nid]
+            ns["disabled"], ns["chosen"] = True, "false"
+            self._complete(fid, nid, ["false"], f"{self.d.nodes[nid]['name']} is disabled: nothing was checked, taking the False path")
+            return
+        self._file_activity(fid, nid, "file_exists")
+
+    def _do_wait_for_file(self, fid, nid, cfg):
+        ns = self.frames[fid]["nodes"][nid]
+        if cfg.get("enabled") is False:
+            ns["disabled"], ns["chosen"] = True, "out"          # a restart must not also take the Timeout path
+            self._complete(fid, nid, ["out"], f"{self.d.nodes[nid]['name']} is disabled: not waiting")
+            return
+        now = self.clock()
+        limit = float(cfg.get("timeout_value") or 30) * FILE_UNITS[cfg.get("timeout_unit", "minutes")]
+        ns.update(wait_started=now, deadline=now + limit if cfg.get("timeout_enabled", True) else None, watch={}, access_errors=0, file_seen=False)
+        self._file_activity(fid, nid, "wait_for_file")
+
+    def _file_activity(self, fid, nid, kind):
+        ns = self.frames[fid]["nodes"][nid]
+        cfg = dict(self.d.config(nid))
+        context = self.context(fid)
+        for key in ("directory", "file_name"):            # ${name} is filled in here; the path rules apply to the result
+            cfg[key] = render(cfg.get(key), context)
+        ns["attempt"] = ns.get("attempt", 0) + 1
+        self.activities.append({"frame": fid, "node": nid, "attempt": ns["attempt"], "type": kind, "config": cfg, "watch": ns.get("watch") or {}})
+
+    def _map_file_outputs(self, fid, nid, cfg, meta):
+        try:
+            for row in cfg.get("outputs") or []:
+                self.variables[row["name"]] = cast(meta.get(row["from"]), self.types[row["name"]], row["name"])
+        except (ValueError, KeyError) as exc:
+            self._fail(fid, nid, "VALUE_ERROR", str(exc))
+            return False
+        return True
+
+    def _exists_done(self, fid, nid, cfg, output, error):
+        if error is not None:
+            self._fail(fid, nid, error.code, error.message, error.details)
+            return
+        if not self._map_file_outputs(fid, nid, cfg, output):
+            return
+        ns = self.frames[fid]["nodes"][nid]
+        port = "true" if output.get("result") else "false"
+        ns["chosen"], ns["output"] = port, plain(output)
+        detail = output.get("file_path") if output.get("result") else output.get("reason")
+        self._complete(fid, nid, [port], f"File Exists is {port.upper()}: {detail}")
+
+    def _wait_done(self, fid, nid, cfg, output, error):
+        ns = self.frames[fid]["nodes"][nid]
+        now, name = self.clock(), self.d.nodes[nid]["name"]
+        deadline, interval = ns.get("deadline"), float(cfg.get("poll_seconds") or 10)
+        waited = round(max(0.0, now - ns.get("wait_started", now)), 1)
+        if error is not None:
+            retries = int(cfg.get("access_retries", 3) if cfg.get("access_retries") not in ("", None) else 3)
+            ns["access_errors"] = ns.get("access_errors", 0) + 1
+            if error.code in ("FILE_ACCESS_DENIED", "FILE_SYSTEM_ERROR") and ns["access_errors"] <= retries and (deadline is None or now < deadline):
+                self._log(fid, nid, "node_retry", f"{error.message}; trying again ({ns['access_errors']} of {retries})", level="warn")
+                self._sleep_wait(ns, now + interval, deadline)
+                return
+            self._fail(fid, nid, error.code, error.message, error.details)
+            return
+        ns["access_errors"] = 0
+        if output.get("ready"):
+            self._finish_wait(fid, nid, cfg, {**output["meta"], "wait_seconds": waited, "wait_status": "found"}, "out",
+                              f"{name}: {output['meta']['file_path']} is ready after {waited} s")
+            return
+        ns["watch"] = output.get("watch") or {}
+        if deadline is not None and now >= deadline:
+            meta = {"file_found": False, "file_path": None, "file_name": None, "file_extension": None, "file_size": None,
+                    "last_modified": None, "detected_at": None, "wait_seconds": waited, "wait_status": "timeout"}
+            message = f"no ready file after {waited} s" + (" (a matching file was seen but was not ready)" if ns.get("file_seen") or output.get("seen") else "")
+            how = cfg.get("on_timeout", "stop")
+            if how == "stop":
+                ns["output"] = meta
+                self._map_file_outputs(fid, nid, cfg, meta) and self._fail(fid, nid, "FILE_WAIT_TIMEOUT", message)
+                return
+            if how == "continue":
+                self.errors.append({"code": "FILE_WAIT_TIMEOUT", "message": message, "node": nid, "frame": self.frames[fid]["path"], "details": None,
+                                    "execution_id": self.execution_id, "handled": True, "handled_by": "continue_with_failure"})
+                ns["error"], ns["ignored_error"] = {"code": "FILE_WAIT_TIMEOUT", "message": message}, True
+            self._finish_wait(fid, nid, cfg, meta, "timeout" if how == "failure_path" else "out", f"{name} timed out: {message}")
+            return
+        if output.get("seen") and not ns.get("file_seen"):
+            ns["file_seen"] = True
+            self._log(fid, nid, "node_waiting", "A matching file was found; waiting until it is ready")
+        next_in = output.get("next_in")
+        self._sleep_wait(ns, now + (min(interval, max(0.2, next_in)) if next_in is not None else interval), deadline)
+
+    def _sleep_wait(self, ns, wake, deadline):
+        ns["status"], ns["wake_at"] = WAITING, wake if deadline is None else min(wake, deadline)
+
+    def _finish_wait(self, fid, nid, cfg, meta, port, message):
+        ns = self.frames[fid]["nodes"][nid]
+        if not self._map_file_outputs(fid, nid, cfg, meta):
+            return
+        ns.pop("watch", None)
+        ns["output"], ns["chosen"] = plain(meta), port
+        self._complete(fid, nid, [port], message)
+
     def _do_call_workflow(self, fid, nid, cfg):
         ns = self.frames[fid]["nodes"][nid]
         if not ns.get("open_call"):
@@ -652,6 +776,12 @@ class Runtime:
             self._log(fid, nid, "activity_ignored", "A step finished after it had been cancelled", plain(output or {"error": str(error)}), level="warn")
             return
         cfg = self.d.config(nid)
+        if activity.get("type") == "file_exists":
+            self._exists_done(fid, nid, cfg, output, error)
+            return
+        if activity.get("type") == "wait_for_file":
+            self._wait_done(fid, nid, cfg, output, error)
+            return
         if activity.get("type") == "call_workflow":
             if output and output.get("child_run_id"):
                 ns["child_run_id"] = output["child_run_id"]
@@ -875,7 +1005,8 @@ class Runtime:
         rt.next_frame = old["next_frame"]
         for n, ns in keep.items():
             t = d.type(n)
-            ports = [ns.get("chosen")] if t in ("decision", "switch") else ["done"] if t in LOOPS else ports_of(d.nodes[n])
+            ports = [ns.get("chosen")] if t in ("decision", "switch", "file_exists") or (t == "wait_for_file" and ns.get("chosen")) \
+                else ["done"] if t in LOOPS else ports_of(d.nodes[n])
             if t == "jump" and n not in d.back_jumps:
                 ports = ["jump"]
             for edge in d.all_out[n]:

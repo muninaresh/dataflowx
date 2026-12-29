@@ -4,6 +4,7 @@ import * as W from "./workflow_model.js";
 import { workflowIcon } from "./workflow_icons.js";
 import { ROOT_LABEL } from "./workflow_picker.js";
 import { isTask, taskSections } from "./task_ui.js";
+import { isFileStep, fileSections } from "./file_ui.js";
 
 const input = (value, onInput, attrs = {}) => h("input", { type: "text", value: value === undefined || value === null ? "" : String(value), ...attrs, on: { input: (e) => onInput(e.target.value) } });
 const select = (value, options, onChange, attrs = {}) => h("select", { value: value === undefined || value === null ? "" : String(value), ...attrs, on: { change: (e) => onChange(e.target.value) } },
@@ -172,9 +173,17 @@ export function nodeProperties(ctx) {
     out.push(...task.sections);
   }
 
+  if (isFileStep(t)) {
+    const file = fileSections({ model, node, changed: ctx.changed, redraw: ctx.redraw, fileConnections: ctx.fileConnections, watcher: ctx.watcher,
+      pruned: () => { W.pruneEdges(model, types); ctx.changed(); ctx.redraw(); } }, section);
+    (general.querySelector(".wf-section-body") || general).append(...file.general);
+    out.push(...file.sections);
+  }
+
   const mine = ctx.issues || [];
   return h("div", { class: "wf-props", "data-node-props": node.id },
     h("div", { class: "phead" }, workflowIcon(node.type, { size: 26, category: info.category }), h("h3", { "data-role": "node-title" }, info.label), h("span", { class: "spacer" }),
+      isFileStep(t) && t !== "file_watcher" && ctx.duplicate ? h("button", { class: "btn", type: "button", "data-action": "duplicate", on: { click: ctx.duplicate } }, "Duplicate") : null,
       h("button", { class: "btn danger", type: "button", "data-action": "delete", on: { click: ctx.remove } }, "Delete")),
     mine.length ? h("ul", { class: "errors" }, mine.map((i) => h("li", { class: i.level }, i.message))) : null,
     h("div", { class: "wf-sections" }, out));

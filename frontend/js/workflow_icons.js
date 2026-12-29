@@ -4,7 +4,7 @@
 // The "icon" field of GET /workflow-components is kept for older clients; this registry is what the screens draw.
 import { h, s } from "./ui.js";
 
-export const CATEGORY_COLORS = { lifecycle: "#16A34A", routing: "#B45309", parallel: "#7C3AED", looping: "#0F766E", control: "#2563EB", errors: "#DC2626", activities: "#475569" };
+export const CATEGORY_COLORS = { lifecycle: "#16A34A", routing: "#B45309", parallel: "#7C3AED", looping: "#0F766E", control: "#2563EB", errors: "#DC2626", activities: "#475569", files: "#0E7C66" };
 
 /** type -> [colour, path] */
 export const WORKFLOW_ICONS = {
@@ -48,6 +48,12 @@ export const WORKFLOW_ICONS = {
   shell_task: ["#334155", "M3 4h18v16H3zM6.5 9l3.5 3-3.5 3M12 15h5"],
   // code brackets around a slash
   python_task: ["#1D6FA5", "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"],
+  // a folder watched by an eye
+  file_watcher: ["#0E7C66", "M3 9V5h6l2 2h10v3M5 17c2-3.5 4.5-5 7-5s5 1.5 7 5c-2 3.5-4.5 5-7 5s-5-1.5-7-5zM12 15.5a1.5 1.5 0 1 0 .01 0z"],
+  // a page with a clock
+  wait_for_file: ["#2F6F9F", "M13 3H5v18h7M13 3l4 4v3M13 3v4h4M17 13a4.5 4.5 0 1 0 .01 0zM17 15.5v2.2l1.6 1"],
+  // a page with a magnifier and a question of yes or no
+  file_exists: ["#7A5C00", "M12 21H5V3h8l4 4v3M13 3v4h4M14.5 13a3.5 3.5 0 1 0 .01 0zM17 19l4 3M13 16.5l1.2 1.2 2.3-2.4"],
   // a workflow window containing a smaller workflow
   call_workflow: ["#4F46E5", "M3 3h18v18H3zM3 7.5h18M6 11h4v3H6zM14 15h4v3h-4zM10 12.5h6V15"],
 };

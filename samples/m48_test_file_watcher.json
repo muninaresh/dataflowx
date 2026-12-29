@@ -1,0 +1,235 @@
+{
+ "workflow_version": "1.0",
+ "description": "File Watcher: publish, then Start monitoring. Drop a .csv file into source_files/m48_test/incoming.",
+ "parameters": [],
+ "variables": [
+  {
+   "name": "file_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "file_name",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "file_size",
+   "type": "integer",
+   "default": null
+  },
+  {
+   "name": "detected_at",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "metadata",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "records",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "notification",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "watch",
+   "type": "file_watcher",
+   "name": "File Watcher",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/incoming",
+    "file_name": "*.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_path",
+      "name": "file_path"
+     },
+     {
+      "from": "file_name",
+      "name": "file_name"
+     },
+     {
+      "from": "file_size",
+      "name": "file_size"
+     },
+     {
+      "from": "detected_at",
+      "name": "detected_at"
+     }
+    ],
+    "poll_seconds": 2,
+    "check_stability": true,
+    "stable_seconds": 3,
+    "min_size": "",
+    "include": "",
+    "exclude": "*.tmp, *.part",
+    "extensions": "",
+    "subfolders": "none",
+    "mode": "auto",
+    "debounce_seconds": 1,
+    "max_hours": 0,
+    "trigger_mode": "every",
+    "grouping": "per_file",
+    "duplicate_rule": "version",
+    "process_existing": false,
+    "archive": false,
+    "archive_directory": "",
+    "on_error": "retry"
+   }
+  },
+  {
+   "id": "capture",
+   "type": "set_variable",
+   "name": "File Metadata Capture",
+   "config": {
+    "assignments": [
+     {
+      "name": "metadata",
+      "expression": "CONCAT($file_name, ' (', $file_size, ' bytes) detected ', $detected_at)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "process",
+   "type": "for_each",
+   "name": "Process Records",
+   "config": {
+    "source": "records",
+    "collection": "",
+    "items": [],
+    "pattern": "",
+    "path": "${file_path}",
+    "delimiter": ",",
+    "connection": "",
+    "schema": "",
+    "item_variable": "row",
+    "index_variable": "row_no",
+    "mode": "sequential",
+    "max_concurrency": 4,
+    "max_iterations": 1000
+   }
+  },
+  {
+   "id": "count",
+   "type": "set_variable",
+   "name": "Count Record",
+   "config": {
+    "assignments": [
+     {
+      "name": "records",
+      "expression": "$records + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "notify",
+   "type": "set_variable",
+   "name": "Log Result",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "CONCAT('Processed ', $records, ' records from ', $file_name)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "file_path",
+     "file_name",
+     "file_size",
+     "records",
+     "notification"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "watch"
+  },
+  {
+   "from": "watch",
+   "port": "out",
+   "to": "capture"
+  },
+  {
+   "from": "capture",
+   "port": "out",
+   "to": "process"
+  },
+  {
+   "from": "process",
+   "port": "body",
+   "to": "count"
+  },
+  {
+   "from": "process",
+   "port": "done",
+   "to": "notify"
+  },
+  {
+   "from": "notify",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 140
+  },
+  "watch": {
+   "x": 290,
+   "y": 140
+  },
+  "capture": {
+   "x": 540,
+   "y": 140
+  },
+  "process": {
+   "x": 790,
+   "y": 140
+  },
+  "count": {
+   "x": 1100,
+   "y": 320
+  },
+  "notify": {
+   "x": 1100,
+   "y": 100
+  },
+  "finish": {
+   "x": 1360,
+   "y": 100
+  }
+ }
+}

@@ -568,7 +568,7 @@ class SampleWorkflowTests(unittest.TestCase):
 
     def test_the_integration_and_abort_samples_use_all_sixteen_components(self):
         used = {x["type"] for name in ("integration", "abort", "failure") for x in self.sample(name)["nodes"]}
-        self.assertEqual(set(COMPONENTS) - used - {"run_session", "call_workflow", "shell_task", "python_task"}, set())
+        self.assertEqual(set(COMPONENTS) - used - {"run_session", "call_workflow", "shell_task", "python_task", "file_watcher", "wait_for_file", "file_exists"}, set())
 
     def test_abort_and_failure_workflows(self):
         abort = run(self.sample("abort"), execution_id="E1")

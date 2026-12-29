@@ -11,12 +11,17 @@ CATEGORIES = [
     ("control", "Execution Control"),
     ("errors", "Error Handling"),
     ("activities", "Activities"),
+    ("files", "File Management"),
 ]
 
 _TASK_DEFAULTS = {"description": "", "enabled": True, "environment": "", "arguments": [], "working_directory": "", "env": [], "env_refs": [],
                   "timeout_seconds": 60, "retries": 0, "retry_interval_seconds": 30, "continue_on_error": False,
                   "capture_stdout": True, "capture_stderr": True, "success_exit_codes": "0", "outputs": [], "service_account": "default",
                   "priority": "normal", "encoding": "utf-8", "log_output": "always", "rerun_if_interrupted": False}
+
+# M48: File Management
+_LOCATION = {"description": "", "enabled": True, "connection": "", "directory": "", "file_name": "", "wildcard": True, "case_sensitive": True, "outputs": []}
+_READY = {"poll_seconds": 10, "check_stability": True, "stable_seconds": 10, "min_size": ""}
 
 # outputs: fixed output ports. "cases" / "branches" are computed from the configuration (model.ports_of).
 COMPONENTS = {
@@ -54,16 +59,27 @@ COMPONENTS = {
                    {**_TASK_DEFAULTS, "command_type": "command", "command": "", "script_path": ""}),
     "python_task": ("Python Task", "activities", "code", "Runs Python code or an approved script in a sandbox.", ["out"],
                     {**_TASK_DEFAULTS, "source": "inline", "code": "", "script_path": "", "interpreter": "", "inputs": [], "requirements": []}),
+    "file_watcher": ("File Watcher", "files", "eye", "Starts the workflow when a matching file arrives.", ["out"],
+                     {**_LOCATION, **_READY, "file_name": "*.csv", "poll_seconds": 5, "include": "", "exclude": "*.tmp, *.part", "extensions": "",
+                      "subfolders": "none", "mode": "auto", "debounce_seconds": 1, "max_hours": 0, "trigger_mode": "every", "grouping": "per_file",
+                      "duplicate_rule": "version", "process_existing": False, "archive": False, "archive_directory": "", "on_error": "retry"}),
+    "wait_for_file": ("Wait for File", "files", "clock", "Pauses this run until an expected file is ready.", ["out"],
+                      {**_LOCATION, **_READY, "check_accessible": True, "timeout_enabled": True, "timeout_value": 30, "timeout_unit": "minutes",
+                       "access_retries": 3, "on_timeout": "stop"}),
+    "file_exists": ("File Exists", "files", "search", "Checks once whether a file exists: True or False.", ["true", "false"],
+                    {**_LOCATION, "check_file": True, "fail_if_no_directory": False, "check_accessible": True, "min_size": "", "extensions": ""}),
 }
 
-ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session", "call_workflow", "shell_task", "python_task")]
+FILE_COMPONENTS = ("file_watcher", "wait_for_file", "file_exists")
+ORCHESTRATION_TYPES = [t for t in COMPONENTS if t not in ("set_variable", "run_session", "call_workflow", "shell_task", "python_task") + FILE_COMPONENTS]
 LOOPS = ("for_each", "while", "until")
 TERMINALS = ("end", "jump", "terminate", "break", "continue")   # no output port: the path ends here
 VARIABLE_TYPES = ("string", "integer", "decimal", "boolean", "array")
 TIME_UNITS = {"seconds": 1, "minutes": 60, "hours": 3600}
 TERMINATE_STATUSES = ("succeeded", "failed", "cancelled", "aborted")
 SCRIPT_TASKS = ("shell_task", "python_task")
-ACTIVITY_TYPES = ("run_session", "call_workflow") + SCRIPT_TASKS     # work done outside the state machine
+FILE_CHECKS = ("file_exists", "wait_for_file")                        # read-only checks: safe to repeat after a restart
+ACTIVITY_TYPES = ("run_session", "call_workflow") + SCRIPT_TASKS + FILE_CHECKS     # work done outside the state machine
 MAX_ITERATIONS = 10_000
 MAX_BRANCHES = 10
 MAX_NODES = 300
