@@ -7,3 +7,4 @@ samples/target_files/*
 !samples/target_files/.gitkeep
 *.dfx-tmp
 .env
+samples/source_files/m48_test/

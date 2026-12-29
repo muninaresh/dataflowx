@@ -114,3 +114,9 @@
 .wf-stream-head { display: flex; align-items: center; gap: 8px; }
 .wf-stream-head h4 { margin: 8px 0 4px; }
 .wf-output { margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #f8f9fb; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* M48: File Watcher live monitoring. */
+.wf-watch { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wf-watch table { width: 100%; }
+.wf-watch td { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+.wf-watch td.wf-path { width: 100%; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }

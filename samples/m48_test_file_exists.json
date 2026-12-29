@@ -1,0 +1,213 @@
+{
+ "workflow_version": "1.0",
+ "description": "File Exists: True processes source_files/m48_test/exists/expected*.csv, False records a missing-file notification.",
+ "parameters": [],
+ "variables": [
+  {
+   "name": "found",
+   "type": "boolean",
+   "default": false
+  },
+  {
+   "name": "file_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "file_size",
+   "type": "integer",
+   "default": null
+  },
+  {
+   "name": "records",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "notification",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "check",
+   "type": "file_exists",
+   "name": "File Exists",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/exists",
+    "file_name": "expected*.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_found",
+      "name": "found"
+     },
+     {
+      "from": "file_path",
+      "name": "file_path"
+     },
+     {
+      "from": "file_size",
+      "name": "file_size"
+     }
+    ],
+    "check_file": true,
+    "fail_if_no_directory": false,
+    "check_accessible": true,
+    "min_size": "",
+    "extensions": ""
+   }
+  },
+  {
+   "id": "process",
+   "type": "for_each",
+   "name": "Process File",
+   "config": {
+    "source": "records",
+    "collection": "",
+    "items": [],
+    "pattern": "",
+    "path": "${file_path}",
+    "delimiter": ",",
+    "connection": "",
+    "schema": "",
+    "item_variable": "row",
+    "index_variable": "row_no",
+    "mode": "sequential",
+    "max_concurrency": 4,
+    "max_iterations": 1000
+   }
+  },
+  {
+   "id": "count",
+   "type": "set_variable",
+   "name": "Count Record",
+   "config": {
+    "assignments": [
+     {
+      "name": "records",
+      "expression": "$records + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "success",
+   "type": "set_variable",
+   "name": "Success Notification",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "CONCAT('Processed ', $records, ' records')"
+     }
+    ]
+   }
+  },
+  {
+   "id": "missing",
+   "type": "set_variable",
+   "name": "Missing File Notification",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "'Expected file is missing'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "found",
+     "file_path",
+     "file_size",
+     "records",
+     "notification"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "check"
+  },
+  {
+   "from": "check",
+   "port": "true",
+   "to": "process"
+  },
+  {
+   "from": "process",
+   "port": "body",
+   "to": "count"
+  },
+  {
+   "from": "process",
+   "port": "done",
+   "to": "success"
+  },
+  {
+   "from": "success",
+   "port": "out",
+   "to": "finish"
+  },
+  {
+   "from": "check",
+   "port": "false",
+   "to": "missing"
+  },
+  {
+   "from": "missing",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 140
+  },
+  "check": {
+   "x": 290,
+   "y": 130
+  },
+  "process": {
+   "x": 640,
+   "y": 80
+  },
+  "count": {
+   "x": 940,
+   "y": 0
+  },
+  "success": {
+   "x": 940,
+   "y": 130
+  },
+  "missing": {
+   "x": 640,
+   "y": 320
+  },
+  "finish": {
+   "x": 1230,
+   "y": 150
+  }
+ }
+}

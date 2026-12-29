@@ -31,7 +31,7 @@ with sync_playwright() as p:
         pg.click("[data-action=create-workflow]"); pg.wait_for_selector("[data-role=workflow-canvas] .wf-node, [data-role=palette]"); time.sleep(0.6)
     new_workflow("Built by hand","blank")
     check(pg.locator(".wf-pal").count()>=18, "palette lists the components")
-    check(pg.locator("[data-role=palette] [data-category]").count()==7, "seven categories")
+    check(pg.locator("[data-role=palette] [data-category]").count()==8, "eight categories")
     pg.fill("[data-role=component-search]","catch"); check(pg.locator(".wf-pal").count()>=1 and pg.locator("[data-add=catch]").count()==1 and pg.locator("[data-add=wait]").count()==0, "search filters")
     pg.fill("[data-role=component-search]",""); pg.click("[data-category=looping] [data-action=toggle-category]"); check(pg.locator("[data-add=while]").count()==0,"category collapses")
     pg.click("[data-category=looping] [data-action=toggle-category]")

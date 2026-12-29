@@ -3,9 +3,36 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Current version: M47** (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m47)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m47)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Latest Release: M48**
 
-## What's new in M47
+**Current version: M48** (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+
+## What's new in M48
+
+Three new workflow steps under **File Management**:
+
+- **File Watcher:** watches a folder and starts a workflow run for each matching file that has finished arriving.
+- **Wait for File:** pauses the current run until an expected file is ready, with timeout handling.
+- **File Exists:** checks once and takes the True or False path.
+
+Upgrade: `./db/migrate.sh` (adds `016_file_orchestration`), then `docker compose up -d --build backend` (installs `watchdog`). Verified on Linux; **not** verified inside Docker, on Windows / WSL2 or on network mounts. Full record: [NOTES.md](NOTES.md#version-m48-file-orchestration-components).
+
+## File orchestration components (M48)
+
+| | File Watcher | Wait for File | File Exists |
+|---|---|---|---|
+| Use it when | files arrive at unpredictable times and each should start processing | a run is under way and needs a file that is not there yet | the run should branch on whether a file is there now |
+| How it runs | monitors in the background once **Start monitoring** is pressed | the run is suspended and re-checks on an interval, holding no worker | one immediate check |
+| Starts a new run | yes | no | no |
+| Result | file metadata for the triggered run | file metadata, wait duration and status | True / False and file metadata |
+| Time limit | optional maximum monitoring duration | optional timeout (up to 7 days): fail, continue, or take the Timeout path | none |
+
+- **Using File Watcher:** connect it directly after Start, save, **Publish**, then press **Start monitoring** in its properties. The published version is what runs; after publishing again, stop and start monitoring. **Run** does not work for such a workflow, because no file has arrived.
+- **Paths:** all three read only inside the server's data folder, directly or through a *file* connection. A permission error is reported as an error, never as "file missing".
+- **Not included:** notification sending (DataFlowX has no notification service: put your own step on the Timeout or False path), remote file systems (SFTP, S3), and passing the detected file path into a Run Session.
+- **Test mappings** (New workflow > *Sample: ...*): [M48_TEST_FILE_WATCHER](samples/m48_test_file_watcher.json), [M48_TEST_WAIT_FOR_FILE](samples/m48_test_wait_for_file.json), [M48_TEST_FILE_EXISTS](samples/m48_test_file_exists.json), [M48_TEST_COMBINED_FILE_ORCHESTRATION](samples/m48_test_combined_file_orchestration.json). Fixtures: `samples/source_files/m48/`. The target-loading step of the combined mapping needs a session of your own project; `tests/api_smoke_workflows_m48.py` creates one and runs all four.
+
+## What was new in M47
 
 - **Shell / Command Task:** approved commands (no shell), approved script files or, where allowed, inline shell scripts.
 - **Python Task:** code editor with syntax highlighting, or approved script files; workflow inputs in, return values out.
@@ -37,7 +64,7 @@ No migration. Set the provider as in [docs/AI_BUILDER.md](docs/AI_BUILDER.md), t
 
 No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOTES.md](NOTES.md#version-m44-workflow-canvas-layout-go-to-connections-and-session-selector).
 
-## Workflow orchestration (M47)
+## Workflow orchestration (M48)
 
 | Capability | Status |
 |---|---|
@@ -55,7 +82,8 @@ No migration. Upgrade with `docker compose up -d --build backend`. Details: [NOT
 | Stop (called Cancel before M43) | Implemented; a running mapping or script finishes first |
 | Terminate | Partial: kills a running script (M47) but cannot interrupt a running mapping |
 | For Each over records | Delimited files only; database queries not supported |
-| Scheduling, triggers, pause | Not implemented |
+| File triggers (File Watcher), Wait for File, File Exists | Implemented (M48); see above |
+| Time-based scheduling, pause | Not implemented |
 
 - **Call Workflow:** press **Choose a Published Workflow**, browse the project's folders, pick a workflow and "Latest published" or a fixed version. Drafts are not listed. The parent waits for the child (unless told not to), receives its outputs and fails if the child fails.
 - **Stop:** on the Run tab. The run shows **Stopping** while running work finishes, then **Stopped**. Children the run waits for are stopped too.
@@ -88,6 +116,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M48 | **File Watcher, Wait for File, File Exists**: file-triggered runs, suspended file waits, file checks | [NOTES.md](NOTES.md#version-m48-file-orchestration-components), samples `samples/m48_test_*.json` |
 | M47 | **Shell / Command Task and Python Task**: sandboxed script execution in workflows, allowlist policy, monitoring | [NOTES.md](NOTES.md#version-m47-shell--command-task-and-python-task), [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md), sample `samples/m47_shell_python_integration_test.json` |
 | M46 | **SQL Editor and File Explorer** for PostgreSQL, MySQL and workspace files | [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer), sample `samples/m46_sql_editor_file_explorer_validation.json` |
 | M45 | **AI Agent: Builder**: natural language to mappings, sessions and workflows, with preview and approval | [NOTES.md](NOTES.md#version-m45-ai-agent-platform-builder-module), [docs/AI_BUILDER.md](docs/AI_BUILDER.md) |
@@ -135,6 +164,8 @@ Projects now have **Workflows**: graphs that control what runs, in what order, a
 | Error Handling | Throw Error | Raises an error with a code and a dynamic message |
 | | Catch Error | Handles errors by scope and code; resume, stop the path, or fail |
 
+**File Management** (M48): **File Watcher**, **Wait for File** and **File Exists**; see [File orchestration components](#file-orchestration-components-m48).
+
 Supporting steps under Activities: **Set Variable**, **Run Session** (runs a session's published mapping, with retries) since M42, **Call Workflow** (runs a published workflow) and, since M47, **Shell / Command Task** and **Python Task** (run approved commands, scripts and Python in a sandbox; see [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md)).
 
 - **Designer:** searchable, collapsible palette; drag and drop; connectors; loop and error-handler boundaries; distinct line styles for True / False, cases, parallel, loop, error and termination paths; zoom, pan, tidy layout; grouped properties; validation that jumps to the step; run status on the canvas, errors, outputs and log.
@@ -142,7 +173,7 @@ Supporting steps under Activities: **Set Variable**, **Run Session** (runs a ses
 - **Error handling:** handled and unhandled errors are told apart; a run with handled errors ends `succeeded_with_warnings`.
 - **Test workflows:** the *DataFlowX Orchestration Integration Test*, an abort test and a failure test, under New workflow; expected results in [docs/WORKFLOWS.md](docs/WORKFLOWS.md#test-workflows).
 - **Testing:** `python3 -m pytest tests/test_workflow_engine.py`, `node --test tests/ui/workflow_designer.test.js`, and against a running stack `python3 tests/api_smoke_workflows.py`.
-- **Not included:** scheduling and triggers, interrupting a mapping that is already running (a script task can be terminated). (Publishing, restart and child workflows were added in M42.)
+- **Not included:** time-based scheduling (file triggers arrived in M48), interrupting a mapping that is already running (a script task can be terminated). (Publishing, restart and child workflows were added in M42.)
 
 ## Transformation inventory
 
@@ -759,7 +790,7 @@ How it is organised (like IICS Explore):
 - Click a project. Its **left panel** has Mappings, Sessions, Workflows, Connections and Run history. Each area is a list with its own **New** button.
 - **Mappings** shows folders and mappings. New offers *New mapping* and *New folder*; click a folder to go inside it.
 - **Sessions** run a published mapping with their own parameter values, a pinned version (or always the latest) and error-handling overrides. Open one to edit it, run it and see its history. Sessions live in the same folders as mappings.
-- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m47)).
+- **Workflows** orchestrate steps with branches, loops, waits and error handling (see [Workflow orchestration](#workflow-orchestration-m48)).
 - **Connections** belong to the workspace and are shared by all its projects. They are also in the Explore left panel.
 - Open a mapping to get the canvas designer: Save, Validate, Run draft, Publish, Run published.
 

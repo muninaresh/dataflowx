@@ -1,6 +1,7 @@
 // M41: pure model of a workflow being edited (no DOM, no network), so it can be tested on its own.
 // Mirrors engine/workflow/model.py for ports and regions; the server's validation is the authority.
 import { isTask, taskSummary } from "./task_ui.js";
+import { isFileStep, fileSummary } from "./file_ui.js";
 export const LOOP_TYPES = ["for_each", "while", "until"];
 export const NODE_W = 190, NODE_H = 62;
 // M44: a component with several outputs shows them down its right side, each with its name inside the box.
@@ -36,6 +37,7 @@ export function portsOf(node, types) {
     const n = Math.max(2, Math.min(10, parseInt(node.config.branches, 10) || 2));
     return Array.from({ length: n }, (_, i) => `b${i + 1}`);
   }
+  if (node.type === "wait_for_file" && node.config.on_timeout === "failure_path") return ["out", "timeout"];
   return info.outputs;
 }
 const manyOutputs = (node, types) => !!types && portsOf(node, types).length > 1;
@@ -84,7 +86,7 @@ export function jumpTargets(model, jumpId) {
 export const hasInput = (node) => node.type !== "start" && node.type !== "catch";
 
 export function portLabel(node, port) {
-  if (port === "out") return "";
+  if (port === "out") return node.type === "wait_for_file" && node.config.on_timeout === "failure_path" ? "Found" : "";
   if (node.type === "switch") {
     if (port === "default") return "Default";
     const i = (node.config.cases || []).findIndex((x) => x.id === port);
@@ -93,7 +95,7 @@ export function portLabel(node, port) {
     return value === "" || value === undefined ? `Case ${i + 1}` : String(value);
   }
   if (node.type === "parallel") return `Branch ${port.slice(1)}`;
-  return { true: "True", false: "False", body: "Loop", done: "Done" }[port] || port;
+  return { true: "True", false: "False", body: "Loop", done: "Done", timeout: "Timeout" }[port] || port;
 }
 
 export function uniqueId(model, prefix) {
@@ -106,10 +108,24 @@ export function uniqueId(model, prefix) {
 export function addNode(model, types, type, x, y) {
   const info = types[type];
   if (!info) return { ok: false, reason: "Unknown component" };
+  if (type === "file_watcher" && model.nodes.some((n) => n.type === "file_watcher")) return { ok: false, reason: "A workflow has at most one File Watcher" };
   if (type === "start" && model.nodes.some((n) => n.type === "start")) return { ok: false, reason: "A workflow has exactly one Start component" };
   const id = uniqueId(model, type);
   const nth = model.nodes.filter((n) => n.type === type).length + 1;
   const node = { id, type, name: nth > 1 ? `${info.label} ${nth}` : info.label, config: copy(info.defaults), x: Math.round(x), y: Math.round(y) };
+  model.nodes.push(node);
+  return { ok: true, node };
+}
+
+/** M48: a copy of one step (settings, not connections), placed next to the original. Used by the file components. */
+export function duplicateNode(model, types, id) {
+  const from = getNode(model, id);
+  if (!from) return { ok: false, reason: "That step no longer exists" };
+  if (from.type === "file_watcher") return { ok: false, reason: "A workflow has at most one File Watcher" };
+  const names = new Set(model.nodes.map((n) => n.name));
+  let name = `${from.name} copy`;
+  for (let i = 2; names.has(name); i += 1) name = `${from.name} copy ${i}`;
+  const node = { id: uniqueId(model, from.type), type: from.type, name, config: copy(from.config), x: from.x + 40, y: from.y + nodeSize(from, types).h + 30 };
   model.nodes.push(node);
   return { ok: true, node };
 }
@@ -200,7 +216,8 @@ export function edgeKind(model, edge) {
   const a = getNode(model, edge.from), b = getNode(model, edge.to);
   if (b && b.type === "terminate") return "terminate";
   if (!a) return "normal";
-  if (a.type === "decision") return edge.port === "true" ? "true" : "false";
+  if (a.type === "decision" || a.type === "file_exists") return edge.port === "true" ? "true" : "false";
+  if (a.type === "wait_for_file" && edge.port === "timeout") return "error";
   if (a.type === "switch") return edge.port === "default" ? "default" : "case";
   if (a.type === "parallel") return "parallel";
   if (a.type === "catch" || a.type === "throw_error") return "error";
@@ -270,7 +287,7 @@ export function summary(node, model, types) {
     case "set_variable": return (c.assignments || []).map((a) => a.name).filter(Boolean).join(", ") || "nothing set";
     case "call_workflow": return c.workflow_id ? `${c.wait === false ? "starts" : "calls"} ${c.workflow_name || "a workflow"}` : "no workflow";
     case "run_session": return c.session_id ? c.session_name || "session selected" : "no session";
-    default: return isTask(node.type) ? taskSummary(node) : (types[node.type] || {}).label || node.type;
+    default: return isFileStep(node.type) ? fileSummary(node) : isTask(node.type) ? taskSummary(node) : (types[node.type] || {}).label || node.type;
   }
 }
 

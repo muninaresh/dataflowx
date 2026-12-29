@@ -1,0 +1,393 @@
+{
+ "workflow_version": "1.0",
+ "description": "A transaction file starts the run; it waits for the reference file, reconciles only if the optional file exists, then processes and reports.",
+ "parameters": [],
+ "variables": [
+  {
+   "name": "txn_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "txn_name",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "reference_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "has_recon",
+   "type": "boolean",
+   "default": false
+  },
+  {
+   "name": "recon_path",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "recon_rows",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "recon_status",
+   "type": "string",
+   "default": ""
+  },
+  {
+   "name": "records",
+   "type": "integer",
+   "default": 0
+  },
+  {
+   "name": "notification",
+   "type": "string",
+   "default": ""
+  }
+ ],
+ "nodes": [
+  {
+   "id": "start",
+   "type": "start",
+   "name": "Start",
+   "config": {}
+  },
+  {
+   "id": "watch",
+   "type": "file_watcher",
+   "name": "File Watcher",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/combined/incoming",
+    "file_name": "TRANSACTION_*.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_path",
+      "name": "txn_path"
+     },
+     {
+      "from": "file_name",
+      "name": "txn_name"
+     }
+    ],
+    "poll_seconds": 2,
+    "check_stability": true,
+    "stable_seconds": 3,
+    "min_size": "",
+    "include": "",
+    "exclude": "*.tmp, *.part",
+    "extensions": "",
+    "subfolders": "none",
+    "mode": "auto",
+    "debounce_seconds": 1,
+    "max_hours": 0,
+    "trigger_mode": "every",
+    "grouping": "per_file",
+    "duplicate_rule": "version",
+    "process_existing": false,
+    "archive": false,
+    "archive_directory": "",
+    "on_error": "retry"
+   }
+  },
+  {
+   "id": "wait",
+   "type": "wait_for_file",
+   "name": "Wait for Reference",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/combined/reference",
+    "file_name": "reference.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_path",
+      "name": "reference_path"
+     }
+    ],
+    "poll_seconds": 2,
+    "check_stability": true,
+    "stable_seconds": 3,
+    "min_size": "",
+    "check_accessible": true,
+    "timeout_enabled": true,
+    "timeout_value": 2,
+    "timeout_unit": "minutes",
+    "access_retries": 3,
+    "on_timeout": "stop"
+   }
+  },
+  {
+   "id": "check",
+   "type": "file_exists",
+   "name": "Reconciliation Exists",
+   "config": {
+    "description": "",
+    "enabled": true,
+    "connection": "",
+    "directory": "source_files/m48_test/combined/optional",
+    "file_name": "reconciliation.csv",
+    "wildcard": true,
+    "case_sensitive": true,
+    "outputs": [
+     {
+      "from": "file_found",
+      "name": "has_recon"
+     },
+     {
+      "from": "file_path",
+      "name": "recon_path"
+     }
+    ],
+    "check_file": true,
+    "fail_if_no_directory": false,
+    "check_accessible": true,
+    "min_size": "",
+    "extensions": ""
+   }
+  },
+  {
+   "id": "recon",
+   "type": "for_each",
+   "name": "Reconcile",
+   "config": {
+    "source": "records",
+    "collection": "",
+    "items": [],
+    "pattern": "",
+    "path": "${recon_path}",
+    "delimiter": ",",
+    "connection": "",
+    "schema": "",
+    "item_variable": "row",
+    "index_variable": "row_no",
+    "mode": "sequential",
+    "max_concurrency": 4,
+    "max_iterations": 1000
+   }
+  },
+  {
+   "id": "recon_count",
+   "type": "set_variable",
+   "name": "Count Reconciliation",
+   "config": {
+    "assignments": [
+     {
+      "name": "recon_rows",
+      "expression": "$recon_rows + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "recon_done",
+   "type": "set_variable",
+   "name": "Reconciled",
+   "config": {
+    "assignments": [
+     {
+      "name": "recon_status",
+      "expression": "CONCAT('reconciled ', $recon_rows, ' rows')"
+     }
+    ]
+   }
+  },
+  {
+   "id": "no_recon",
+   "type": "set_variable",
+   "name": "Skip Reconciliation",
+   "config": {
+    "assignments": [
+     {
+      "name": "recon_status",
+      "expression": "'no reconciliation file'"
+     }
+    ]
+   }
+  },
+  {
+   "id": "process",
+   "type": "for_each",
+   "name": "Process Transactions",
+   "config": {
+    "source": "records",
+    "collection": "",
+    "items": [],
+    "pattern": "",
+    "path": "${txn_path}",
+    "delimiter": ",",
+    "connection": "",
+    "schema": "",
+    "item_variable": "row",
+    "index_variable": "row_no",
+    "mode": "sequential",
+    "max_concurrency": 4,
+    "max_iterations": 1000
+   }
+  },
+  {
+   "id": "count",
+   "type": "set_variable",
+   "name": "Count Transaction",
+   "config": {
+    "assignments": [
+     {
+      "name": "records",
+      "expression": "$records + 1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "notify",
+   "type": "set_variable",
+   "name": "Notification",
+   "config": {
+    "assignments": [
+     {
+      "name": "notification",
+      "expression": "CONCAT($txn_name, ': ', $records, ' transactions, ', $recon_status)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "finish",
+   "type": "end",
+   "name": "End",
+   "config": {
+    "outputs": [
+     "txn_path",
+     "reference_path",
+     "has_recon",
+     "recon_status",
+     "records",
+     "notification"
+    ]
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "start",
+   "port": "out",
+   "to": "watch"
+  },
+  {
+   "from": "watch",
+   "port": "out",
+   "to": "wait"
+  },
+  {
+   "from": "wait",
+   "port": "out",
+   "to": "check"
+  },
+  {
+   "from": "check",
+   "port": "true",
+   "to": "recon"
+  },
+  {
+   "from": "recon",
+   "port": "body",
+   "to": "recon_count"
+  },
+  {
+   "from": "recon",
+   "port": "done",
+   "to": "recon_done"
+  },
+  {
+   "from": "check",
+   "port": "false",
+   "to": "no_recon"
+  },
+  {
+   "from": "recon_done",
+   "port": "out",
+   "to": "process"
+  },
+  {
+   "from": "no_recon",
+   "port": "out",
+   "to": "process"
+  },
+  {
+   "from": "process",
+   "port": "body",
+   "to": "count"
+  },
+  {
+   "from": "process",
+   "port": "done",
+   "to": "notify"
+  },
+  {
+   "from": "notify",
+   "port": "out",
+   "to": "finish"
+  }
+ ],
+ "layout": {
+  "start": {
+   "x": 40,
+   "y": 200
+  },
+  "watch": {
+   "x": 270,
+   "y": 200
+  },
+  "wait": {
+   "x": 500,
+   "y": 200
+  },
+  "check": {
+   "x": 730,
+   "y": 190
+  },
+  "recon": {
+   "x": 1070,
+   "y": 80
+  },
+  "recon_count": {
+   "x": 1330,
+   "y": 0
+  },
+  "recon_done": {
+   "x": 1330,
+   "y": 110
+  },
+  "no_recon": {
+   "x": 1070,
+   "y": 330
+  },
+  "process": {
+   "x": 1590,
+   "y": 190
+  },
+  "count": {
+   "x": 1890,
+   "y": 90
+  },
+  "notify": {
+   "x": 1890,
+   "y": 260
+  },
+  "finish": {
+   "x": 2140,
+   "y": 260
+  }
+ }
+}

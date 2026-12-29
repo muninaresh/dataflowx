@@ -1,6 +1,7 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic>=2
+watchdog>=4     # optional at run time: File Watcher reacts to file events and falls back to polling without it
 psycopg[binary]>=3.2
 aiofiles>=23.2   # needed by some Starlette versions to serve the web pages
 pymysql>=1.1             # MySQL / MariaDB connector (imported lazily by the engine)

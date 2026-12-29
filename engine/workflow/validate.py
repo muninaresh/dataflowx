@@ -1,17 +1,18 @@
 """Design-time validation. Returns {"errors": [...], "warnings": [...]}, each item {"node": id or None, "code", "message"}."""
 from ..expression import ExpressionError, fields_in, params_in, parse
+from ..files import config as file_config
 from ..tasks.policy import check_task
-from .catalog import (COMPONENTS, LOOPS, MAX_BRANCHES, MAX_ITERATIONS, MAX_NODES, MAX_WAIT_SECONDS, SCRIPT_TASKS, TERMINALS,
+from .catalog import (COMPONENTS, FILE_COMPONENTS, LOOPS, MAX_BRANCHES, MAX_ITERATIONS, MAX_NODES, MAX_WAIT_SECONDS, SCRIPT_TASKS, TERMINALS,
                       TERMINATE_STATUSES, TIME_UNITS, VARIABLE_TYPES)
 from .model import Definition, WorkflowError, ports_of
 from .values import NAME, cast, template_names
 
 SYSTEM_NAMES = ("execution_id", "RUN_START", "RUN_DATE")
 ERROR_NAMES = ("error_code", "error_message", "error_node", "error_details")
-RESUMABLE = ("throw_error", "set_variable", "run_session", "call_workflow", "wait", "merge") + SCRIPT_TASKS + LOOPS
+RESUMABLE = ("throw_error", "set_variable", "run_session", "call_workflow", "wait", "merge", "file_watcher", "wait_for_file") + SCRIPT_TASKS + LOOPS
 
 
-def validate(spec, sessions=None, connections=None, workflows=None, task_environments=None):
+def validate(spec, sessions=None, connections=None, workflows=None, task_environments=None, file_connections=None):
     """sessions: ids of the sessions that exist in the project (None = cannot be checked here).
     task_environments: the script task environments this organisation may use ({} = none, None = cannot be checked here)."""
     errors, warnings = [], []
@@ -116,14 +117,14 @@ def validate(spec, sessions=None, connections=None, workflows=None, task_environ
             if (nid, port) in seen_ports:
                 continue
             optional_leaf = d.region[nid] is not None and (port in ("out", "done"))   # the end of an iteration / handler path
-            if t == "decision" and d.region[nid] is not None and any((nid, p) in seen_ports for p in ("true", "false")):
+            if t in ("decision", "file_exists") and d.region[nid] is not None and any((nid, p) in seen_ports for p in ("true", "false")):
                 optional_leaf = True      # inside a loop body / handler the other answer simply ends that path
             if t == "switch" and port == "default" and d.region[nid] is not None:
                 optional_leaf = True
             if t == "throw_error":
                 optional_leaf = True
             if not optional_leaf:
-                what = {"true": "True path", "false": "False path", "default": "default case", "body": "loop body", "done": "path after the loop"}.get(port, f"output '{port}'")
+                what = {"timeout": "timeout path", "true": "True path", "false": "False path", "default": "default case", "body": "loop body", "done": "path after the loop"}.get(port, f"output '{port}'")
                 if t == "switch" and port != "default":
                     what = f"case '{_case_value(d, nid, port)}'"
                 if t == "parallel":
@@ -336,6 +337,8 @@ def validate(spec, sessions=None, connections=None, workflows=None, task_environ
                 if a.get("name") not in variables:
                     err(n, "UNKNOWN_NAME", f"'{label(n)}': '{a.get('name')}' is not a declared workflow variable.")
                 check_expr(n, a.get("expression"), f"the value of '{a.get('name')}'")
+        elif t in FILE_COMPONENTS:
+            _check_file_component(n, t, c, d, check_template, err, label, variables, file_connections)
         elif t in SCRIPT_TASKS:
             _check_script_task(n, t, c, check_expr, check_template, err, label, variables, task_environments)
         elif t == "call_workflow":
@@ -362,6 +365,10 @@ def validate(spec, sessions=None, connections=None, workflows=None, task_environ
             int_in(n, c.get("retry_interval_seconds", 30), 0, 3600, "the retry interval")
             if c.get("status_variable") and c["status_variable"] not in variables:
                 err(n, "UNKNOWN_NAME", f"'{label(n)}': '{c['status_variable']}' is not a declared workflow variable.")
+
+    watchers = [n for n in d.nodes if d.type(n) == "file_watcher"]
+    for n in watchers[1:]:
+        err(n, "MULTIPLE_WATCHERS", "Only one File Watcher is allowed in a workflow.")
 
     # ---- warnings
     catches = [n for n in d.nodes if d.type(n) == "catch"]
@@ -403,6 +410,27 @@ def _check_script_task(n, kind, c, check_expr, check_template, err, label, varia
     for row in c.get("outputs") or []:
         if row.get("name") not in variables or not str(row.get("from") or "").strip():
             err(n, "UNKNOWN_NAME", f"'{label(n)}': each output mapping needs a task output and a declared variable.")
+
+
+def _check_file_component(n, kind, c, d, check_template, err, label, variables, file_connections):
+    if kind == "file_watcher":
+        before = d.all_in[n]
+        if len(before) != 1 or d.type(before[0][0]) != "start":
+            err(n, "BAD_TRIGGER", f"'{label(n)}': a File Watcher must be connected directly from Start, because it starts the workflow.")
+    for row in c.get("outputs") or []:
+        if row.get("name") not in variables or row.get("from") not in file_config.OUTPUTS[kind]:
+            err(n, "UNKNOWN_NAME", f"'{label(n)}': each output mapping needs a file property and a declared variable.")
+    if c.get("enabled") is False:             # it will not run: only its shape matters
+        return
+    for code, message in file_config.check(kind, c):
+        err(n, code, f"'{label(n)}': {message}")
+    if c.get("connection") and file_connections is not None and c["connection"] not in file_connections:
+        err(n, "BAD_REFERENCE", f"'{label(n)}': file connection '{c['connection']}' does not exist.")
+    for key, what in (("directory", "the directory path"), ("file_name", "the file name")):
+        if kind == "file_watcher" and "${" in str(c.get(key) or ""):
+            err(n, "BAD_CONFIG", f"'{label(n)}': {what} of a File Watcher cannot use ${{variables}}: nothing is running while it watches.")
+        else:
+            check_template(n, c.get(key), what)
 
 
 def _check_for_each(n, c, check_expr, err, label, int_in, connections):

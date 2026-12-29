@@ -57,6 +57,24 @@ class DocsInSync(unittest.TestCase):
         found = set(re.findall(r"\*\*Current version: (M\d+)\*\*", README))
         self.assertEqual(len(found), 1, found)
 
+    def test_readme_latest_release_and_notes_link_follow_the_newest_version(self):
+        newest = max(notes_versions())
+        self.assertIn(f"**Latest Release: M{newest}**", README)
+        section = README[README.index(f"## What's new in M{newest}\n"):]
+        section = section[:section.index("\n## ", 5)]
+        self.assertIn(f"(NOTES.md#version-m{newest}-", section, "What's new must link to the newest NOTES.md section")
+
+    def test_every_workflow_component_is_named_in_the_readme(self):
+        # M48: a release could add steps to the palette and still leave the README silent about them
+        from engine.workflow.catalog import COMPONENTS
+        for key, c in COMPONENTS.items():
+            self.assertIn(c[0].removesuffix(" Loop"), README, f"{key}: '{c[0]}' is in the workflow palette but not in README.md")
+
+    def test_m48_is_documented_in_both(self):
+        for name in ("file_watcher", "wait_for_file", "file_exists", "combined_file_orchestration"):
+            self.assertIn(f"M48_TEST_{name.upper()}", README); self.assertIn(f"M48_TEST_{name.upper()}", NOTES)
+        self.assertIn("Version M47", NOTES, "earlier milestone history is kept")
+
     def test_masking_is_documented_in_both(self):
         self.assertIn("Version M35", NOTES); self.assertIn("m35_masking_transformation_test", README); self.assertIn("m35_masking_transformation_test", NOTES)
 

@@ -1,5 +1,157 @@
 # DataFlowX – implementation notes
 
+## Version M48: File Orchestration Components
+
+**M48 – File Orchestration Components.** **Date:** 29 December 2026. **Base:** M47.
+
+### 1. Release Overview
+
+Three workflow steps under a new **File Management** category: File Watcher, Wait for File and File Exists. They extend the M41 to M47 engine, worker, designer, file connections and permissions. Upgrade: `./db/migrate.sh` (adds `016_file_orchestration`), then `docker compose up -d --build backend`.
+
+**README synchronisation.** The Documentation page reads `README.md` and `NOTES.md` from the server. Two things can leave it behind. (1) The README is edited by hand, and until now `tests/test_docs_sync.py` did not check that a new workflow step is mentioned there; it now also checks every palette component, the "Latest Release" line and the "What's new" link. (2) With Docker, both files are mounted individually and copied into the image; after replacing them, run `docker compose up -d --build backend` so the container does not keep the old copies (not reproduced here: no Docker).
+
+### 2. New Components Implemented
+
+| | File Watcher `file_watcher` | Wait for File `wait_for_file` | File Exists `file_exists` |
+|---|---|---|---|
+| Lifecycle | background monitoring | suspended activity | immediate check |
+| Starts a run | yes | no | no |
+| Outputs | `out` | `out`, plus `timeout` when so configured | `true`, `false` |
+| Time limit | maximum monitoring hours (0 = none) | 1 second to 7 days, or none | none |
+
+### 3. File Watcher Implementation Details
+
+- **Where it sits:** directly after Start, at most one per workflow (`BAD_TRIGGER`, `MULTIPLE_WATCHERS`). A manual run fails with `NO_TRIGGER_EVENT`.
+- **Activation:** Publish, then Start monitoring. The watcher keeps the published version and settings it was started with. One active watcher per workflow.
+- **Matching:** name or wildcard, additional include patterns, exclude patterns (default `*.tmp, *.part`), extension filter, case sensitivity; this folder, one level of sub-folders, or all levels.
+- **Monitoring:** polling on an interval (1 to 3600 s). In *auto* mode the `watchdog` package brings the next scan forward after a file event (debounced); if events are unavailable it polls.
+- **Readiness:** size and modification time unchanged for the stable duration; optional minimum size; the file must open for reading.
+- **Events:** every file or once; one run per file or one for all files ready together; files already present are ignored unless chosen.
+- **Duplicates:** by name + size + modification time (default), by content hash, or by name only. A unique key in `file_watch_events` enforces it across processes and restarts.
+- **Archiving:** optional; after the triggered run succeeds. Never overwrites (a number is added). After a failed run, or if the file changed, it stays where it is.
+- **Errors:** an unreadable or missing directory is shown on the panel; retry with backoff (up to 16 × the interval) or stop.
+- **Flood control:** at most 50 files are taken per scan; a directory with more than 50,000 entries is reported as an error, not cut.
+- **Monitoring stops** when a user stops it, after "once", at the maximum duration, when the workflow is deleted, or when the user who started it loses `run.execute` or membership.
+- **Metadata** (output variables): `file_path`, `file_name`, `file_extension`, `file_size`, `last_modified`, `detected_at`, `file_count`, `files`.
+
+### 4. Wait for File Implementation Details
+
+- The run goes to `waiting` with a wake time stored in the database and holds no worker between checks. It survives a restart and can be stopped.
+- Readiness: existence, optional stability, minimum size and "can be opened".
+- Timeout: fail the step (`FILE_WAIT_TIMEOUT`, catchable), continue (run ends *With warnings*), or take the **Timeout** path. "Maximum wait duration" and "timeout duration" are one setting; turning **Time out** off waits without limit.
+- Permission and file system errors are retried a configured number of times (default 3), then fail the step.
+- `${variable}` may be used in the directory and file name; the path rules apply to the result.
+- Outputs: `file_found`, `file_path`, `file_name`, `file_extension`, `file_size`, `last_modified`, `detected_at`, `wait_seconds`, `wait_status` (`found` or `timeout`).
+
+### 5. File Exists Implementation Details
+
+- One check, no waiting. TRUE when a matching file passes the chosen validations (minimum size, extension, readability); with several matches the newest is reported.
+- A missing directory gives FALSE, or fails when **Fail if the directory does not exist** is set. "Check that the file exists" off checks only the directory.
+- A permission or file system error fails the step; it is never FALSE.
+- A disabled File Exists takes the False path.
+- Outputs: `file_found`, `directory_exists`, `file_path`, `file_name`, `file_extension`, `file_size`, `last_modified`, `match_count`.
+
+### 6. Frontend Changes
+
+File Management category with three icons; search, drag and drop, canvas labels (True / False, Found / Timeout); grouped property sections with inline validation; output-to-variable mapping; Description and Enabled; **Duplicate** button for Wait for File and File Exists (a watcher cannot be duplicated: one per workflow); Live monitoring section with Start, Stop, status, last error and recent files; four sample templates.
+
+### 7. Backend Changes
+
+New package `engine/files/` (path rules, matching, scanning, stability, checks, watcher evaluation). `backend/app/watcher_service.py` runs the monitor: a lease per watcher, and event records, queued runs and watcher state written in one transaction. The engine gained the three step types and a `trigger` input. New dependency: `watchdog>=4`.
+
+### 8. API Changes
+
+| Method and path (under `/api/v1`) | Permission |
+|---|---|
+| `GET /workflows/{id}/file-watcher` | run.view |
+| `POST /workflows/{id}/file-watcher/start` | run.execute (and task.execute when the workflow has script tasks) |
+| `POST /workflows/{id}/file-watcher/stop` | run.execute |
+
+`GET /workflow-components` now includes the three steps and the `files` category. Workflow validation checks them.
+
+### 9. Database / Persistence Changes
+
+`db/migrations/016_file_orchestration.sql`, additive: column `workflow_runs.trigger_event` (NULL for existing rows); tables `file_watchers` and `file_watch_events` with forced row-level security; functions `due_file_watchers()` and `due_file_archives()`. Workflow definitions use the existing format. `file_watch_events` is not pruned.
+
+### 10. Workflow Execution Changes
+
+`runtime.py`: Wait for File suspends and wakes through the existing `waiting` / wake-time mechanism; an interrupted file check is simply run again after a restart; restart from a failed step keeps the chosen port and the original trigger event. Existing step types behave as before.
+
+### 11. File Connection Integration
+
+The existing **file** connection type is used: its directory, inside the data folder, becomes the base of the step's directory path. No new connection type and no new credentials. Remote file systems (SFTP, S3, cloud storage) are not supported.
+
+### 12. Error Handling Changes
+
+Codes: `PATH_NOT_ALLOWED`, `FILE_ACCESS_DENIED`, `FILE_SYSTEM_ERROR`, `DIRECTORY_NOT_FOUND`, `CONNECTION_NOT_FOUND`, `FILE_WAIT_TIMEOUT`, `NO_TRIGGER_EVENT`, `FILE_CHECK_ERROR`, `VALUE_ERROR`. They work with Catch Error. **Send Notification was not implemented:** DataFlowX has no notification service. Put a step on the Timeout, False or error path.
+
+### 13. Security and Reliability Improvements
+
+- Paths are relative to the data folder; absolute paths, `..`, backslashes, links leading outside, `.git` and secret-like files are refused, before and after variables are filled in.
+- Each check uses the starting user's current permissions; the watcher re-checks them on every scan.
+- Watcher start, stop and each triggered run are audited. No credentials are read or shown.
+- The data folder is shared by all organisations of a server (unchanged platform limitation).
+
+### 14. Test Mappings Created
+
+| Mapping (`samples/`) | Flow | Result |
+|---|---|---|
+| `M48_TEST_FILE_WATCHER` | Watcher → metadata capture → process records → log | cases 1 to 10 passed |
+| `M48_TEST_WAIT_FOR_FILE` | Wait → process records → success, or timeout path | cases 1 to 10 passed |
+| `M48_TEST_FILE_EXISTS` | Exists → TRUE: process; FALSE: missing-file step | cases 1 to 10 passed |
+| `M48_TEST_COMBINED_FILE_ORCHESTRATION` | Watcher → wait for reference → optional reconciliation → processing → target load → notification | passed with and without the reconciliation file |
+
+`tests/api_smoke_workflows_m48.py` saves each through the workflow API, runs it in isolated folders under `source_files/m48_test/` and removes them. "Notification" steps are Set Variable steps. The Run Session (target load) of the combined mapping is added by the script, because a session belongs to a project; the shipped JSON does not contain it, and the loaded file name is fixed in that session.
+
+### 15. Backend Test Results
+
+`pytest tests` with PostgreSQL 16: 2016 passed, 1 failed, 1 error, 136 skipped. M47 before the change: 1972 passed, 1 failed, 1 error, 136 skipped. The failure (`test_sample_paths`, a stray `samples/orders_json.csv`) and the error (`test_m46_api_db::test_file_scenario`) are present in M47. New: `test_file_components.py` (32), `test_m48_api_db.py` (9), 3 checks in `test_docs_sync.py`.
+
+### 16. Frontend Test Results
+
+`node --test tests/ui/*.test.js`: 764 / 764 (751 before; 13 new in `tests/ui/workflow_m48.test.js`).
+
+### 17. Integration Test Results
+
+`api_smoke_workflows_m48.py` against a running server as a non-root user with PostgreSQL, including real server restarts: 67 passed, 0 failed, 0 not run.
+
+### 18. UI Testing Results
+
+`tests/browser/m48_ui.py`, Chrome at 1912 × 927: 67 / 67. Palette, search, drag and drop, the three panels (no overlap, clipped text, truncated or empty drop-downs, missing or duplicated fields or sideways overflow), scrolling, validation, save, reopen, edit, duplicate, delete, branches, statuses, live monitoring, no console errors other than the missing favicon (also in M47), no server errors. Fixed during testing: the event status in Live monitoring wrapped mid-word. Only Chrome was used; other desktop widths are covered only by the m41 script (1280 and 1920, no sideways scroll).
+
+### 19. Regression Testing Results
+
+| Suite | M47 | M48 |
+|---|---|---|
+| `api_smoke*.py` other than M48 (24 scripts) | see below | identical counts |
+| Browser m41 / m43 / m44 / m47 | 48/48, 15/16, 30/32, 47/48 | identical |
+
+Failing identically on both in this environment: smoke scripts `builder` (no AI provider), `m12`, `m33`, `mysql` (no MySQL), `pg` (demo data not set up), `reshape`; in the browser, the missing favicon (m43, m44, m47) and one stale README check in m44. Changed tests, because the palette grew: `test_workflow_engine.py` (the sixteen control-flow check leaves out the file steps), `ui/workflow_designer.test.js` (category list), `browser/m41_ui.py` (8 categories), `browser/m43_ui.py` (24 icons).
+
+**Not run:** Docker / Compose, Windows / WSL2, network mounts, MySQL, the 136 skipped Python tests, browser scripts m34 to m40 and m46.
+
+### 20. Files Created
+
+`engine/files/` (`__init__.py`, `paths.py`, `match.py`, `scan.py`, `stability.py`, `config.py`, `activity.py`, `watch.py`), `backend/app/watcher_service.py`, `backend/app/routes_file_watchers.py`, `db/migrations/016_file_orchestration.sql`, `frontend/js/file_ui.js`, `samples/m48_test_*.json` (4), `samples/source_files/m48/` (3 CSV files), `tests/test_file_components.py`, `tests/test_m48_api_db.py`, `tests/api_smoke_workflows_m48.py`, `tests/ui/workflow_m48.test.js`, `tests/browser/m48_ui.py`.
+
+### 21. Files Modified
+
+`engine/workflow/` (`catalog.py`, `model.py`, `runtime.py`, `validate.py`), `backend/app/` (`main.py`, `routes_workflows.py`, `workflow_service.py`), `backend/requirements.txt`, `frontend/js/` (`workflow_designer.js`, `workflow_props.js`, `workflow_model.js`, `workflow_icons.js`, `workflow_templates.js`), `frontend/css/workflow.css`, `.gitignore`, `README.md`, `NOTES.md`, `docs/WORKFLOWS.md`, `tests/test_docs_sync.py`, and the four tests named in section 19.
+
+### 22. Known Limitations
+
+- No notification sending, no remote file systems, no time-based scheduling.
+- A Run Session cannot receive the detected file path, so a triggered mapping reads a path fixed in the mapping.
+- A new published version is picked up only after monitoring is stopped and started.
+- After a failed run the same unchanged file is not triggered again; restart the run, or touch or re-deliver the file.
+- Stability is a heuristic: a writer that pauses longer than the stable duration looks finished. Prefer writing to a temporary name and renaming.
+- File events may not arrive on network or Docker host mounts (unverified); polling still applies.
+- `file_watch_events` has no retention policy.
+
+### 23. Future Enhancements
+
+Notification activity; passing file paths into session parameters; SFTP and object-storage connections; per-organisation data folders; event retention; "reprocess" action for a detected file.
+
 ## Version M47: Shell / Command Task and Python Task
 
 **Date:** 28 December 2026. **Base:** M46.

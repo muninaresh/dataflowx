@@ -9,12 +9,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_agent, routes_assets, routes_auth, routes_connections, routes_docs, routes_files, routes_lineage, routes_mappings, routes_sessions, routes_sql, routes_workflows, workflow_service
+from . import routes_agent, routes_assets, routes_auth, routes_connections, routes_docs, routes_file_watchers, routes_files, routes_lineage, routes_mappings, routes_sessions, routes_sql, routes_workflows, watcher_service, workflow_service
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     workflow_service.start_scheduler()      # M41: resumes waiting workflow runs and recovers interrupted ones
+    watcher_service.start_monitor()         # M48: File Watcher steps
     yield
+    watcher_service.stop_monitor()
     workflow_service.stop_scheduler()
 
 
@@ -56,6 +58,7 @@ app.include_router(routes_docs.router)
 app.include_router(routes_agent.router)
 app.include_router(routes_sql.router)
 app.include_router(routes_files.router)
+app.include_router(routes_file_watchers.router)
 
 
 @app.get("/api/v1/health")

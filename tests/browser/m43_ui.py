@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     pg.goto(BASE); pg.fill("input[type=email]", email); pg.fill("input[type=password]", s.PW); pg.click("button:has-text('Log in') >> nth=-1"); time.sleep(1)
     pg.goto(f"{BASE}/#/workflow/{parent['id']}"); pg.wait_for_selector(".wf-node"); time.sleep(.8)
     check("palette icons are 30 px", pg.locator(".wf-pal .wf-icon svg").first.bounding_box()["width"] == 30)
-    check("21 distinct palette icons", len(set(pg.eval_on_selector_all(".wf-pal .wf-icon path", "els => els.map(e => e.getAttribute('d'))"))) == 21)
+    check("24 distinct palette icons", len(set(pg.eval_on_selector_all(".wf-pal .wf-icon path", "els => els.map(e => e.getAttribute('d'))"))) == 24)
     pg.screenshot(path=f"{SHOTS}/m43_designer.png")
     pg.click(".type-call_workflow .box")
     check("header icon is 26 px", pg.locator("[data-role=properties-panel] .phead .wf-icon svg").bounding_box()["width"] == 26)

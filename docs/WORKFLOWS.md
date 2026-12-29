@@ -41,6 +41,22 @@ A step's input is on its left. Every output is on its right; several outputs (Tr
 
 Loop bodies start at the `body` output and the handler path at the Catch output; the designer draws a boundary around each. Steps inside a boundary cannot be connected to steps outside it; a path inside simply ends, and the loop continues from `done`.
 
+## File Management (M48)
+
+| Component | Type | Behaviour |
+|---|---|---|
+| File Watcher | `file_watcher` | Starts the workflow. Directly after Start, one per workflow. Publish, then **Start monitoring**. |
+| Wait for File | `wait_for_file` | Suspends the run and re-checks on an interval until the file is ready or the wait times out. |
+| File Exists | `file_exists` | One check; True or False path. |
+
+A file is *ready* when its size and modification time have stayed the same for the stable duration. Paths are relative to the data folder or a *file* connection.
+
+Error codes: `PATH_NOT_ALLOWED`, `FILE_ACCESS_DENIED`, `FILE_SYSTEM_ERROR`, `DIRECTORY_NOT_FOUND`, `CONNECTION_NOT_FOUND`, `FILE_WAIT_TIMEOUT`, `NO_TRIGGER_EVENT`, `FILE_CHECK_ERROR`, `VALUE_ERROR`.
+
+API: `GET /workflows/{id}/file-watcher` (run.view), `POST /workflows/{id}/file-watcher/start` and `.../stop` (run.execute).
+
+Settings: `DFX_FILE_WATCHER=0` (no monitor in this process), `DFX_FILE_WATCHER_THREADS` (watchers scanned at once, 4).
+
 ## Expressions and scope
 
 Expressions use the mapping expression language; `$name` is a parameter or variable. Loops add the index and item variables (a record item also gives `$item_FIELD`); handlers add `$error_code`, `$error_message`, `$error_node`, `$error_details`; `$execution_id`, `$RUN_START`, `$RUN_DATE` are always there. Variables are workflow-wide: parallel branches and iterations share them (validation warns). Loop and error values are local to their frame, innermost first.
@@ -118,7 +134,7 @@ Expected: `succeeded_with_warnings` in about 3 seconds. Outputs: route `bulk`, l
 
 ## Limitations
 
-- No scheduling or triggers. See M42 in `NOTES.md` for publishing, restart, child workflows and their limits.
+- No time-based scheduling; the only trigger is File Watcher (M48). See M42 in `NOTES.md` for publishing, restart, child workflows and their limits.
 - Stop and Terminate cannot interrupt a mapping that has started; the run stays open until it stops.
 - The records source reads delimited files only, not database queries. File sources see the server's data folder only.
 - Parallel branches that write the same target or variable are not coordinated.

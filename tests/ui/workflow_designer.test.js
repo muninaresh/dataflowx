@@ -140,7 +140,7 @@ test("page: palette has all sixteen components in categories with icon, name and
     assert.ok(find(item, (e) => e.tagName === "svg"), "icon");
   }
   const cats = findAll(root(), (e) => e.attrs["data-category"]).map((e) => e.attrs["data-category"]);
-  assert.deepEqual(cats, ["lifecycle", "routing", "parallel", "looping", "control", "errors", "activities"]);
+  assert.deepEqual(cats, ["lifecycle", "routing", "parallel", "looping", "control", "errors", "activities", "files"]);
 });
 
 test("page: search filters the palette and categories collapse", async () => {
