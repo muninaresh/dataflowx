@@ -1,4 +1,4 @@
-// M49: Mapplets in the mapping designer (palette entries and instance properties). One input and one output group.
+// M50: Mapplets in the mapping designer (palette entries and instance properties). One input and one output group.
 import { h } from "./ui.js";
 
 /** Put a definition on a new instance, mapping nothing yet. The server re-reads the stored version on save. */

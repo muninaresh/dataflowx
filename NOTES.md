@@ -1,41 +1,46 @@
 # DataFlowX – implementation notes
 
-## Version M49 (in progress): Mapplets, engine core
+## Version M50: Mapplets
 
-**Status: partial. The engine runs Mapplets from a JSON specification. There is no Mapplet UI, API or database storage yet, so M49 is not complete or tagged.**
+**Status: feature complete for use in mappings; not yet verified against PostgreSQL, so not tagged.**
 
-**Design.** `engine/mapplet.py` expands each instance before planning (ids `<instance>__<node>`), so existing operators are reused unchanged. Definitions travel in `spec["mapplets"]` under `Name@version`; a mapping keeps the version it names. Format: see the module docstring. Per-instance totals are in `result["mapplets"]`.
+### What it does
+A Mapplet is a reusable group of transformations. Build it in the visual designer, then add it to any mapping from the palette. Each instance has its own input mapping and parameter values and stays on the version it was saved with until you change it.
 
-**Files added:** `engine/mapplet.py`, `tests/test_mapplet_m49.py`, the sample above, `samples/source_files/m49_customers.csv`. **Modified:** `engine/spec.py` (expansion, two boundary operators, per-instance parameters), `engine/runner.py` (totals), README.md, NOTES.md. No migration.
+### Architecture
+`engine/mapplet.py` expands each instance into ordinary operators before planning (ids `<instance>__<node>`), so no transformation is re-implemented. A mapping carries the definitions it uses in `spec["mapplets"]`; the server replaces them with the stored versions on create and save.
 
-**Test mapping (CLI-level engine run):** two instances, each 10 rows in, 6 out, 4 filtered (null ID, null email, inactive, null status), 0 rejected. Invalid email and duplicate ID rows are kept by the stated rule, the former flagged `OUT_EMAIL_VALID=N`.
+### Screens
+- **Mapplets** (`#/mapplets`): list, search, create, duplicate, used-by, delete.
+- **Designer** (`#/mapplet/<id>`): same layout and property forms as the mapping designer; input/output groups, ports, parameters, links, zoom, validation, data preview from typed sample rows.
+- **Mapping designer:** palette entries, input mapping per group, parameters, version picker.
 
-**Not done:** management page, designer, palette, APIs, storage, dependency checks, version adoption, preview of a Mapplet node, lineage and monitoring views, browser tests.
+### Engine, API and database
+- Lineage traces through internal transformations. Runs report figures per instance and per internal node.
+- `backend/app/routes_mapplets.py`: create, read, save (new version), delete (refused while used), upgrade, analyze, preview.
+- Migration `017_mapplets.sql`: `mapplets`, `mapplet_versions` (immutable). Deleting a project also deletes its Mapplets.
 
-**Limitations:** no nesting; no sources, targets or Transaction Control inside; other transformations are permitted but untested. Do not open the sample in the designer yet.
+### Files
+Added: `engine/mapplet.py`, `engine/mapplet_store.py`, `backend/app/routes_mapplets.py`, `backend/app/mapplet_db.py`, `db/migrations/017_mapplets.sql`, `frontend/js/mapplet_editor.js`, `mapplets_page.js`, `mapplets_designer.js`, `mapplets_logic.js`, `tests/test_mapplet_m50.py`, `tests/ui/m50.test.js`, `tests/browser/m50_ui.py`, `samples/m50_mapplet_customer_test.json`, `samples/source_files/m50_customers.csv`.
+Modified: `engine/spec.py`, `runner.py`, `preview.py`, `types.py`, `lineage/resolver.py`, `lineage/analyzers.py`, `backend/app/main.py`, `routes_mappings.py`, `frontend/js/app.js`, `model.js`, `designer.js`, `forms.js`.
 
-### Second slice: storage and APIs
-Added `db/migrations/017_mapplets.sql`, `backend/app/routes_mapplets.py`, `backend/app/mapplet_db.py`, `engine/mapplet_store.py`. Mapping create and save embed the stored version of each referenced Mapplet. Editing adds a version; mappings stay pinned until `POST /mappings/{id}/mapplets/{mapplet_id}/upgrade`. Delete is refused while a mapping's latest revision uses the Mapplet. Deleting a project also deletes its Mapplets. Data Preview of an instance shows its first output group. Run `db/migrate.sh`.
+### Upgrade
+Run `db/migrate.sh`, restart the backend, hard-refresh the browser.
 
-**Verified:** the pure rules and preview (unit tests). **Not verified:** the migration and API routes (compiled only; no PostgreSQL or FastAPI in the build environment). The "Not done" list above is superseded for storage, APIs, dependency checks, upgrades and preview.
+### Test mapping and results
+`M50_MAPLET_CUSTOMER_TEST` runs `MP_Customer_Standardization` as two instances: each 10 rows in, 6 out, 4 filtered, 0 rejected. Rows with an invalid email or duplicate ID are kept (flagged `OUT_EMAIL_VALID=N` for the former). Test counts are recorded below.
 
-### Third slice: management page
-`frontend/js/mapplets_page.js`, `mapplets_logic.js`, route `#/mapplets`: list, search, create and edit as JSON, duplicate, used-by, delete. Only the helpers are unit tested; the page has not been run in a browser or against the API. Pending: visual designer, mapping palette and ports, lineage and monitoring views, browser tests.
+Python: 2,155 run, 150 skipped, 1 failure (`orders_json.csv`, present before this release) and 1 import error (FastAPI not installed). One lookup cache test is intermittent, also on the original code. UI: 767 passed. Browser test with a stand-in API: passed.
 
-### Fourth slice: mapping palette
-Saved Mapplets with one input and one output group appear in the mapping palette (click or drag). The instance panel maps input ports, sets parameters and lists outputs (`frontend/js/mapplets_designer.js`). Tested with unit and engine tests, not in a browser. Still pending: visual Mapplet designer, multi-group Mapplets on the canvas, version picker in the panel, per-node run badges and internal errors on the Mapplet node, lineage and monitoring views, browser tests.
+### Known limitations
+- Migration and API routes have never run against PostgreSQL or FastAPI.
+- No dedicated monitoring view.
+- With several output groups, downstream field lists show only the last group's fields. Preview of an instance shows its first output group.
+- No nesting; no sources, targets or Transaction Control inside a Mapplet.
+- Run inside a Mapplet in tests: Expression, Filter, Joiner, Aggregator, Sorter. Other transformations open in the designer but are not run-tested. Lookup against a real database is untested.
 
-### Fifth slice: visual designer
-`#/mapplet/<id>` (`frontend/js/mapplet_editor.js`): transformation palette, drag and drop, links, port editor, existing property forms, validation through `POST /projects/{id}/mapplets-analyze`, save as a new version. Browser test: `python3 tests/browser/m49_ui.py` (real engine, stand-in API). Limits: one input and one output group; parameters edited as JSON; no function list in the expression editor; transformations needing a connection or data file cannot be validated; only Expression and Filter are tested to run inside a Mapplet.
-
-### Sixth slice: designer limits
-Designer: parameters panel, expression function list, full-width wrapping canvas with properties below. Validation now runs under the data root with workspace connections. Runs report figures under the instance id. Tested inside a Mapplet: Expression, Filter, Joiner (two input groups, engine only), Aggregator, Sorter. Not tested: a Lookup on a real file or database inside a Mapplet. Pending: multiple groups in the designer and canvas, version picker, lineage and monitoring views.
-
-### Seventh slice: groups, versions, lineage
-Multiple input/output groups in the designer and on the mapping canvas; version picker on the instance (keeps matching port mappings, drops links to groups that no longer exist); lineage traces through internal nodes (`<instance>__<node>`). Pending: dedicated monitoring view; migration and APIs against PostgreSQL; with several output groups, downstream field lists show only the last group's fields.
-
-### Eighth slice: designer matches the mapping designer
-The Mapplet designer uses the mapping designer's layout, node drawing, palette and property forms. JSON editing is removed; New Mapplet asks for a name and opens the designer. The browser test opens every transformation's form. Expression port datatypes show as unknown inside the Mapplet designer.
+### Future work
+Monitoring view, more run tests per transformation, field lists per output group.
 
 ## Version M48: File Orchestration Components
 

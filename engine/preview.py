@@ -326,7 +326,7 @@ def preview_node(spec, node_id, data_root=".", connections=None, params=None, ro
     if node is None:
         return _empty(node=node_id, validation_errors=[f"node {node_id!r} is not in the mapping"])
     ntype = node.get("type")
-    if ntype == "mapplet":   # M49: preview the instance's first output group on the expanded mapping
+    if ntype == "mapplet":   # M50: preview the instance's first output group on the expanded mapping
         try:
             flat, info = expand_mapplets(spec, _resolve_params(spec, params, []), ALL_OPS)
         except SpecError as exc:

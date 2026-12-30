@@ -1,10 +1,13 @@
-"""M49: pure Mapplet rules used by the API (no database here, so they are testable on their own)."""
+"""M50: pure Mapplet rules used by the API (no database here, so they are testable on their own)."""
 import copy
+import csv
 import tempfile
 from pathlib import Path
 
 from .ops import SpecError
-from .spec import build_plan
+from .mapplet import expand
+from .preview import preview_node
+from .spec import ALL_OPS, build_plan
 
 
 def analyze_definition(d, data_root=None, connections=None):
@@ -28,12 +31,39 @@ def analyze_definition(d, data_root=None, connections=None):
             nodes.append({"id": "m", "type": "mapplet", "config": {"ref": "x", "inputs": mapping}})
             spec = {"spec_version": "1.0", "nodes": nodes, "edges": outer, "mapplets": {"x": d}}
             try:
-                errors, fields = [], build_plan(spec, root, None, connections).fields
+                plan = build_plan(spec, root, None, connections)
+                errors, fields, types, meta = [], plan.fields, plan.types, plan.meta
             except SpecError as exc:
-                errors, fields = exc.messages, getattr(exc, "fields", {})
+                errors, fields, types, meta = exc.messages, *(getattr(exc, k, {}) for k in ("fields", "types", "meta"))
     except (KeyError, TypeError, AttributeError) as exc:
         return {"errors": [f"the definition is incomplete ({type(exc).__name__}: {exc})"], "fields": {}}
-    return {"errors": errors, "fields": {k[3:]: v for k, v in fields.items() if k.startswith("m__") and v is not None}}
+    inner = lambda got: {k[3:]: v for k, v in (got or {}).items() if k.startswith("m__") and v is not None}
+    return {"errors": errors, "fields": inner(fields), "types": inner(types), "meta": inner(meta)}
+
+
+def preview_definition(d, node_id, rows, data_root=None, connections=None):
+    """Data Preview of one internal transformation, fed by sample rows {input group: [{port: text}]}. Nothing is written to a target."""
+    with tempfile.TemporaryDirectory(dir=data_root) as tmp:
+        root = data_root or tmp
+        rel = "" if root == tmp else Path(tmp).name + "/"
+        nodes, outer, mapping = [], [], {}
+        for g in d["inputs"]:
+            names = [p["name"] for p in g["ports"]]
+            with open(Path(tmp) / f"{g['id']}.csv", "w", newline="") as fh:
+                w = csv.DictWriter(fh, names, extrasaction="ignore")
+                w.writeheader()
+                w.writerows((rows.get(g["id"]) or [])[:200])
+            mapping[g["id"]] = {n: n for n in names}
+            nodes.append({"id": f"src_{g['id']}", "type": "csv_source", "config": {"path": f"{rel}{g['id']}.csv"}})
+            outer.append({"from": f"src_{g['id']}", "to": f"m.{g['id']}"})
+        nodes.append({"id": "m", "type": "mapplet", "config": {"ref": "x", "inputs": mapping}})
+        spec = {"spec_version": "1.0", "nodes": nodes, "edges": outer, "mapplets": {"x": d}}
+        try:
+            values = {p["name"]: p.get("default") for p in d.get("parameters", [])}
+            flat, _ = expand(spec, values, ALL_OPS)
+        except SpecError as exc:
+            return {"ok": False, "validation_errors": list(exc.messages), "outputs": []}
+        return preview_node(flat, f"m__{node_id}", root, connections)
 
 
 def validate_definition(d, data_root=None, connections=None):

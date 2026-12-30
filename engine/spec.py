@@ -53,7 +53,7 @@ class Plan:
     port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
     meta: dict = field(default_factory=dict)     # node -> extra facts for the designer (for example the columns of a Lookup source)
     types: dict = field(default_factory=dict)    # node -> {field: datatype} where the type is certain (see engine/types.py)
-    mapplets: dict = field(default_factory=dict)  # M49: instance id -> {name, version, internal node ids}
+    mapplets: dict = field(default_factory=dict)  # M50: instance id -> {name, version, internal node ids}
 
 
 def _name_conflicts(names):
@@ -128,7 +128,7 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
     if not isinstance(spec, dict):
         raise SpecError("Specification must be a JSON object")
     early = []
-    spec, mapplets = expand_mapplets(spec, _resolve_params(spec, overrides, early), ALL_OPS)   # M49
+    spec, mapplets = expand_mapplets(spec, _resolve_params(spec, overrides, early), ALL_OPS)   # M50
     spec = lower_spec(spec, connections)       # generic Source / Target nodes become the operator that fits their connection's type
     if spec.get("spec_version") != "1.0":
         errors.append("spec_version must be '1.0'")
@@ -321,7 +321,7 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
         except SpecError as exc:
             errors.extend(exc.messages)
 
-    for mid, m in mapplets.items():   # M49: the designer asks the instance node for its output columns
+    for mid, m in mapplets.items():   # M50: the designer asks the instance node for its output columns
         for i in m["nodes"]:
             if i in ops and ops[i].kind == "mapplet_output":
                 fields[mid], types[mid] = fields.get(i), types.get(i) or {}

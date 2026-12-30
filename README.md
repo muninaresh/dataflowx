@@ -3,19 +3,20 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
-**Latest Release: M49** (partial: management page and mapping palette; visual Mapplet designer (first version))
+**Latest Release: M50** (Mapplets; database and API code not yet verified)
 
-**Current version: M49** (partial: Mapplet engine, storage, APIs, management page; management page and mapping palette; visual Mapplet designer (first version)). Previous: M48 (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M50** (Mapplets). Previous: M48 (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
 
-## What's new in M49
+## What's new in M50
 
-Notes: [Version M49](NOTES.md#version-m49-in-progress-mapplets-engine-core).
+Notes: [Version M50](NOTES.md#version-m50-mapplets).
 
-**Status: partial. The engine runs Mapplets from a JSON specification. Storage and APIs exist but are untested against a database; the only Mapplet screen is an untested management page plus a mapping palette entry and a first visual designer, so M49 is not complete or tagged.**
+**Mapplets:** reusable groups of transformations.
 
-- A `mapplet` node expands into ordinary operators, with independent instances, input/output groups and per-instance parameters.
-- Tested inside a Mapplet: Expression, Filter, Joiner, Aggregator and Sorter.
-- Sample: `samples/m49_mapplet_customer_test.json`. Details: [NOTES.md](NOTES.md).
+- Build them in a visual designer and add them to mappings from the palette, with independent instances, parameters and pinned versions.
+- Dependency-checked delete, lineage through the internal logic, and data preview.
+- Upgrade: `./db/migrate.sh` (adds `017_mapplets`), then restart the backend.
+- Not yet verified against PostgreSQL. Sample: `samples/m50_mapplet_customer_test.json`.
 
 ## What's new in M48
 
@@ -126,7 +127,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
-| M49 | **Mapplets (partial)**: engine, storage, APIs, management page, palette, designer | [NOTES.md](NOTES.md#version-m49-in-progress-mapplets-engine-core), sample `samples/m49_mapplet_customer_test.json` |
+| M50 | **Mapplets**: reusable transformation logic, designer, versions, lineage | [NOTES.md](NOTES.md#version-m50-mapplets), sample `samples/m50_mapplet_customer_test.json` |
 | M48 | **File Watcher, Wait for File, File Exists**: file-triggered runs, suspended file waits, file checks | [NOTES.md](NOTES.md#version-m48-file-orchestration-components), samples `samples/m48_test_*.json` |
 | M47 | **Shell / Command Task and Python Task**: sandboxed script execution in workflows, allowlist policy, monitoring | [NOTES.md](NOTES.md#version-m47-shell--command-task-and-python-task), [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md), sample `samples/m47_shell_python_integration_test.json` |
 | M46 | **SQL Editor and File Explorer** for PostgreSQL, MySQL and workspace files | [NOTES.md](NOTES.md#version-m46-database-sql-editor--file-explorer), sample `samples/m46_sql_editor_file_explorer_validation.json` |

@@ -1,4 +1,4 @@
-// M49: Mapplet management. A Mapplet is built in the visual designer (mapplet_editor.js).
+// M50: Mapplet management. A Mapplet is built in the visual designer (mapplet_editor.js).
 import { h, mount, toast, fmtTime } from "./ui.js";
 import { get, post, put, del, session, can, loadPermissions } from "./api.js";
 import { emptyState, loadingState } from "./components.js";

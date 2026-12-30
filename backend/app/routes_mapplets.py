@@ -1,4 +1,4 @@
-"""M49 Mapplets: definitions with immutable versions, usage, guarded delete, explicit upgrade."""
+"""M50 Mapplets: definitions with immutable versions, usage, guarded delete, explicit upgrade."""
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -6,7 +6,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from engine.mapplet_store import analyze_definition, upgrade, used_versions, validate_definition
+from engine.mapplet_store import analyze_definition, preview_definition, upgrade, used_versions, validate_definition
 
 from .deps import Ctx, audit, current_ctx, require, tenant_tx
 from .routes_assets import _project_or_404
@@ -71,6 +71,21 @@ def analyze_mapplet(project_id: uuid.UUID, body: AnalyzeDefinitionIn, ctx: Ctx =
         _project_or_404(conn, ctx, project_id)
         resolver = _resolver(conn, ctx, project_id)
     return analyze_definition(body.definition, DATA_ROOT, resolver)
+
+
+class PreviewDefinitionIn(BaseModel):
+    definition: dict
+    node_id: str
+    rows: dict = {}
+
+
+@router.post("/projects/{project_id}/mapplets-preview")
+def preview_mapplet(project_id: uuid.UUID, body: PreviewDefinitionIn, ctx: Ctx = Depends(current_ctx)):
+    require(ctx, "asset.write")   # an internal SQL or web service step really runs
+    with tenant_tx(ctx) as conn:
+        _project_or_404(conn, ctx, project_id)
+        resolver = _resolver(conn, ctx, project_id)
+    return preview_definition(body.definition, body.node_id, body.rows, DATA_ROOT, resolver)
 
 
 @router.get("/projects/{project_id}/mapplets")
