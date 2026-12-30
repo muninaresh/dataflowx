@@ -41,6 +41,8 @@ def out_types(op, names, up):
     """Types of the fields leaving `op`. `up`: types of the input ({name: type}), or {port: [types, ...]} for a multi-input node."""
     kind, c = op.kind, op.config or {}
     first = up if isinstance(up, dict) and not op.multi_input else {}
+    if kind in ("mapplet_input", "mapplet_output"):   # M50: a port's declared datatype
+        return {p["name"]: p.get("type", "string") for p in c.get("ports", [])}
     if kind == "csv_source":
         schema = c.get("schema") or {}
         return {n: schema.get(n, "string") for n in names}

@@ -1,4 +1,4 @@
--- M49: reusable Mapplets. Versions are immutable (the application role can only add them).
+-- M50: reusable Mapplets. Versions are immutable (the application role can only add them).
 BEGIN;
 CREATE TABLE mapplets (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),

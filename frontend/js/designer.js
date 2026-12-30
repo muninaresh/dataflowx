@@ -380,7 +380,7 @@ export async function designerPage(root, routeParams) {
     }
     palette.appendChild(box);
   }
-  // M49: saved Mapplets of this project; picking one sets which definition the next "mapplet" node gets.
+  // M50: saved Mapplets of this project; picking one sets which definition the next "mapplet" node gets.
   let picked = null;
   const fill = (n) => { if (n.type === "mapplet" && picked) fillInstance(st.model, n, picked); };
   get(`/projects/${data.project_id}/mapplets`).then((list) => {

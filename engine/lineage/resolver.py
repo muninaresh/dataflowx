@@ -37,7 +37,7 @@ class LineageError(Exception):
 class Index:
     def __init__(self, spec, connections=None, known_fields=None, known_types=None, known_port_fields=None):
         spec = spec if isinstance(spec, dict) else {}
-        # M49: trace through a Mapplet's internal transformations rather than treating it as one opaque step
+        # M50: trace through a Mapplet's internal transformations rather than treating it as one opaque step
         spec, _ = expand(spec, {p["name"]: p.get("default") for p in spec.get("parameters") or [] if isinstance(p, dict) and p.get("name")}, ALL_OPS)
         self.nodes = {n["id"]: n for n in spec.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)}
         self.params = {p["name"]: p for p in spec.get("parameters") or [] if isinstance(p, dict) and p.get("name")}

@@ -1,0 +1,11 @@
+id,first,last,email,phone,country,status
+C001,  asha ,RAO,  Asha.Rao@Example.COM ,+91 98765-43210,india,ACTIVE
+C002,JOHN,smith,john@example.com,(212) 555-0100,usa,ACTIVE
+C003,Mei,Lin,MEI@EXAMPLE.ORG,555 0101,U.S.A.,ACTIVE
+C004,Ravi,Kumar,,9999999999,IN,ACTIVE
+,No,Id,noid@example.com,1,India,ACTIVE
+C006,Bad,Mail,bad-email,2,UK,ACTIVE
+C007,Old,User,old@example.com,3,uk,INACTIVE
+C008,,Solo,solo@example.com,,United Kingdom,ACTIVE
+C001,Asha,Rao,asha.rao@example.com,9876543210,IN,ACTIVE
+C010,Zed,Null,zed@example.com,4,,

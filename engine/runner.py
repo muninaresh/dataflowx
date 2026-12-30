@@ -365,7 +365,7 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         if tc_details:
             st["details"] = {**st.get("details", {}), **{f"tc_{k}": v for k, v in tc_details.items() if k in ("commits", "rollbacks", "rows_committed_by_tc", "rows_rolled_back_by_tc")}}
         st["balanced"] = bool(op.balanced(st))
-    for m in plan.mapplets.values():   # M49: roll internal statistics up to the instance
+    for m in plan.mapplets.values():   # M50: roll internal statistics up to the instance
         inner = [stats[i] for i in m["nodes"]]
         m["rows_in"] = sum(stats[i]["rows_in"] for i in m["nodes"] if plan.ops[i].kind == "mapplet_input")
         m["rows_out"] = sum(stats[i]["rows_out"] for i in m["nodes"] if plan.ops[i].kind == "mapplet_output")

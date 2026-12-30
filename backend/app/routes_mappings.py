@@ -247,7 +247,7 @@ def save_spec(mapping_id: uuid.UUID, body: SpecIn, ctx: Ctx = Depends(current_ct
     with tenant_tx(ctx) as conn:
         m = _mapping(conn, ctx, mapping_id)
         workspace_id = m["workspace_id"]
-        body.spec = pin_or_422(conn, ctx, m["project_id"], body.spec)   # M49
+        body.spec = pin_or_422(conn, ctx, m["project_id"], body.spec)   # M50
     # A datatype mismatch or a column name conflict stops the save (other, unfinished work may still be saved as a draft).
     # Checked here with no transaction open, because validating may connect to a database.
     blockers = save_blockers(_validate(ctx, workspace_id, body.spec)["errors"])

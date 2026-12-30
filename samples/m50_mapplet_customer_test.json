@@ -1,0 +1,288 @@
+{
+ "spec_version": "1.0",
+ "name": "M50_MAPLET_CUSTOMER_TEST",
+ "mapplets": {
+  "MP_Customer_Standardization@1": {
+   "name": "MP_Customer_Standardization",
+   "version": 1,
+   "description": "Reusable customer data standardization and validation logic.",
+   "parameters": [
+    {
+     "name": "ACTIVE_STATUS",
+     "type": "string",
+     "default": "ACTIVE"
+    }
+   ],
+   "inputs": [
+    {
+     "id": "in",
+     "ports": [
+      {
+       "name": "IN_CUSTOMER_ID",
+       "type": "string"
+      },
+      {
+       "name": "IN_FIRST_NAME",
+       "type": "string"
+      },
+      {
+       "name": "IN_LAST_NAME",
+       "type": "string"
+      },
+      {
+       "name": "IN_EMAIL",
+       "type": "string"
+      },
+      {
+       "name": "IN_PHONE",
+       "type": "string"
+      },
+      {
+       "name": "IN_COUNTRY",
+       "type": "string"
+      },
+      {
+       "name": "IN_CUSTOMER_STATUS",
+       "type": "string"
+      }
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "id": "out",
+     "ports": [
+      {
+       "name": "OUT_CUSTOMER_ID",
+       "type": "string"
+      },
+      {
+       "name": "OUT_FIRST_NAME",
+       "type": "string"
+      },
+      {
+       "name": "OUT_LAST_NAME",
+       "type": "string"
+      },
+      {
+       "name": "OUT_FULL_NAME",
+       "type": "string"
+      },
+      {
+       "name": "OUT_EMAIL",
+       "type": "string"
+      },
+      {
+       "name": "OUT_PHONE",
+       "type": "string"
+      },
+      {
+       "name": "OUT_COUNTRY",
+       "type": "string"
+      },
+      {
+       "name": "OUT_EMAIL_VALID",
+       "type": "string"
+      },
+      {
+       "name": "OUT_CUSTOMER_ELIGIBLE",
+       "type": "string"
+      }
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "exp",
+     "type": "expression",
+     "config": {
+      "ports": [
+       {
+        "name": "IN_CUSTOMER_ID",
+        "input": true
+       },
+       {
+        "name": "IN_FIRST_NAME",
+        "input": true
+       },
+       {
+        "name": "IN_LAST_NAME",
+        "input": true
+       },
+       {
+        "name": "IN_EMAIL",
+        "input": true
+       },
+       {
+        "name": "IN_PHONE",
+        "input": true
+       },
+       {
+        "name": "IN_COUNTRY",
+        "input": true
+       },
+       {
+        "name": "IN_CUSTOMER_STATUS",
+        "input": true
+       },
+       {
+        "name": "OUT_CUSTOMER_ID",
+        "output": true,
+        "expr": "IN_CUSTOMER_ID"
+       },
+       {
+        "name": "OUT_FIRST_NAME",
+        "output": true,
+        "expr": "INITCAP(TRIM(IN_FIRST_NAME))"
+       },
+       {
+        "name": "OUT_LAST_NAME",
+        "output": true,
+        "expr": "INITCAP(TRIM(IN_LAST_NAME))"
+       },
+       {
+        "name": "OUT_FULL_NAME",
+        "output": true,
+        "expr": "TRIM(CONCAT_WS(' ', INITCAP(TRIM(IN_FIRST_NAME)), INITCAP(TRIM(IN_LAST_NAME))))"
+       },
+       {
+        "name": "OUT_EMAIL",
+        "output": true,
+        "expr": "LOWER(TRIM(IN_EMAIL))"
+       },
+       {
+        "name": "OUT_PHONE",
+        "output": true,
+        "expr": "REPLACE(REPLACE(REPLACE(REPLACE(IN_PHONE,' ',''),'-',''),'(',''),')','')"
+       },
+       {
+        "name": "OUT_COUNTRY",
+        "output": true,
+        "expr": "DECODE(UPPER(TRIM(IN_COUNTRY)),'INDIA','IN','IN','IN','USA','US','U.S.A.','US','UK','GB','UNITED KINGDOM','GB',UPPER(TRIM(IN_COUNTRY)))"
+       },
+       {
+        "name": "OUT_EMAIL_VALID",
+        "output": true,
+        "expr": "IIF(LIKE(TRIM(IN_EMAIL),'%_@_%._%'),'Y','N')"
+       },
+       {
+        "name": "OUT_CUSTOMER_ELIGIBLE",
+        "output": true,
+        "expr": "IIF(NOT ISNULL(IN_CUSTOMER_ID) AND NOT ISNULL(IN_EMAIL) AND IN_CUSTOMER_STATUS = $ACTIVE_STATUS,'Y','N')"
+       }
+      ]
+     }
+    },
+    {
+     "id": "flt",
+     "type": "filter",
+     "config": {
+      "condition": "OUT_CUSTOMER_ELIGIBLE = 'Y'"
+     }
+    }
+   ],
+   "edges": [
+    {
+     "from": "in",
+     "to": "exp"
+    },
+    {
+     "from": "exp",
+     "to": "flt"
+    },
+    {
+     "from": "flt",
+     "to": "out"
+    }
+   ]
+  }
+ },
+ "nodes": [
+  {
+   "id": "src1",
+   "type": "csv_source",
+   "config": {
+    "path": "source_files/m50_customers.csv"
+   }
+  },
+  {
+   "id": "m1",
+   "type": "mapplet",
+   "config": {
+    "ref": "MP_Customer_Standardization@1",
+    "inputs": {
+     "in": {
+      "IN_CUSTOMER_ID": "id",
+      "IN_FIRST_NAME": "first",
+      "IN_LAST_NAME": "last",
+      "IN_EMAIL": "email",
+      "IN_PHONE": "phone",
+      "IN_COUNTRY": "country",
+      "IN_CUSTOMER_STATUS": "status"
+     }
+    }
+   }
+  },
+  {
+   "id": "tgt1",
+   "type": "csv_target",
+   "config": {
+    "path": "target_files/m50_customers_1.csv",
+    "strategy": "truncate_load",
+    "confirm_truncate": true
+   }
+  },
+  {
+   "id": "src2",
+   "type": "csv_source",
+   "config": {
+    "path": "source_files/m50_customers.csv"
+   }
+  },
+  {
+   "id": "m2",
+   "type": "mapplet",
+   "config": {
+    "ref": "MP_Customer_Standardization@1",
+    "inputs": {
+     "in": {
+      "IN_CUSTOMER_ID": "id",
+      "IN_FIRST_NAME": "first",
+      "IN_LAST_NAME": "last",
+      "IN_EMAIL": "email",
+      "IN_PHONE": "phone",
+      "IN_COUNTRY": "country",
+      "IN_CUSTOMER_STATUS": "status"
+     }
+    }
+   }
+  },
+  {
+   "id": "tgt2",
+   "type": "csv_target",
+   "config": {
+    "path": "target_files/m50_customers_2.csv",
+    "strategy": "truncate_load",
+    "confirm_truncate": true
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": "src1",
+   "to": "m1"
+  },
+  {
+   "from": "m1",
+   "to": "tgt1"
+  },
+  {
+   "from": "src2",
+   "to": "m2"
+  },
+  {
+   "from": "m2",
+   "to": "tgt2"
+  }
+ ]
+}

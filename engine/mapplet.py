@@ -1,4 +1,4 @@
-"""M49 Mapplets: a reusable group of transformations, expanded into ordinary operators before planning.
+"""M50 Mapplets: a reusable group of transformations, expanded into ordinary operators before planning.
 
 spec["mapplets"] = {"Name@1": {"name", "version", "parameters": [{name,type,default}],
                     "inputs": [{"id", "ports": [{name,type,required,nullable,default}]}],

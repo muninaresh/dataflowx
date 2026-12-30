@@ -158,7 +158,7 @@ export const NODE_TYPES = {
  * Computed from NODE_TYPES every time, so a transformation added later is placed correctly without touching a list.
  * Legacy nodes are not offered. Only the ORDER is decided here: names, groups and types are never changed.
  */
-// M49: not enumerable, because the palette lists saved Mapplets by name instead of one generic entry.
+// M50: not enumerable, because the palette lists saved Mapplets by name instead of one generic entry.
 Object.defineProperty(NODE_TYPES, "mapplet", { value: { label: "Mapplet", group: "Mapplets", inPorts: P1, outputs: 1, color: "#7b4fa3", prefix: "mplt",
   defaults: () => ({ ref: "", inputs: {}, params: {} }) } });
 
