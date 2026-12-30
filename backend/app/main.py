@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import routes_agent, routes_assets, routes_auth, routes_connections, routes_docs, routes_file_watchers, routes_files, routes_lineage, routes_mappings, routes_sessions, routes_sql, routes_workflows, watcher_service, workflow_service
+from . import routes_agent, routes_assets, routes_auth, routes_connections, routes_docs, routes_file_watchers, routes_files, routes_lineage, routes_mappings, routes_mapplets, routes_sessions, routes_sql, routes_workflows, watcher_service, workflow_service
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
@@ -51,6 +51,7 @@ app.include_router(routes_auth.router)
 app.include_router(routes_assets.router)
 app.include_router(routes_connections.router)
 app.include_router(routes_mappings.router)
+app.include_router(routes_mapplets.router)
 app.include_router(routes_lineage.router)
 app.include_router(routes_sessions.router)
 app.include_router(routes_workflows.router)

@@ -2,6 +2,7 @@
 // ctx (from the designer): touch, refreshPanel, connections, fields(port) -> field names arriving at that input,
 // onFields(fn) -> run fn whenever the field lists are refreshed, functions {functions, operators},
 // targetColumns() -> column names of the target table (or null), loadTargetColumns() -> Promise.
+import { mappletForm } from "./mapplets_designer.js";
 import { h, toast } from "./ui.js";
 import { COLUMN_TYPES, legacyToPorts, connectionTypeOf, isDbTarget, isGenericEndpoint, isLegacyEndpoint, effectiveNode, flattenColumnName, routerPorts, renameGroupPort, removeGroupPort, ID_RE } from "./model.js";
 import { openConditionEditor, interpretDraft } from "./condition_editor.js";
@@ -1049,6 +1050,9 @@ export function nodeForm(node, ctx, opts = {}) {
       ];
       break;
     }
+    case "mapplet":
+      body = mappletForm(node, ctx);
+      break;
     case "filter":
       body = [
         field("Keep rows where", trackFocus(textArea(c.condition, (v) => { c.condition = v; t(); }, 3)), "Example: STATUS = $p_status AND BALANCE > 1000. Rows where the result is unknown (NULL) are removed."),

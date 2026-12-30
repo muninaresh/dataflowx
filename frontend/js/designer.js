@@ -1,4 +1,5 @@
 // The mapping designer: left pane (mapping explorer + sources, transformations and targets), free canvas (top), properties panel (bottom, resizable), toolbar, (pan, zoom, drag, link), properties, validate, save, publish, run.
+import { fillInstance } from "./mapplets_designer.js";
 import { h, s, mount, toast } from "./ui.js";
 import { get, post, put, ApiError, loadPermissions, can } from "./api.js";
 import { confirmDelete } from "./delete_ui.js";
@@ -60,7 +61,7 @@ export async function designerPage(root, routeParams) {
   };
   const portOut = (n, port = "out") => ({ x: n.x + W, y: outY(n, port) });
   const inY = (n, port) => {
-    const ports = M.inPortsOf(n.type);
+    const ports = M.inPortsOf(n);
     const i = Math.max(0, ports.findIndex((p) => p.name === port));
     return n.y + (hOf(n) * (i + 1)) / (ports.length + 1);
   };
@@ -379,11 +380,23 @@ export async function designerPage(root, routeParams) {
     }
     palette.appendChild(box);
   }
+  // M49: saved Mapplets of this project; picking one sets which definition the next "mapplet" node gets.
+  let picked = null;
+  const fill = (n) => { if (n.type === "mapplet" && picked) fillInstance(st.model, n, picked); };
+  get(`/projects/${data.project_id}/mapplets`).then((list) => {
+    const usable = (Array.isArray(list) ? list : []).filter((m) => m.definition);
+    if (!usable.length) return;
+    palette.appendChild(h("div", { class: "palgroup" }, h("h4", {}, "Mapplets"), usable.map((m) => h("button", { class: "pal", type: "button", "data-mapplet": m.name, draggable: "true",
+      on: { click: () => { picked = m; addFromPalette("mapplet"); },
+        dragstart: (ev) => { picked = m; if (ev.dataTransfer) { ev.dataTransfer.setData(DRAG_TYPE, "mapplet"); ev.dataTransfer.effectAllowed = "copy"; } } } },
+      nodeIcon("mapplet", { info: M.typeInfo("mapplet"), size: 16 }), h("span", { class: "pal-label" }, m.name)))));
+  }).catch(() => {});
   function addFromPalette(type) {
     const r = svg.getBoundingClientRect();
     const c = toCanvas(r.left + r.width / 2, r.top + r.height / 2);
     const jitter = (st.model.nodes.length % 5) * 24;
     const n = M.addNode(st.model, type, Math.round(c.x - W / 2 + jitter), Math.round(c.y - H / 2 + jitter));
+    fill(n);
     st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
   }
   // M33: a palette entry can also be dragged onto the canvas; the node lands where it is dropped (clicking an entry still adds it in the middle).
@@ -396,6 +409,7 @@ export async function designerPage(root, routeParams) {
     ev.preventDefault();
     const p = toCanvas(ev.clientX, ev.clientY);
     const n = M.addNode(st.model, type, Math.round(p.x - W / 2), Math.round(p.y - H / 2));
+    fill(n);
     st.dirty = true; renderToolbar(); scheduleAnalyze(); select({ kind: "node", id: n.id });
   });
 
@@ -503,6 +517,12 @@ export async function designerPage(root, routeParams) {
       fields: (port) => fieldsAt(node.id, port), onFields: (fn) => st.hooks.push(fn),
       targetColumns: () => st.targetCols[colKey(node)] || null,
       loadTargetColumns: async () => { await loadTargetColumns(node); },
+      model: () => st.model,
+      mappletVersions: async (name) => {
+        const m = (await get(`/projects/${data.project_id}/mapplets`)).find((x) => x.name === name);
+        return m ? (await get(`/mapplets/${m.id}`)).versions : [];
+      },
+      mapplet: (ref) => (st.model.base.mapplets || {})[ref] || null,
       lookupMeta: () => (st.live.meta || {})[node.id] || null,
       lookupColumns: () => st.lkpCols[lookupKey(node)] || null,
       refreshLookupSchema: async () => { await loadLookupColumns(node, true); await runAnalyze(); },

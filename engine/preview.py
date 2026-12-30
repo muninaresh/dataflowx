@@ -20,7 +20,8 @@ from decimal import Decimal
 
 from .endpoints import GENERIC
 from .ops import SpecError
-from .spec import ALL_OPS, build_plan
+from .spec import ALL_OPS, _resolve_params, build_plan
+from .mapplet import expand as expand_mapplets
 
 DEFAULT_ROWS, MAX_ROWS = 50, 200               # rows shown per side
 DEFAULT_SAMPLE_ROWS, MAX_SAMPLE_ROWS = 1000, 50_000   # rows read from each source
@@ -325,6 +326,14 @@ def preview_node(spec, node_id, data_root=".", connections=None, params=None, ro
     if node is None:
         return _empty(node=node_id, validation_errors=[f"node {node_id!r} is not in the mapping"])
     ntype = node.get("type")
+    if ntype == "mapplet":   # M49: preview the instance's first output group on the expanded mapping
+        try:
+            flat, info = expand_mapplets(spec, _resolve_params(spec, params, []), ALL_OPS)
+        except SpecError as exc:
+            return _empty(node=node_id, type=ntype, validation_errors=list(exc.messages))
+        out = next(i for i in info[node_id]["nodes"] if any(x["id"] == i and x["type"] == "mapplet_output" for x in flat["nodes"]))
+        res = preview_node(flat, out, data_root, connections, params, rows, sample_rows, time_limit_s)
+        return {**res, "node": node_id, "type": ntype}
     target = _is_target(ntype)
     role = "target" if target else ("source" if ntype in ("source", "csv_source", "pg_source", "mysql_source") or (ntype in ALL_OPS and not ALL_OPS[ntype].input_ports) else "transformation")
 

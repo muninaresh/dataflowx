@@ -30,6 +30,7 @@ from engine.ws_test import run_test as run_web_service_test
 from .deps import Ctx, audit, current_ctx, current_session, require, tenant_tx
 from .routes_assets import _project_or_404
 from .routes_connections import make_resolver
+from .mapplet_db import pin_or_422
 from .util import check_spec_structure
 
 router = APIRouter(prefix="/api/v1")
@@ -148,6 +149,7 @@ def create_mapping(project_id: uuid.UUID, body: MappingIn, ctx: Ctx = Depends(cu
     _structure_or_422(spec)
     with tenant_tx(ctx) as conn:
         _project_or_404(conn, ctx, project_id)
+        spec = pin_or_422(conn, ctx, project_id, spec)
         if body.folder_id and not conn.execute("SELECT 1 FROM folders WHERE id = %s AND project_id = %s AND organization_id = %s",
                                                (body.folder_id, project_id, ctx.org_id)).fetchone():
             raise HTTPException(422, "folder not found in this project")
@@ -243,7 +245,9 @@ def save_spec(mapping_id: uuid.UUID, body: SpecIn, ctx: Ctx = Depends(current_ct
     require(ctx, "asset.write")
     _structure_or_422(body.spec)
     with tenant_tx(ctx) as conn:
-        workspace_id = _mapping(conn, ctx, mapping_id)["workspace_id"]
+        m = _mapping(conn, ctx, mapping_id)
+        workspace_id = m["workspace_id"]
+        body.spec = pin_or_422(conn, ctx, m["project_id"], body.spec)   # M49
     # A datatype mismatch or a column name conflict stops the save (other, unfinished work may still be saved as a draft).
     # Checked here with no transaction open, because validating may connect to a database.
     blockers = save_blockers(_validate(ctx, workspace_id, body.spec)["errors"])
