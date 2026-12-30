@@ -9,6 +9,7 @@ from .ops import OPS, SpecError, TYPES, cast_value
 from .ops_flatten import FLATTEN_OPS
 from .ops_keys import KEY_OPS
 from .ops_lookup import LOOKUP_OPS
+from .mapplet import MappletInput, MappletOutput, expand as expand_mapplets
 from .ops_masking import MASKING_OPS
 from .ops_multi import MULTI_OPS
 from .ops_normalizer import NORMALIZER_OPS
@@ -27,7 +28,8 @@ from .ops_window import WINDOW_OPS
 from .pg_ops import PG_OPS
 
 ALL_OPS = {**OPS, **PG_OPS, **MYSQL_OPS, **MULTI_OPS, **KEY_OPS, **RESHAPE_OPS, **QUALITY_OPS, **DEDUP_OPS, **FLATTEN_OPS,
-           **WINDOW_OPS, **RANK_OPS, **ROUTER_OPS, **LOOKUP_OPS, **SQL_OPS, **WEB_SERVICE_OPS, **TXN_OPS, **MASKING_OPS, **NORMALIZER_OPS, **SEQUENCE_OPS, **STOREDPROC_OPS, **UNRESOLVED_OPS}
+           **WINDOW_OPS, **RANK_OPS, **ROUTER_OPS, **LOOKUP_OPS, **SQL_OPS, **WEB_SERVICE_OPS, **TXN_OPS, **MASKING_OPS, **NORMALIZER_OPS, **SEQUENCE_OPS, **STOREDPROC_OPS, **UNRESOLVED_OPS,
+           "mapplet_input": MappletInput, "mapplet_output": MappletOutput}
 DEFAULT_LIMIT_ROWS = 5_000_000
 RESERVED_PARAMS = ("RUN_START", "RUN_DATE")  # filled in by the engine for every run, usable in expressions as $RUN_START and $RUN_DATE
 
@@ -51,6 +53,7 @@ class Plan:
     port_fields: dict = field(default_factory=dict)  # (node, output port) -> field names, only for ports whose columns differ from the node's own (e.g. Data Validation's "invalid")
     meta: dict = field(default_factory=dict)     # node -> extra facts for the designer (for example the columns of a Lookup source)
     types: dict = field(default_factory=dict)    # node -> {field: datatype} where the type is certain (see engine/types.py)
+    mapplets: dict = field(default_factory=dict)  # M49: instance id -> {name, version, internal node ids}
 
 
 def _name_conflicts(names):
@@ -124,6 +127,8 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
     errors = []
     if not isinstance(spec, dict):
         raise SpecError("Specification must be a JSON object")
+    early = []
+    spec, mapplets = expand_mapplets(spec, _resolve_params(spec, overrides, early), ALL_OPS)   # M49
     spec = lower_spec(spec, connections)       # generic Source / Target nodes become the operator that fits their connection's type
     if spec.get("spec_version") != "1.0":
         errors.append("spec_version must be '1.0'")
@@ -156,7 +161,7 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
         if ntype not in ALL_OPS:
             errors.append(f"[{nid}] unknown node type {ntype!r}; available: {sorted(ALL_OPS)}")
             continue
-        ops[nid] = ALL_OPS[ntype](nid, n.get("config"), ctx)
+        ops[nid] = ALL_OPS[ntype](nid, n.get("config"), {**ctx, "params": n["_params"]} if "_params" in n else ctx)
 
     parents = {nid: [] for nid in ops}
     children = {nid: [] for nid in ops}
@@ -316,10 +321,15 @@ def build_plan(spec, data_root, overrides=None, connections=None, partial=False)
         except SpecError as exc:
             errors.extend(exc.messages)
 
+    for mid, m in mapplets.items():   # M49: the designer asks the instance node for its output columns
+        for i in m["nodes"]:
+            if i in ops and ops[i].kind == "mapplet_output":
+                fields[mid], types[mid] = fields.get(i), types.get(i) or {}
+
     if errors:
         failure = SpecError(errors)
         failure.fields = fields  # what could still be worked out; the designer uses it to offer field names while you edit
         failure.port_fields = port_fields
         failure.meta = meta
         raise failure
-    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields, meta, types)
+    return Plan(ops, order, parents, children, fields, params, settings, sources, targets, inputs, links, outputs, port_fields, meta, types, mapplets)

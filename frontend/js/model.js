@@ -158,6 +158,13 @@ export const NODE_TYPES = {
  * Computed from NODE_TYPES every time, so a transformation added later is placed correctly without touching a list.
  * Legacy nodes are not offered. Only the ORDER is decided here: names, groups and types are never changed.
  */
+// M49: not enumerable, because the palette lists saved Mapplets by name instead of one generic entry.
+Object.defineProperty(NODE_TYPES, "mapplet", { value: { label: "Mapplet", group: "Mapplets", inPorts: P1, outputs: 1, color: "#7b4fa3", prefix: "mplt",
+  defaults: () => ({ ref: "", inputs: {}, params: {} }) } });
+
+for (const [type, label, inPorts, outputs] of [["mapplet_input", "Inputs", [], 1], ["mapplet_output", "Outputs", P1, 0]])
+  Object.defineProperty(NODE_TYPES, type, { value: { label, group: "Mapplets", inPorts, outputs, color: "#7b4fa3", prefix: type, defaults: () => ({ ports: [] }) } });
+
 export const paletteTypes = (group) => Object.entries(NODE_TYPES)
   .filter(([, info]) => info.group === group && !info.legacy)
   .sort(([ta, a], [tb, b]) => a.label.localeCompare(b.label, "en", { sensitivity: "base", numeric: true }) || (ta < tb ? -1 : ta > tb ? 1 : 0));
@@ -186,11 +193,14 @@ export const effectiveNode = (model, node) => { const t = concreteType(model, no
 
 const endpointNode = (s) => String(s).split(".")[0];
 const endpointPort = (s) => { const parts = String(s).split("."); return parts.length > 1 && parts[1] ? parts[1] : null; };
-export const inPortsOf = (type) => typeInfo(type).inPorts;
+// Takes a type, or a node so that a Mapplet with several groups shows one port per group.
+export const inPortsOf = (t) => typeof t !== "object" ? typeInfo(t).inPorts
+  : (t.type === "mapplet" && t.config.groups?.in.length > 1 ? t.config.groups.in.map((name) => ({ name, max: 1 })) : typeInfo(t.type).inPorts);
 /** Names of the output ports of a node type: ["out"] for most, ["out", "rejected"] for Remove Null Rows, none for targets. */
 export const outPortsOf = (typeOrNode) => {
   const node = typeof typeOrNode === "object" && typeOrNode ? typeOrNode : null;
   const i = typeInfo(node ? node.type : typeOrNode);
+  if (node?.type === "mapplet" && node.config?.groups?.out.length > 1) return node.config.groups.out;
   if (typeof i.outPorts === "function") return i.outPorts(node ? node.config || {} : {});      // the Router: one output per group
   return i.outPorts || (i.outputs > 0 ? ["out"] : []);
 };
@@ -465,7 +475,7 @@ export function fromSpec(spec) {
   }
   for (const e of edges) {
     const target = model.nodes.find((n) => n.id === endpointNode(e.to));
-    const ports = target ? inPortsOf(target.type) : P1;
+    const ports = target ? inPortsOf(target) : P1;
     const edge = { from: endpointNode(e.from), to: endpointNode(e.to), toPort: endpointPort(e.to) || (ports[0] ? ports[0].name : "in") };
     const fromPort = endpointPort(e.from);
     if (fromPort && fromPort !== "out") edge.fromPort = fromPort;
@@ -537,7 +547,7 @@ export function connect(model, from, to, toPort, fromPort = "out") {
   if (from === to) return { ok: false, reason: "a node cannot connect to itself" };
   if (typeInfo(a.type).outputs < 1) return { ok: false, reason: `${typeInfo(a.type).label} has no output` };
   if (!outPortsOf(a).includes(fromPort)) return { ok: false, reason: `${typeInfo(a.type).label} has no output called ${fromPort}` };
-  const ports = inPortsOf(b.type);
+  const ports = inPortsOf(b);
   if (!ports.length) return { ok: false, reason: `${typeInfo(b.type).label} has no input` };
   const port = toPort || ports[0].name;
   const def = ports.find((p) => p.name === port);

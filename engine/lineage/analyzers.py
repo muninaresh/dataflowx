@@ -20,7 +20,7 @@ ROLE_LABELS = {"value": "value", "condition": "filter condition", "group": "grou
 TYPE_LABELS = {
     "source": "Source", "csv_source": "Source (CSV, legacy)", "pg_source": "Source (PostgreSQL, legacy)", "mysql_source": "Source (MySQL, legacy)",
     "target": "Target", "csv_target": "Target (CSV, legacy)", "pg_target": "Target (PostgreSQL, legacy)", "mysql_target": "Target (MySQL, legacy)",
-    "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
+    "mapplet_input": "Mapplet input", "mapplet_output": "Mapplet output", "filter": "Filter", "expression": "Expression", "joiner": "Joiner", "aggregator": "Aggregator", "sorter": "Sorter", "hash_key": "Hash Key",
     "surrogate_key": "Surrogate Key", "remove_null_rows": "Remove Null Rows", "deduplicate": "Deduplicate", "row_existence": "Row Existence",
     "data_validation": "Data Validation", "pivot": "Pivot", "unpivot": "Unpivot", "normalizer": "Normalizer", "sequence_generator": "Sequence Generator", "stored_procedure": "Stored Procedure", "flatten": "Flatten / Explode", "lookup": "Lookup",
     "router": "Router", "window": "Window", "rank": "Rank", "union": "Union", "sql_transform": "SQL Transformation", "web_service": "Web Service", "transaction_control": "Transaction Control", "masking": "Masking",
@@ -222,6 +222,16 @@ def _expr_legacy(ix, cfg, col):
 
 
 # ----------------------------------------------------------------------------------------------------------- row-level transformations
+@analyzer("mapplet_input", "mapplet_output")
+def mapplet_port_(ix, node, out_port, col):
+    cfg = node.get("config") or {}
+    if node["type"] == "mapplet_input":
+        upstream = cfg.get("map", {}).get(col, col)
+    else:
+        upstream = next((p.get("from") or p["name"] for p in cfg.get("ports", []) if p["name"] == col), col)
+    return _passthrough(upstream, description="Mapplet port")
+
+
 @analyzer("filter")
 def filter_(ix, node, out_port, col):
     cond = (node.get("config") or {}).get("condition")

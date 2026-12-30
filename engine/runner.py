@@ -365,6 +365,17 @@ def run_spec(spec, params=None, data_root=".", batch_size=1000, connections=None
         if tc_details:
             st["details"] = {**st.get("details", {}), **{f"tc_{k}": v for k, v in tc_details.items() if k in ("commits", "rollbacks", "rows_committed_by_tc", "rows_rolled_back_by_tc")}}
         st["balanced"] = bool(op.balanced(st))
+    for m in plan.mapplets.values():   # M49: roll internal statistics up to the instance
+        inner = [stats[i] for i in m["nodes"]]
+        m["rows_in"] = sum(stats[i]["rows_in"] for i in m["nodes"] if plan.ops[i].kind == "mapplet_input")
+        m["rows_out"] = sum(stats[i]["rows_out"] for i in m["nodes"] if plan.ops[i].kind == "mapplet_output")
+        m["rejected"] = sum(s["rejected"] for s in inner)
+        m["filtered"] = sum(s["filtered"] for s in inner)
+    if plan.mapplets:
+        result["mapplets"] = plan.mapplets
+    for mid, m in plan.mapplets.items():   # the canvas shows run figures by node id, so the instance gets its own entry
+        stats[mid] = {"type": "mapplet", **{k: m[k] for k in ("rows_in", "rows_out", "rejected", "filtered")}, "written": 0,
+                      "balanced": all(stats[i]["balanced"] for i in m["nodes"])}
     warnings = [{"node": nid, "message": m} for nid, op in plan.ops.items() for m in getattr(op, "warnings", [])]
     result.update(status=status, error=error, nodes=stats, warnings=warnings, node_order=list(plan.order), targets=outcomes,
                   transaction_log=[e for op in plan.ops.values() if getattr(op, "kind", "") == "transaction_control" for e in op.log.events],   # M34
