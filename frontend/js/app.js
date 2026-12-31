@@ -11,6 +11,7 @@ import { sqlPage } from "./sql_page.js";
 import { filesPage } from "./files_page.js";
 import { mappletEditorPage } from "./mapplet_editor.js";
 import { mappletsPage } from "./mapplets_page.js";
+import { migrationPage } from "./migration_page.js";
 import { icon, initials, errorState } from "./components.js";
 
 const ROUTES = [
@@ -23,6 +24,7 @@ const ROUTES = [
   [/^#\/sql$/, sqlPage],
   [/^#\/files$/, filesPage],
   [/^#\/mapplets$/, mappletsPage],
+  [/^#\/migration$/, migrationPage],
   [/^#\/mapplet\/([A-Za-z0-9-]+)$/, mappletEditorPage],
   [/^#\/lineage$/, lineagePage],
   [/^#\/docs(?:\/([a-z]+))?$/, docsPage],
@@ -46,6 +48,7 @@ const NAV = [
   { key: "connections", label: "Connections", href: "#/connections", icon: "plug", match: /^#\/connections/ },
   { key: "sql", label: "SQL Editor", href: "#/sql", icon: "database", match: /^#\/sql/ },
   { key: "mapplets", label: "Mapplets", href: "#/mapplets", icon: "plug", match: /^#\/mapplets/ },
+  { key: "migration", label: "Migration Studio", href: "#/migration", icon: "plug", match: /^#\/migration/ },
   { key: "files", label: "File Explorer", href: "#/files", icon: "folder", match: /^#\/files/ },
   { key: "runs", label: "Run history", href: "#/runs", icon: "history", match: /^#\/runs/ },
   { key: "lineage", label: "Data Lineage", href: "#/lineage", icon: "lineage", match: /^#\/lineage/ },

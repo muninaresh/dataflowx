@@ -3,6 +3,8 @@
 IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `docs/`.
 
 
+**M51 (in progress):** PowerCenter XML to mapping conversion core, engine only, no UI or API yet. See [NOTES.md](NOTES.md#in-progress-m51-powercenter-migration-core).
+
 **Latest Release: M50** (Mapplets; database and API code not yet verified)
 
 **Current version: M50** (Mapplets). Previous: M48 (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
