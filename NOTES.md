@@ -1397,3 +1397,28 @@ Top selection strip (as in the reference), *Column Lineage* card with Graph / De
 - Target properties were not redesigned (out of scope); they still use the older block, so Source and Target now look different.
 - The unused `.dot` palette CSS from M26 was left in `app.css` rather than refactoring unrelated styles.
 
+
+## In progress (M51): PowerCenter migration core
+
+**Status:** first slice only. M51 as briefed is NOT complete.
+
+**Added:** `engine/migration/{__init__,powercenter,convert}.py`, `tests/test_migration_m51.py`, `tests/fixtures/powercenter/customer.xml`. No existing code, database or API changes.
+
+- Parser: several XML files into one IR (sources, targets, mappings, mapplets, sessions, worklets, workflows, reusable transformations); rejects invalid XML and entity declarations; reports duplicates and missing session/worklet references.
+- Converter: Source, pass-through Source Qualifier, Expression, Filter, Target, port renames, linear flows only. Anything else marks the mapping Unsupported and emits no spec.
+- Every emitted mapping is "Requires Manual Configuration": file paths are placeholders and load type defaults to append. Original XML metadata is not stored with the spec. Datatypes are not converted.
+- The fixture is hand-written and minimal, not a real Repository Manager export.
+
+**Not done:** Router, Joiner, Lookup, Aggregator, Sorter, Rank, Union, Normalizer, Sequence, Stored Procedure, SQL, Java, Update Strategy, Transaction Control; mapplet, session, worklet and workflow conversion; circular dependency detection; `$$` parameters; connections; API; Migration Studio UI; UI tests.
+
+**Tests run:** `python3 -m pytest -q tests`: 2024 passed, 152 skipped, 1 failed (`test_sample_paths`: `orders_json.csv` outside the two sample folders). `python3 -m pytest -q tests/test_migration_m51.py` after adding the execution test: 4 passed. JavaScript UI tests were not run.
+
+M51 gap scanner: `python -m engine.migration.gaps OUT_DIR file.xml ...` (`engine/migration/gaps.py`). Run on 9 user exports; no unit tests yet. Converter result on them: 0 of 440 mapping definitions converted.
+
+M51 step 1 (partial): declared `$$` parameters, SYSDATE/SYSTIMESTAMP -> NOW(), SESSSTARTTIME -> $RUN_START, comment removal. Mapping variables are refused. GET_DATE_PART, REPLACECHR, REPLACESTR and `$$` inside SQL are not done. On the 9 user exports, still 0 of 440 mapping definitions convert.
+
+Decision: the current project migrates sources and targets to PostgreSQL. `engine/migration/ddl.py` generates tables and synthetic rows (412 tables loaded into PostgreSQL 16; no unit tests). Lookup tables with parameterised names are not created. Keeping the original source database is wanted as an option and is not built.
+
+M51 step 2 (partial): parameter file parsing and scope resolution (`params.py`, not yet used by the converter), mapplet inlining with shortcuts (`mapplets.py`), connected Lookup without SQL override or source filter. On the user exports, still 0 of 440 mapping definitions convert.
+
+Migration Studio, first version: `#/migration` page (`frontend/js/migration_page.js`) and analyze/convert API (`backend/app/routes_migration.py`). XML only; parameter file upload, object tree, comparison and report export are not built.
