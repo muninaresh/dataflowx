@@ -20,7 +20,7 @@ async def lifespan(_app):
     workflow_service.stop_scheduler()
 
 
-app = FastAPI(title="DataFlowX Control Plane", version="0.7.0", lifespan=lifespan)
+app = FastAPI(title="DataFlowX Control Plane", version="0.8.0", lifespan=lifespan)
 
 _API_PREFIXES = ("/api", "/docs", "/redoc", "/openapi.json")
 _CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "

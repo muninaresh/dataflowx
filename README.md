@@ -5,9 +5,15 @@ IICS-inspired visual ETL platform. Runs on Linux (free). Design document: see `d
 
 **M51 (in progress):** PowerCenter XML to mapping conversion core, engine only, no UI or API yet. See [NOTES.md](NOTES.md#in-progress-m51-powercenter-migration-core).
 
-**Latest Release: M50** (Mapplets; database and API code not yet verified)
+**Latest Release: M52** (PowerCenter Migration Studio, partial)
 
-**Current version: M50** (Mapplets). Previous: M48 (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+**Current version: M52** (Migration Studio). Previous: M50 (Mapplets). Previous: M48 (File Watcher, Wait for File and File Exists; see [File orchestration components](#file-orchestration-components-m48)). Previous: M47 (Shell / Command Task and Python Task for workflows; see [Workflow orchestration](#workflow-orchestration-m48)). Previous: M46 (Database SQL Editor and File Explorer; see [SQL Editor and File Explorer](#sql-editor-and-file-explorer-m46)). Previous: M45 (AI Agent: build mappings, sessions and workflows from plain language; see [docs/AI_BUILDER.md](docs/AI_BUILDER.md)). Previous: M44 (Workflow orchestration: a Workflow Designer and execution engine with sixteen control-flow components; see [Workflow orchestration](#workflow-orchestration-m48)). Detailed, milestone-level technical history (what was built, files, tests, limits) is in [NOTES.md](NOTES.md); this README is the overview of what exists now.
+
+## What's new in M52
+
+Migration Studio assesses PowerCenter XML and converts simple mappings and linear workflows. Most complex mappings are not supported yet.
+
+Notes: [Version M52](NOTES.md#version-m52-migration-studio-powercenter-first-release).
 
 ## What's new in M50
 
@@ -129,6 +135,7 @@ One row per milestone documented in `NOTES.md`. Older milestones (M9 to M26) hav
 
 | Milestone | What it added | Details |
 |---|---|---|
+| M52 | **Migration Studio**: PowerCenter import, partial | [NOTES.md](NOTES.md#version-m52-migration-studio-powercenter-first-release) |
 | M50 | **Mapplets**: reusable transformation logic, designer, versions, lineage | [NOTES.md](NOTES.md#version-m50-mapplets), sample `samples/m50_mapplet_customer_test.json` |
 | M48 | **File Watcher, Wait for File, File Exists**: file-triggered runs, suspended file waits, file checks | [NOTES.md](NOTES.md#version-m48-file-orchestration-components), samples `samples/m48_test_*.json` |
 | M47 | **Shell / Command Task and Python Task**: sandboxed script execution in workflows, allowlist policy, monitoring | [NOTES.md](NOTES.md#version-m47-shell--command-task-and-python-task), [docs/SCRIPT_TASKS.md](docs/SCRIPT_TASKS.md), sample `samples/m47_shell_python_integration_test.json` |
