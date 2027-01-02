@@ -1,7 +1,9 @@
 import pathlib, tempfile, unittest
+from engine.migration.workflows import convert_workflow, workflow_spec
+from engine.workflow.model import Definition
 from engine.migration import params
 from engine.migration.mapplets import expand
-from engine.migration.convert import Unsupported, _lookup, expression, parameters
+from engine.migration.convert import Unsupported, _aggregator, _lookup, _sorter, expression, parameters
 from engine.migration import convert, parse_exports
 from engine.runner import run_spec
 from engine.spec import build_plan
@@ -81,3 +83,45 @@ class Lookup(unittest.TestCase):
             (root / "in.csv").write_text("code\nT\n")
             result = run_spec(spec, data_root=d)
             self.assertIn("Tirupati", (root / "out.csv").read_text())
+
+class Workflows(unittest.TestCase):
+    def test_linear_workflow(self):
+        ir = parse_exports([("c.xml", XML)])
+        sessions, why = convert_workflow(ir["workflows"]["wf_load"], ir, convert(ir)["specs"])
+        self.assertIsNone(why)
+        self.assertTrue(Definition(workflow_spec(sessions, {"s_load": "x"})))
+
+class M52(unittest.TestCase):
+    def test_per_session_parameters_and_success_link(self):
+        ir = parse_exports([("c.xml", XML.replace('CONDITION=""', 'CONDITION="$Start.Status = SUCCEEDED"')
+                                        .replace('MAPPINGNAME="m_load"/>', 'MAPPINGNAME="m_load"><ATTRIBUTE NAME="Parameter Filename" VALUE="a\\p.txt"/></SESSION>'))])
+        files = [("p.txt", "[Global]\n$$S=x\n"), ("other.txt", "[Global]\n$$S=y\n")]
+        self.assertEqual(params.for_mapping(files, ir, "m_load"), ({"$$S": "x"}, set()))
+        self.assertIsNone(convert_workflow(ir["workflows"]["wf_load"], ir, convert(ir)["specs"])[1])
+
+class SortAndAggregate(unittest.TestCase):
+    def test_converted_config_runs(self):
+        port = lambda n, **kw: {"name": n, "porttype": "INPUT/OUTPUT", "expr": n, **kw}
+        agg = _aggregator("A", {"props": {}, "ports": [port("k", group=True), {"name": "total", "porttype": "OUTPUT", "expr": "COUNT(v)"}]})
+        srt = _sorter("S", {"props": {}, "ports": [port("k", sortkey=True, desc=True)]})
+        spec = {"spec_version": "1.0", "name": "a", "nodes": [
+            {"id": "s", "type": "csv_source", "config": {"path": "in.csv"}}, {"id": "a", "type": "aggregator", "config": agg},
+            {"id": "o", "type": "sorter", "config": srt},
+            {"id": "t", "type": "csv_target", "config": {"path": "out.csv", "strategy": "append"}}],
+            "edges": [{"from": "s", "to": "a"}, {"from": "a", "to": "o"}, {"from": "o", "to": "t"}]}
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "in.csv").write_text("k,v\na,1\nb,5\na,2\n")
+            result = run_spec(spec, data_root=d)
+            self.assertTrue(result["status"].startswith("succeeded"), result)
+            self.assertEqual((pathlib.Path(d) / "out.csv").read_text().split(), ["k,total", "b,1", "a,2"])
+
+class SkippingFields(unittest.TestCase):
+    def test_field_that_skips_a_step_still_runs(self):
+        xml = XML.replace('FROMINSTANCE="EXP" FROMFIELD="ID" TOINSTANCE="CUST_OUT"', 'FROMINSTANCE="SQ" FROMFIELD="ID" TOINSTANCE="CUST_OUT"')
+        spec = convert(parse_exports([("c.xml", xml)]))["specs"]["m_load"]
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "source_files").mkdir(); (root / "target_files").mkdir()
+            (root / "source_files/CUST.csv").write_text("ID,NAME\n1,asha\n")
+            run_spec(spec, data_root=d)
+            self.assertEqual((root / "target_files/CUST_OUT.csv").read_text().split(), ["ID,FULL_NAME", "1,ASHA"])

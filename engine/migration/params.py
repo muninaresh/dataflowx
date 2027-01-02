@@ -1,6 +1,24 @@
 """PowerCenter parameter files with scope precedence: session > worklet/workflow > folder > global."""
 import re
 
+def for_mapping(files, ir, mapping):
+    """Values for one mapping, resolved per (workflow, session). A value that differs between runs is not returned."""
+    found, clashes = {}, set()
+    for sname, s in ir["sessions"].items():
+        if s["mapping"] != mapping:
+            continue
+        flows = [(n, w) for n, w in ir["workflows"].items() if sname in dict(w["tasks"])] or [(None, None)]
+        for wname, w in flows:
+            ref = (s.get("paramfile") or (w or {}).get("paramfile") or "").replace("\\", "/").split("/")[-1].lower()
+            for fname, text in files:
+                if fname.lower() != ref:
+                    continue
+                folder = (w or {}).get("folder") or s.get("folder") or ""
+                for k, v in resolve(parse(text), folder, wname, sname).items():
+                    if k.startswith("$$") and found.setdefault(k, v) != v:
+                        clashes.add(k)
+    return {k: v for k, v in found.items() if k not in clashes}, clashes
+
 def parse(text):
     sections, cur = {}, "global"
     for line in text.splitlines():

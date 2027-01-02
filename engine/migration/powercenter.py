@@ -6,10 +6,16 @@ KINDS = {"SOURCE": "sources", "TARGET": "targets", "MAPPING": "mappings", "MAPPL
 
 def _ports(el, tag):
     return [{"name": f.get("NAME"), "type": f.get("DATATYPE"), "porttype": f.get("PORTTYPE", ""),
-             "expr": f.get("EXPRESSION")} for f in el.findall(tag)]
+             "expr": f.get("EXPRESSION"),
+             "group": f.get("EXPRESSIONTYPE") == "GROUPBY", "sortkey": f.get("ISSORTKEY") == "YES",
+             "desc": f.get("SORTDIRECTION") == "DESCENDING"} for f in el.findall(tag)]
 
 def _attrs(el):
     return {a.get("NAME"): a.get("VALUE") for a in el.findall("TABLEATTRIBUTE")}
+
+def _paramfile(el):
+    return next((a.get("VALUE").strip() for a in el.findall("ATTRIBUTE")
+                 if a.get("NAME", "").lower() == "parameter filename" and (a.get("VALUE") or "").strip()), "")
 
 def _transform(el):
     return {"name": el.get("NAME"), "type": el.get("TYPE"), "ports": _ports(el, "TRANSFORMFIELD"), "props": _attrs(el)}
@@ -51,7 +57,15 @@ def parse_exports(documents):
                                          "isparam": v.get("ISPARAM")} for v in el.findall("MAPPINGVARIABLE")]
                 elif el.tag == "SESSION":
                     obj["mapping"] = el.get("MAPPINGNAME")
+                    obj["paramfile"] = _paramfile(el)
+                    obj["overrides"] = any((a.get("VALUE") or "").strip() and any(w in a.get("NAME", "").lower() for w in ("sql", "table name", "source filter"))
+                                           for a in el.iter("ATTRIBUTE")) or el.find(".//SESSIONCOMPONENT") is not None
                 else:
+                    for s in el.findall("SESSION"):   # non-reusable sessions live inside the workflow
+                        ir["sessions"][s.get("NAME")] = {"folder": folder.get("NAME"), "paramfile": _paramfile(s), "name": s.get("NAME"), "mapping": s.get("MAPPINGNAME"),
+                            "overrides": any((a.get("VALUE") or "").strip() and "sql" in a.get("NAME", "").lower() for a in s.iter("ATTRIBUTE"))
+                                         or s.find(".//SESSIONCOMPONENT") is not None}
+                    obj["paramfile"] = _paramfile(el)
                     obj["tasks"] = [(t.get("TASKNAME"), t.get("TASKTYPE")) for t in el.findall("TASKINSTANCE")]
                     obj["links"] = [(l.get("FROMTASK"), l.get("TOTASK"), l.get("CONDITION") or "") for l in el.findall("WORKFLOWLINK")]
                 if key in ir[kind]:

@@ -1,5 +1,10 @@
 # DataFlowX – implementation notes
 
+## Version M52: Migration Studio (PowerCenter), first release
+
+Partial implementation. Parameter values are resolved per workflow and session from the referenced parameter file and fill lookup table names and parameter defaults. A link conditioned on `$task.Status = SUCCEEDED` is treated as a success link. The page adds a zoomable flow diagram and a per-browser assessment history. Not built: target version and mode options, shell script and stored procedure conversion, automated logic comparison, SQL override conversion, branching workflows and command tasks. The page has not been tested in a browser. Later M52 work: Sorter and simple Aggregator conversion, all blockers listed per mapping, and a fix for Source Qualifiers wrongly refused because of their tracing level.
+Also: SQL override becomes an extract-file source, skipped fields and side-by-side lookups convert, separate uploads with NA. Handoff: `docs/MIGRATION_STUDIO.md`.
+
 ## Version M50: Mapplets
 
 **Status: feature complete for use in mappings; not yet verified against PostgreSQL, so not tagged.**
@@ -1422,3 +1427,5 @@ Decision: the current project migrates sources and targets to PostgreSQL. `engin
 M51 step 2 (partial): parameter file parsing and scope resolution (`params.py`, not yet used by the converter), mapplet inlining with shortcuts (`mapplets.py`), connected Lookup without SQL override or source filter. On the user exports, still 0 of 440 mapping definitions convert.
 
 Migration Studio, first version: `#/migration` page (`frontend/js/migration_page.js`) and analyze/convert API (`backend/app/routes_migration.py`). XML only; parameter file upload, object tree, comparison and report export are not built.
+
+Migration Studio additions: linear unconditional workflows of sessions become DataFlowX sessions and a workflow (`engine/migration/workflows.py`); parameter files fill parameterised lookup table names; CSV row comparison and report download in the page. Not built: history, mode/version options, zoomable diagram, scripts and stored procedures, conditional or branching workflows.
